@@ -1,11 +1,14 @@
 """Alation Data Products API data models."""
 
-from dataclasses import dataclass, field
+import logging
+from dataclasses import dataclass, field, fields
 from datetime import datetime
 from typing import Any
 
 from ..core.custom_exceptions import InvalidPostBody, validate_rest_payload
 from ..core.data_structures import BaseClass, BaseParams
+
+LOGGER = logging.getLogger("allie_sdk_logger")
 
 
 DATA_PRODUCT_PERMISSION_ROLES = {
@@ -891,6 +894,212 @@ class DataProductPublicationResponse(BaseClass):
 
     message: str | None = field(default=None)
     workflow_request_id: str | None = field(default=None)
+
+
+def _convert_workflow_timestamp(value: str | datetime | None) -> datetime | None:
+    """Parse a workflow timestamp without losing valid ISO 8601 values.
+
+    Args:
+        value (str | datetime | None): API timestamp, parsed timestamp, or null.
+
+    Returns:
+        datetime | None: Parsed timestamp, preserving its timezone, or None.
+
+    Raises:
+        ValueError: If a timestamp string is invalid.
+    """
+    if isinstance(value, str):
+        try:
+            return datetime.fromisoformat(value.removesuffix("Z") + ("+00:00" if value.endswith("Z") else ""))
+        except ValueError:
+            LOGGER.error(f"Invalid workflow timestamp: {value!r}.")
+            raise
+    return value
+
+
+@dataclass(kw_only=True)
+class DataProductWorkflowUserInfo(BaseClass):
+    """Hydrated workflow initiator or feed creator (API CreatorRef schema)."""
+
+    id: int | None = None
+    name: str | None = None
+    display_name: str | None = None
+    photo_url: str | None = None
+    url: str | None = None
+
+
+@dataclass(kw_only=True)
+class DataProductWorkflowProductInfo(BaseClass):
+    """Product identity and contact details attached to a workflow request."""
+
+    external_product_id: str | None = None
+    data_product_version: str | None = None
+    name: str | None = None
+    contact_name: str | None = None
+    contact_email: str | None = None
+    chat_enabled: bool = False
+
+
+@dataclass(kw_only=True)
+class DataProductWorkflowAgentSummary(BaseClass):
+    """Agent details returned when a workflow targets an agent."""
+
+    id: str | None = None
+    name: str | None = None
+    description: str | None = None
+    prompt: str | None = None
+    tags: list[str] = field(default_factory=list)
+    owner_user_id: str | None = None
+    owner_tenant_user_id: int | None = None
+    created_at: datetime | None = None
+    updated_at: datetime | None = None
+
+    def __post_init__(self) -> None:
+        """Normalize the agent's timestamps.
+
+        Args:
+            self (DataProductWorkflowAgentSummary): Agent summary to normalize.
+
+        Returns:
+            None: Updates timestamps in place.
+        """
+        self.created_at = _convert_workflow_timestamp(self.created_at)
+        self.updated_at = _convert_workflow_timestamp(self.updated_at)
+
+
+@dataclass(kw_only=True)
+class DataProductWorkflowFeedSummary(BaseClass):
+    """Feed identity and creator details attached to a workflow request."""
+
+    id: str | None = None
+    external_feed_id: str | None = None
+    name: str | None = None
+    description: str | None = None
+    page_count: int = 0
+    created_by: int | None = None
+    created_by_info: DataProductWorkflowUserInfo | None = None
+    ts_created: datetime | None = None
+    ts_updated: datetime | None = None
+
+    def __post_init__(self) -> None:
+        """Normalize feed creator details and timestamps.
+
+        Args:
+            self (DataProductWorkflowFeedSummary): Feed summary to normalize.
+
+        Returns:
+            None: Updates the nested creator and timestamps in place.
+        """
+        if isinstance(self.created_by_info, dict):
+            self.created_by_info = DataProductWorkflowUserInfo.from_api_response(self.created_by_info)
+        self.ts_created = _convert_workflow_timestamp(self.ts_created)
+        self.ts_updated = _convert_workflow_timestamp(self.ts_updated)
+
+
+@dataclass(kw_only=True)
+class DataProductWorkflowRequest(BaseClass):
+    """Approval workflow request (API WorkflowRequestInstance schema).
+
+    Product, version, marketplace, workflow, and target IDs on this response are
+    internal UUIDs. The nested product and external_marketplace_id expose the
+    external identifiers accepted by the list filters. action_payload remains
+    the API's JSON/YAML string and standards_evaluation retains arbitrary fields.
+
+    Official documentation: https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/approval-workflows/list_workflow_requests.md
+    """
+
+    id: str | None = None
+    workflow_id: str | None = None
+    data_product_id: str | None = None
+    data_product_version_id: str | None = None
+    product: DataProductWorkflowProductInfo | None = None
+    marketplace_id: str | None = None
+    external_marketplace_id: str | None = None
+    target_kind: str = "data_product_version"
+    target_id: str | None = None
+    agent: DataProductWorkflowAgentSummary | None = None
+    feed: DataProductWorkflowFeedSummary | None = None
+    action_type: str | None = None
+    action_payload: str | None = None
+    status: str | None = None
+    current_step_order: int | None = None
+    required_approval_count: int = 0
+    current_approval_count: int = 0
+    comments: str | None = None
+    initiated_by: int | None = None
+    initiator_info: DataProductWorkflowUserInfo | None = None
+    initiated_at: datetime | None = None
+    completed_at: datetime | None = None
+    standards_evaluation: list[dict[str, Any]] | None = None
+    ts_created: datetime | None = None
+    ts_updated: datetime | None = None
+
+    def __post_init__(self) -> None:
+        """Convert nested workflow details and timestamps into SDK values.
+
+        Args:
+            self (DataProductWorkflowRequest): Workflow request to normalize.
+
+        Returns:
+            None: Updates nested models and timestamps in place, preserving nulls.
+        """
+        if isinstance(self.product, dict):
+            self.product = DataProductWorkflowProductInfo.from_api_response(self.product)
+        if isinstance(self.initiator_info, dict):
+            self.initiator_info = DataProductWorkflowUserInfo.from_api_response(self.initiator_info)
+        if isinstance(self.agent, dict):
+            self.agent = DataProductWorkflowAgentSummary.from_api_response(self.agent)
+        if isinstance(self.feed, dict):
+            self.feed = DataProductWorkflowFeedSummary.from_api_response(self.feed)
+        self.initiated_at = _convert_workflow_timestamp(self.initiated_at)
+        self.completed_at = _convert_workflow_timestamp(self.completed_at)
+        self.ts_created = _convert_workflow_timestamp(self.ts_created)
+        self.ts_updated = _convert_workflow_timestamp(self.ts_updated)
+
+
+@dataclass(kw_only=True)
+class DataProductWorkflowRequestParams(BaseParams):
+    """Optional workflow filters; setting limit or offset selects one page.
+
+    data_product_id and marketplace_id are external IDs; target_id is an internal
+    UUID. With explicit pagination, the API defaults to limit=50 and offset=0.
+
+    Official documentation: https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/approval-workflows/list_workflow_requests.md
+    """
+
+    data_product_id: str | None = None
+    marketplace_id: str | None = None
+    target_id: str | None = None
+    status: str | None = None
+    created_by_me: bool | None = None
+    limit: int | None = None
+    offset: int | None = None
+
+    def generate_params_dict(self) -> dict[str, Any]:
+        """Validate and serialize filters using the endpoint's offset key.
+
+        Args:
+            self (DataProductWorkflowRequestParams): Filters to serialize.
+
+        Returns:
+            dict[str, Any]: Non-null filters, retaining False and zero values.
+
+        Raises:
+            ValueError: If status is unsupported, limit is outside 1..100, or
+                offset is negative; pagination values must be integers.
+        """
+        message = None
+        if self.status is not None and self.status not in ("pending_approval", "approved", "rejected", "cancelled"):
+            message = "Workflow status must be 'pending_approval', 'approved', 'rejected', or 'cancelled'."
+        elif self.limit is not None and (type(self.limit) is not int or not 1 <= self.limit <= 100):
+            message = "Workflow request 'limit' must be an integer between 1 and 100."
+        elif self.offset is not None and (type(self.offset) is not int or self.offset < 0):
+            message = "Workflow request 'offset' must be a non-negative integer."
+        if message:
+            LOGGER.error(message)
+            raise ValueError(message)
+
+        return {item.name: getattr(self, item.name) for item in fields(self) if getattr(self, item.name) is not None}
 
 
 @dataclass(kw_only=True)

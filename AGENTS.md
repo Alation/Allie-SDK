@@ -17,17 +17,21 @@ The `docs` folder has the main documentation. The `docs/pages/reference` subfold
 # Setup commands
 
 ```shell
-pip install -r requirements.txt
-pip install -r requirements-dev.txt
+uv sync
 ```
 
 # Code Style
 
-- Every function and method must have a docstring. The docstring must explain the purpose of the function / method and have a listing of all input arguments and return objects.
+- Every function and method must have a docstring. The docstring must:
+    - explain the purpose of the function / method
+    - have a listing of all input arguments and return objects. 
+    - If possible add link to the official documentation. If not provided, ask user for input.
 - Use human-readable variable and function names, do not abbreviate names.
 - use Python type hints
 - use double quotes instead of single quotes were possible
 - use f-strings not old-fashioned string variable substitutions
+- The result of a POST, PUT or PATCH method should be of type `JobDetails` (or inherit from it). Any content from the response should be mapped to `JobDetails.result`.
+- When creating the examples, add switches for each example which can be configured in `config.ini`.  Existing example that you can use as a reference: `example_data_product.py`.
 
 # Code Standards
 
