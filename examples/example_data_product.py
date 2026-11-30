@@ -4,7 +4,8 @@ Configure ``config.ini`` before running this file from the examples directory:
 
 - ``[api]``: ALATION_BASE_URL and either refresh-token or OAuth credentials.
 - ``[data_product]``: product/version/marketplace IDs, JSON spec definitions,
-  update values, report values, search text, pagination, and permission subject.
+  update values, report values, search text, pagination, workflow filters, and
+  permission subject.
 - ``[data_product_examples]``: switches selecting the examples to run.
 
 All switches in config.ini.sample are disabled initially. Enable create switches
@@ -253,9 +254,27 @@ if example_switches.getboolean("PUBLISH_PRODUCT_TO_MARKETPLACE"):
 # GET WORKFLOW REQUESTS
 # ================================
 
-# After a data product gets published, an approval workflow is automatically triggered.
-# The approval workflow ID is available in publication_job.result.workflow_request_id.
-# TODO: Support for this will be implemented at a later stage. Out of scope for this change request.
+# Publication responses expose the new request's ID in
+# publication_job.result.workflow_request_id. List requests to inspect approvals.
+if example_switches.getboolean("LIST_WORKFLOW_REQUESTS", fallback=False):
+    workflow_requests = alation.data_product.get_workflow_requests(
+        query_params=allie.DataProductWorkflowRequestParams(
+            data_product_id=DATA_PRODUCT_ID,
+            marketplace_id=MARKETPLACE_ID,
+            target_id=data_product_settings.get("WORKFLOW_TARGET_ID", fallback="") or None,
+            status=data_product_settings.get("WORKFLOW_STATUS", fallback="pending_approval") or None,
+            created_by_me=data_product_settings.getboolean("WORKFLOW_CREATED_BY_ME", fallback=False),
+            limit=data_product_settings.getint("LIST_LIMIT"),
+            offset=data_product_settings.getint("WORKFLOW_OFFSET", fallback=0),
+        )
+    )
+    logging.info(f"Fetched {len(workflow_requests)} workflow request(s).")
+    for workflow_request in workflow_requests:
+        logging.info(
+            f"Workflow request {workflow_request.id}: {workflow_request.status}; "
+            f"approvals {workflow_request.current_approval_count}/{workflow_request.required_approval_count}; "
+            f"target {workflow_request.target_kind} {workflow_request.target_id}."
+        )
 
 # ================================
 # APPROVE WORKFLOW REQUESTS

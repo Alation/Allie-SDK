@@ -9,6 +9,7 @@ import yaml
 from ..core.custom_exceptions import (
     InvalidPostBody,
     UnsupportedPostBody,
+    UnsupportedQueryParams,
     validate_query_params,
     validate_rest_payload,
 )
@@ -30,6 +31,8 @@ from ..models.data_product_model import (
     DataProductSpec,
     DataProductVersionStatusUpdate,
     DataProductWithMarketplaceInfo,
+    DataProductWorkflowRequest,
+    DataProductWorkflowRequestParams,
     PublishedDataProductParams,
 )
 from ..models.job_model import JobDetails
@@ -226,6 +229,61 @@ class AlationDataProduct(RequestHandler):
         job_details = JobDetails.from_api_response(response)
         job_details.result = DataProductPublicationResponse.from_api_response(publication_response)
         return job_details
+
+    def get_workflow_requests(
+        self,
+        query_params: DataProductWorkflowRequestParams | None = None,
+    ) -> list[DataProductWorkflowRequest]:
+        """List approval workflow requests with optional filters.
+
+        Fetch all pages unless limit or offset is explicitly set. Unbounded
+        requests use at most 100 items per page and advance offset until a short
+        or empty page is returned. No response envelope or page links are used.
+
+        Args:
+            query_params (DataProductWorkflowRequestParams | None): External
+                product/marketplace IDs, internal target UUID, status, creator
+                filter, and pagination bounds. Defaults to None.
+
+        Returns:
+            list[DataProductWorkflowRequest]: Typed workflow requests with nested
+            product, initiator, agent, or feed details; [] when none match.
+
+        Raises:
+            UnsupportedQueryParams: If query_params has the wrong model type.
+            ValueError: If filters or the response shape are invalid.
+            requests.HTTPError: If any page request fails.
+
+        Official documentation: https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/approval-workflows/list_workflow_requests.md
+        """
+        if query_params is not None and not isinstance(query_params, DataProductWorkflowRequestParams):
+            message = "'query_params' must be a DataProductWorkflowRequestParams instance or None."
+            LOGGER.error(message)
+            raise UnsupportedQueryParams(message)
+        params = query_params.generate_params_dict() if query_params is not None else {}
+        paginate = query_params is None or (query_params.limit is None and query_params.offset is None)
+        if paginate:
+            params["limit"] = min(self.page_size, 100)
+
+        LOGGER.info("Fetching data product approval workflow requests.")
+        workflow_requests: list[DataProductWorkflowRequest] = []
+        while True:
+            response = self.get(
+                url="/dps/integration/data-products/v1/workflow-requests/",
+                query_params=params,
+                pagination=False,
+            )
+            if not isinstance(response, list) or any(not isinstance(item, dict) for item in response):
+                message = "Workflow request responses must be a list of objects."
+                LOGGER.error(message)
+                raise ValueError(message)
+
+            workflow_requests.extend(DataProductWorkflowRequest.from_api_response(item) for item in response)
+            if not paginate or len(response) < params["limit"]:
+                return workflow_requests
+
+            params["offset"] = len(workflow_requests)
+            LOGGER.debug(f"Fetching more workflow requests at offset {params['offset']}.")
 
     def get_data_products(
         self,

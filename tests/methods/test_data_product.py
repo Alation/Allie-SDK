@@ -1,7 +1,7 @@
 """Tests for the Data Products API methods."""
 
 import json
-from typing import Literal
+from typing import Any, Literal
 
 import pytest
 import requests
@@ -9,7 +9,7 @@ import yaml
 from requests_mock import Mocker
 
 import allie_sdk as allie
-from allie_sdk.core.custom_exceptions import InvalidPostBody
+from allie_sdk.core.custom_exceptions import InvalidPostBody, UnsupportedQueryParams
 from allie_sdk.methods.data_product import AlationDataProduct
 from allie_sdk.models.data_product_model import (
     DataMarketplace,
@@ -31,6 +31,8 @@ from allie_sdk.models.data_product_model import (
     DataProductSpec,
     DataProductSpecDefinition,
     DataProductVersionStatusUpdate,
+    DataProductWorkflowRequest,
+    DataProductWorkflowRequestParams,
     PublishedDataProductParams,
 )
 from allie_sdk.models.job_model import JobDetails
@@ -93,6 +95,201 @@ class TestDataProductMethods:
             session=requests.session(),
             host="https://test.com",
         )
+
+    def test_get_workflow_requests(self, requests_mock: Mocker) -> None:
+        """Retrieve typed workflow requests using all filters and Token auth.
+
+        Args:
+            requests_mock (Mocker): Fixture intercepting HTTP requests.
+
+        Returns:
+            None: Assertions verify request filters and nested response mapping.
+        """
+        requests_mock.get(
+            "/dps/integration/data-products/v1/workflow-requests/",
+            json=[
+                {
+                    "id": "4459bebd-7f92-443d-b216-289148606301",
+                    "status": "pending_approval",
+                    "product": {"external_product_id": "finance:sales", "data_product_version": "2.0.0"},
+                    "initiator_info": {"id": 42},
+                    "required_approval_count": 2,
+                    "current_approval_count": 0,
+                }
+            ],
+        )
+        params = DataProductWorkflowRequestParams(
+            data_product_id="finance:sales",
+            marketplace_id="finance:public",
+            target_id="87738a62-e0c6-4968-85f8-ee51a69bb4ca",
+            status="pending_approval",
+            created_by_me=False,
+            limit=1,
+            offset=0,
+        )
+
+        workflows = self.mock_data_product.get_workflow_requests(params)
+
+        assert len(workflows) == 1
+        assert isinstance(workflows[0], DataProductWorkflowRequest)
+        assert workflows[0].product.external_product_id == "finance:sales"
+        assert workflows[0].product.data_product_version == "2.0.0"
+        assert workflows[0].initiator_info.id == 42
+        assert workflows[0].required_approval_count == 2
+        assert workflows[0].current_approval_count == 0
+        assert requests_mock.call_count == 1
+        request = requests_mock.last_request
+        assert request.headers["Token"] == "test-token"
+        assert "Authorization" not in request.headers
+        assert request.qs == {name: [str(value).lower()] for name, value in params.generate_params_dict().items()}
+
+    @pytest.mark.parametrize("params", [None, DataProductWorkflowRequestParams(), DataProductWorkflowRequestParams(status="approved", created_by_me=True)])
+    @pytest.mark.parametrize("last_page", [[{"id": "third"}], []])
+    def test_get_workflow_requests_paginates(self, requests_mock: Mocker, params: DataProductWorkflowRequestParams | None, last_page: list[dict[str, str]]) -> None:
+        """Fetch full pages until a short or empty page, preserving filters.
+
+        Args:
+            requests_mock (Mocker): Fixture intercepting HTTP requests.
+            params (DataProductWorkflowRequestParams | None): Unbounded filters.
+            last_page (list[dict[str, str]]): Short or empty terminal page.
+
+        Returns:
+            None: Assertions verify offsets, complete results, and unchanged input.
+        """
+        self.mock_data_product.page_size = 2
+        requests_mock.get(
+            "/dps/integration/data-products/v1/workflow-requests/",
+            [
+                {"json": [{"id": "first"}, {"id": "second"}]},
+                {"json": last_page},
+            ],
+        )
+        original_params = params.generate_params_dict() if params is not None else {}
+
+        workflows = self.mock_data_product.get_workflow_requests(params)
+
+        assert [workflow.id for workflow in workflows] == ["first", "second"] + [item["id"] for item in last_page]
+        assert requests_mock.call_count == 2
+        first_query = {name: [str(value).lower()] for name, value in original_params.items()} | {"limit": ["2"]}
+        assert requests_mock.request_history[0].qs == first_query
+        assert requests_mock.request_history[1].qs == first_query | {"offset": ["2"]}
+        if params is not None:
+            assert params.generate_params_dict() == original_params
+
+    @pytest.mark.parametrize("params", [DataProductWorkflowRequestParams(limit=1), DataProductWorkflowRequestParams(offset=0), DataProductWorkflowRequestParams(offset=5)])
+    def test_get_workflow_requests_with_bounds(self, requests_mock: Mocker, params: DataProductWorkflowRequestParams) -> None:
+        """Treat either explicit pagination bound as a request for one page.
+
+        Args:
+            requests_mock (Mocker): Fixture intercepting HTTP requests.
+            params (DataProductWorkflowRequestParams): Explicit pagination bound.
+
+        Returns:
+            None: Assertions verify bounds and only one HTTP request.
+        """
+        self.mock_data_product.page_size = 1
+        requests_mock.get("/dps/integration/data-products/v1/workflow-requests/", json=[{"id": "first"}])
+
+        assert len(self.mock_data_product.get_workflow_requests(params)) == 1
+        assert requests_mock.call_count == 1
+        assert requests_mock.last_request.qs == {name: [str(value)] for name, value in params.generate_params_dict().items()}
+
+    def test_get_workflow_requests_empty_and_page_limit(self, requests_mock: Mocker) -> None:
+        """Return an empty list and cap the shared page size at the API maximum.
+
+        Args:
+            requests_mock (Mocker): Fixture intercepting HTTP requests.
+
+        Returns:
+            None: Assertions verify the empty result and limit=100.
+        """
+        requests_mock.get("/dps/integration/data-products/v1/workflow-requests/", json=[])
+
+        assert self.mock_data_product.get_workflow_requests() == []
+        assert requests_mock.call_count == 1
+        assert requests_mock.last_request.qs == {"limit": ["100"]}
+
+    @pytest.mark.parametrize("response", [{}, {"results": []}, [None], ["invalid"], "invalid"])
+    def test_get_workflow_requests_rejects_invalid_response(self, requests_mock: Mocker, response: object) -> None:
+        """Reject malformed workflow response bodies.
+
+        Args:
+            requests_mock (Mocker): Fixture intercepting HTTP requests.
+            response (object): Invalid response body to return.
+
+        Returns:
+            None: An assertion verifies a clear response validation error.
+        """
+        requests_mock.get("/dps/integration/data-products/v1/workflow-requests/", json=response)
+        with pytest.raises(ValueError, match="Workflow request responses must be a list of objects"):
+            self.mock_data_product.get_workflow_requests()
+
+    @pytest.mark.parametrize("second_page", [{"status_code": 403, "json": {"detail": "Forbidden"}}, {"json": {"results": []}}])
+    def test_get_workflow_requests_propagates_later_page_errors(self, requests_mock: Mocker, second_page: dict[str, Any]) -> None:
+        """Raise on failed later pages instead of returning partial results.
+
+        Args:
+            requests_mock (Mocker): Fixture intercepting HTTP requests.
+            second_page (dict[str, Any]): HTTP failure or invalid second page.
+
+        Returns:
+            None: Assertions verify errors propagate after the first page.
+        """
+        self.mock_data_product.page_size = 1
+        requests_mock.get("/dps/integration/data-products/v1/workflow-requests/", [{"json": [{"id": "first"}]}, second_page])
+
+        with pytest.raises(requests.HTTPError if "status_code" in second_page else ValueError):
+            self.mock_data_product.get_workflow_requests()
+        assert requests_mock.call_count == 2
+
+    @pytest.mark.parametrize("status_code", [401, 403, 422])
+    def test_get_workflow_requests_propagates_http_errors(self, requests_mock: Mocker, status_code: int) -> None:
+        """Propagate authentication, permission, and API validation failures.
+
+        Args:
+            requests_mock (Mocker): Fixture intercepting HTTP requests.
+            status_code (int): Failed API response status.
+
+        Returns:
+            None: An assertion verifies the original HTTP status is retained.
+        """
+        requests_mock.get("/dps/integration/data-products/v1/workflow-requests/", status_code=status_code, json={"detail": "Rejected"})
+        with pytest.raises(requests.HTTPError) as error:
+            self.mock_data_product.get_workflow_requests()
+        assert error.value.response.status_code == status_code
+
+    @pytest.mark.parametrize("params", [{}, {"status": "approved"}, DataProductParams(), "invalid"])
+    def test_get_workflow_requests_rejects_wrong_query_type(self, requests_mock: Mocker, params: object) -> None:
+        """Reject unsupported query parameter types before making HTTP requests.
+
+        Args:
+            requests_mock (Mocker): Fixture intercepting HTTP requests.
+            params (object): Invalid query parameter object.
+
+        Returns:
+            None: Assertions verify the exception type and absence of HTTP calls.
+        """
+        with pytest.raises(UnsupportedQueryParams, match="DataProductWorkflowRequestParams"):
+            self.mock_data_product.get_workflow_requests(params)
+        assert requests_mock.call_count == 0
+
+    @pytest.mark.parametrize(
+        "params",
+        [DataProductWorkflowRequestParams(status="invalid"), DataProductWorkflowRequestParams(limit=101), DataProductWorkflowRequestParams(offset=-1)],
+    )
+    def test_get_workflow_requests_validates_filters(self, requests_mock: Mocker, params: DataProductWorkflowRequestParams) -> None:
+        """Reject invalid workflow filters before making HTTP requests.
+
+        Args:
+            requests_mock (Mocker): Fixture intercepting HTTP requests.
+            params (DataProductWorkflowRequestParams): Invalid filters.
+
+        Returns:
+            None: Assertions verify validation occurs before HTTP requests.
+        """
+        with pytest.raises(ValueError, match="Workflow"):
+            self.mock_data_product.get_workflow_requests(params)
+        assert requests_mock.call_count == 0
 
     def test_get_data_products(self, requests_mock: Mocker) -> None:
         """List products using the default Token header and requested filters.
