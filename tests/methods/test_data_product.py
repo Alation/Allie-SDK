@@ -1,6 +1,7 @@
 """Tests for the Data Products API methods."""
 
 import json
+from datetime import datetime, timezone
 from typing import Any, Literal
 
 import pytest
@@ -9,7 +10,7 @@ import yaml
 from requests_mock import Mocker
 
 import allie_sdk as allie
-from allie_sdk.core.custom_exceptions import InvalidPostBody, UnsupportedQueryParams
+from allie_sdk.core.custom_exceptions import InvalidPostBody, UnsupportedPostBody, UnsupportedQueryParams
 from allie_sdk.methods.data_product import AlationDataProduct
 from allie_sdk.models.data_product_model import (
     DataMarketplace,
@@ -31,6 +32,8 @@ from allie_sdk.models.data_product_model import (
     DataProductSpec,
     DataProductSpecDefinition,
     DataProductVersionStatusUpdate,
+    DataProductWorkflowActionRequest,
+    DataProductWorkflowFeedSummary,
     DataProductWorkflowRequest,
     DataProductWorkflowRequestParams,
     PublishedDataProductParams,
@@ -290,6 +293,215 @@ class TestDataProductMethods:
         with pytest.raises(ValueError, match="Workflow"):
             self.mock_data_product.get_workflow_requests(params)
         assert requests_mock.call_count == 0
+
+    @pytest.mark.parametrize("status", ["approved", "pending_approval"])
+    @pytest.mark.parametrize(
+        "action_request, expected_body",
+        [
+            (None, None),
+            (DataProductWorkflowActionRequest(), {}),
+            (DataProductWorkflowActionRequest(comment=""), {"comment": ""}),
+            (DataProductWorkflowActionRequest(comment="Reviewed — ready to publish"), {"comment": "Reviewed — ready to publish"}),
+        ],
+    )
+    def test_approve_workflow_request(
+        self,
+        requests_mock: Mocker,
+        status: str,
+        action_request: DataProductWorkflowActionRequest | None,
+        expected_body: dict[str, str] | None,
+    ) -> None:
+        """Approve with optional comments and retain the updated workflow state.
+
+        Args:
+            requests_mock (Mocker): Fixture intercepting HTTP requests.
+            status (str): Workflow status after recording the approval.
+            action_request (DataProductWorkflowActionRequest | None): Optional body.
+            expected_body (dict[str, str] | None): Expected JSON or absent body.
+
+        Returns:
+            None: Assertions verify the wire request, job, and typed workflow.
+        """
+        instance_id = "4459bebd-7f92-443d-b216-289148606301"
+        url = f"https://test.com/dps/integration/data-products/v1/workflow-requests/{instance_id}/approve"
+        response = {
+            "id": instance_id,
+            "workflow_id": "b0838f50-a82f-462b-93a1-68eb0f09357e",
+            "product": {"external_product_id": "finance:sales", "data_product_version": "2.0.0", "chat_enabled": False},
+            "external_marketplace_id": "finance:public",
+            "status": status,
+            "current_step_order": 0,
+            "required_approval_count": 2,
+            "current_approval_count": 1 if status == "pending_approval" else 2,
+            "action_type": "list",
+            "action_payload": '{"version": "2.0.0"}',
+            "comments": "Please review",
+            "initiator_info": {"id": 42, "display_name": "Reviewer"},
+            "initiated_at": "2026-11-30T10:00:00Z",
+            "completed_at": "2026-11-30T11:00:00Z" if status == "approved" else None,
+            "ts_updated": "2026-11-30T12:00:00+01:00",
+            "standards_evaluation": [{"passed": True, "custom": {"score": 98.5}}],
+        }
+        requests_mock.post(url, json=response)
+
+        job = self.mock_data_product.approve_workflow_request(workflow_request_id=instance_id, action_request=action_request)
+
+        assert isinstance(job, JobDetails)
+        assert job.status == "successful"
+        workflow = job.result
+        assert isinstance(workflow, DataProductWorkflowRequest)
+        assert workflow.id == instance_id
+        assert workflow.workflow_id == response["workflow_id"]
+        assert workflow.status == status
+        assert workflow.current_step_order == 0
+        assert workflow.current_approval_count == response["current_approval_count"]
+        assert workflow.required_approval_count == 2
+        assert workflow.product.external_product_id == "finance:sales"
+        assert workflow.product.data_product_version == "2.0.0"
+        assert workflow.product.chat_enabled is False
+        assert workflow.external_marketplace_id == "finance:public"
+        assert workflow.initiator_info.display_name == "Reviewer"
+        assert workflow.initiated_at == datetime(2026, 11, 30, 10, tzinfo=timezone.utc)
+        assert workflow.ts_updated.utcoffset().total_seconds() == 3600
+        assert workflow.completed_at == (datetime(2026, 11, 30, 11, tzinfo=timezone.utc) if status == "approved" else None)
+        assert workflow.action_payload == response["action_payload"]
+        assert workflow.standards_evaluation == response["standards_evaluation"]
+        assert workflow.comments == "Please review"
+        assert requests_mock.call_count == 1
+        request = requests_mock.last_request
+        assert request.method == "POST"
+        assert request.url == url
+        assert request.qs == {}
+        assert request.headers["Token"] == "test-token"
+        assert request.headers["Content-Type"].split(";")[0] == "application/json"
+        assert "Authorization" not in request.headers
+        if expected_body is None:
+            assert request.body in (None, "", b"")
+        else:
+            assert request.json() == expected_body
+
+    @pytest.mark.parametrize("target_kind", ["agent", "feed"])
+    def test_approve_workflow_request_non_product_targets(self, requests_mock: Mocker, target_kind: str) -> None:
+        """Preserve null agent details and hydrate feed approval details.
+
+        Args:
+            requests_mock (Mocker): Fixture intercepting HTTP requests.
+            target_kind (str): Non-product target being approved.
+
+        Returns:
+            None: Assertions verify nullable targets and typed feed details.
+        """
+        instance_id = "4459bebd-7f92-443d-b216-289148606301"
+        requests_mock.post(
+            f"/dps/integration/data-products/v1/workflow-requests/{instance_id}/approve",
+            json={
+                "id": instance_id,
+                "target_kind": target_kind,
+                "target_id": "87738a62-e0c6-4968-85f8-ee51a69bb4ca",
+                "data_product_id": None,
+                "data_product_version_id": None,
+                "product": {"external_product_id": None},
+                "agent": None,
+                "feed": {"external_feed_id": "sales-feed", "page_count": 2, "created_by_info": {"id": 42}} if target_kind == "feed" else None,
+                "status": "approved",
+            },
+        )
+
+        workflow = self.mock_data_product.approve_workflow_request(instance_id).result
+
+        assert workflow.target_kind == target_kind
+        assert workflow.target_id == "87738a62-e0c6-4968-85f8-ee51a69bb4ca"
+        assert workflow.data_product_id is None
+        assert workflow.data_product_version_id is None
+        assert workflow.product.external_product_id is None
+        assert workflow.agent is None
+        if target_kind == "feed":
+            assert isinstance(workflow.feed, DataProductWorkflowFeedSummary)
+            assert workflow.feed.external_feed_id == "sales-feed"
+            assert workflow.feed.page_count == 2
+            assert workflow.feed.created_by_info.id == 42
+        else:
+            assert workflow.feed is None
+
+    @pytest.mark.parametrize("instance_id", [None, "", " ", "not-a-uuid", "../approve", 42, True])
+    def test_approve_workflow_request_rejects_invalid_id(self, requests_mock: Mocker, instance_id: object) -> None:
+        """Reject missing or invalid workflow UUIDs before sending a request.
+
+        Args:
+            requests_mock (Mocker): Fixture intercepting HTTP requests.
+            instance_id (object): Invalid workflow request identifier.
+
+        Returns:
+            None: Assertions verify validation prevents HTTP calls.
+        """
+        with pytest.raises(InvalidPostBody, match="instance_id"):
+            self.mock_data_product.approve_workflow_request(instance_id)
+        assert requests_mock.call_count == 0
+
+    @pytest.mark.parametrize("action_request", [{}, {"comment": "Reviewed"}, "Reviewed", [], False, DataProductVersionStatusUpdate(status="ready")])
+    def test_approve_workflow_request_rejects_wrong_body(self, requests_mock: Mocker, action_request: object) -> None:
+        """Reject unsupported body types, including falsey values.
+
+        Args:
+            requests_mock (Mocker): Fixture intercepting HTTP requests.
+            action_request (object): Unsupported action body.
+
+        Returns:
+            None: Assertions verify body type validation prevents HTTP calls.
+        """
+        with pytest.raises(UnsupportedPostBody, match="DataProductWorkflowActionRequest"):
+            self.mock_data_product.approve_workflow_request("4459bebd-7f92-443d-b216-289148606301", action_request)
+        assert requests_mock.call_count == 0
+
+    def test_approve_workflow_request_rejects_invalid_comment(self, requests_mock: Mocker) -> None:
+        """Revalidate a mutated comment before submitting an approval.
+
+        Args:
+            requests_mock (Mocker): Fixture intercepting HTTP requests.
+
+        Returns:
+            None: Assertions verify invalid comments prevent HTTP calls.
+        """
+        action_request = DataProductWorkflowActionRequest(comment="Reviewed")
+        action_request.comment = 42
+        with pytest.raises(InvalidPostBody, match="comment"):
+            self.mock_data_product.approve_workflow_request("4459bebd-7f92-443d-b216-289148606301", action_request)
+        assert requests_mock.call_count == 0
+
+    @pytest.mark.parametrize("status_code", [401, 403, 404, 422, 429, 500])
+    def test_approve_workflow_request_propagates_http_errors(self, requests_mock: Mocker, status_code: int) -> None:
+        """Propagate documented API failures with their response details.
+
+        Args:
+            requests_mock (Mocker): Fixture intercepting HTTP requests.
+            status_code (int): Failed API response status.
+
+        Returns:
+            None: Assertions verify the original HTTP error remains available.
+        """
+        instance_id = "4459bebd-7f92-443d-b216-289148606301"
+        requests_mock.post(f"/dps/integration/data-products/v1/workflow-requests/{instance_id}/approve", status_code=status_code, json={"detail": "Rejected"})
+        with pytest.raises(requests.HTTPError) as error:
+            self.mock_data_product.approve_workflow_request(instance_id)
+        assert error.value.response.status_code == status_code
+        assert error.value.response.json() == {"detail": "Rejected"}
+        assert requests_mock.call_count == 1
+
+    @pytest.mark.parametrize("response", [None, [], {}, "", "unexpected", 42])
+    def test_approve_workflow_request_rejects_malformed_response(self, requests_mock: Mocker, response: object) -> None:
+        """Reject empty or non-object success bodies instead of losing content.
+
+        Args:
+            requests_mock (Mocker): Fixture intercepting HTTP requests.
+            response (object): Invalid successful response body.
+
+        Returns:
+            None: An assertion verifies malformed results raise ValueError.
+        """
+        instance_id = "4459bebd-7f92-443d-b216-289148606301"
+        requests_mock.post(f"/dps/integration/data-products/v1/workflow-requests/{instance_id}/approve", json=response)
+        with pytest.raises(ValueError, match="Workflow approval responses"):
+            self.mock_data_product.approve_workflow_request(instance_id)
 
     def test_get_data_products(self, requests_mock: Mocker) -> None:
         """List products using the default Token header and requested filters.
@@ -1376,7 +1588,7 @@ product:
             status_code=200,
         )
 
-        check_results = self.mock_data_product.check_data_product(
+        check_results = self.mock_data_product.check_data_product_against_standards(
             DataProductCheck(
                 product_spec=build_data_product_spec(),
                 standards=[

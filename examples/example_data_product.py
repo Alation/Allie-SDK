@@ -4,8 +4,8 @@ Configure ``config.ini`` before running this file from the examples directory:
 
 - ``[api]``: ALATION_BASE_URL and either refresh-token or OAuth credentials.
 - ``[data_product]``: product/version/marketplace IDs, JSON spec definitions,
-  update values, report values, search text, pagination, workflow filters, and
-  permission subject.
+  update values, report values, search text, pagination, workflow filters,
+  approval request ID and comment, and permission subject.
 - ``[data_product_examples]``: switches selecting the examples to run.
 
 All switches in config.ini.sample are disabled initially. Enable create switches
@@ -52,7 +52,6 @@ example_switches = config["data_product_examples"]
 DATA_PRODUCT_ID = data_product_settings["DATA_PRODUCT_ID"]
 DATA_PRODUCT_VERSION = data_product_settings["DATA_PRODUCT_VERSION"]
 MARKETPLACE_ID = data_product_settings["MARKETPLACE_ID"]
-UPDATED_DATA_PRODUCT_VERSION = data_product_settings["UPDATED_DATA_PRODUCT_VERSION"]
 
 # ================================
 # Create Session With Your Alation Instance
@@ -106,8 +105,8 @@ if example_switches.getboolean("CREATE_DATA_PRODUCT"):
 # CHECK DATA PRODUCT
 # ================================
 
-if example_switches.getboolean("CHECK_DATA_PRODUCT"):
-    checked_product = alation.data_product.check_data_product(
+if example_switches.getboolean("CHECK_DATA_PRODUCT_AGAINST_STANDARDS"):
+    checked_product = alation.data_product.check_data_product_against_standards(
         data_product_check=allie.DataProductCheck(
             product_spec=data_product_spec,
             standards=[allie.DataProductCheckStandard.from_api_response(standard) for standard in json.loads(data_product_settings["CHECK_STANDARDS"])],
@@ -147,15 +146,6 @@ if example_switches.getboolean("LIST_DATA_PRODUCTS"):
         )
     )
     logging.info(f"Fetched {len(data_products)} data product row(s).")
-
-# ================================
-# UPDATE DATA PRODUCT
-# ================================
-
-if example_switches.getboolean("UPDATE_DATA_PRODUCT"):
-    data_product_spec.product.contactEmail = data_product_settings["UPDATED_CONTACT_EMAIL"]
-    updated_data_product = alation.data_product.update_data_product(data_product_spec=data_product_spec)
-    logging.info(f"Update data product result: {updated_data_product}")
 
 # ================================
 # FETCH A DATA PRODUCT VERSION
@@ -240,7 +230,8 @@ if example_switches.getboolean("UPDATE_DATA_MARKETPLACE"):
 # PUBLISH PRODUCT TO MARKETPLACE
 # ================================
 
-if example_switches.getboolean("PUBLISH_PRODUCT_TO_MARKETPLACE"):
+RETRIEVED_WORKFLOW_REQUEST_ID = None
+if example_switches.getboolean("PUBLISH_DATA_PRODUCT_TO_MARKETPLACE"):
     publication_job = alation.data_product.publish_data_product(
         marketplace_id=MARKETPLACE_ID,
         product_id=DATA_PRODUCT_ID,
@@ -248,7 +239,8 @@ if example_switches.getboolean("PUBLISH_PRODUCT_TO_MARKETPLACE"):
     )
     logging.info(f"Publish request status: {publication_job.status}")
     logging.info(f"Publish response: {publication_job.result.message}")
-    logging.info(f"Approval workflow request ID: {publication_job.result.workflow_request_id}")
+    RETRIEVED_WORKFLOW_REQUEST_ID = publication_job.result.workflow_request_id
+    logging.info(f"Approval workflow request ID: {RETRIEVED_WORKFLOW_REQUEST_ID}")
 
 # ================================
 # GET WORKFLOW REQUESTS
@@ -257,11 +249,14 @@ if example_switches.getboolean("PUBLISH_PRODUCT_TO_MARKETPLACE"):
 # Publication responses expose the new request's ID in
 # publication_job.result.workflow_request_id. List requests to inspect approvals.
 if example_switches.getboolean("LIST_WORKFLOW_REQUESTS", fallback=False):
+    WORKFLOW_REQUEST_ID_FROM_CONFIG = data_product_settings.get("WORKFLOW_REQUEST_ID", fallback=None)
+    WORKFLOW_REQUEST_ID = WORKFLOW_REQUEST_ID_FROM_CONFIG if RETRIEVED_WORKFLOW_REQUEST_ID is None else RETRIEVED_WORKFLOW_REQUEST_ID
+
     workflow_requests = alation.data_product.get_workflow_requests(
         query_params=allie.DataProductWorkflowRequestParams(
             data_product_id=DATA_PRODUCT_ID,
             marketplace_id=MARKETPLACE_ID,
-            target_id=data_product_settings.get("WORKFLOW_TARGET_ID", fallback="") or None,
+            target_id=WORKFLOW_REQUEST_ID or None,
             status=data_product_settings.get("WORKFLOW_STATUS", fallback="pending_approval") or None,
             created_by_me=data_product_settings.getboolean("WORKFLOW_CREATED_BY_ME", fallback=False),
             limit=data_product_settings.getint("LIST_LIMIT"),
@@ -274,14 +269,52 @@ if example_switches.getboolean("LIST_WORKFLOW_REQUESTS", fallback=False):
             f"Workflow request {workflow_request.id}: {workflow_request.status}; "
             f"approvals {workflow_request.current_approval_count}/{workflow_request.required_approval_count}; "
             f"target {workflow_request.target_kind} {workflow_request.target_id}."
+            f"workflow id {workflow_request.id}."
         )
 
 # ================================
 # APPROVE WORKFLOW REQUESTS
 # ================================
 
-# Once we have the approval workflow id we can approve the request ...
-# TODO: Support for this will be implemented at a later stage. Out of scope for this change request.
+# Set WORKFLOW_REQUEST_ID to publication_job.result.workflow_request_id or an id
+# returned by get_workflow_requests. The authenticated user must be an approver.
+if example_switches.getboolean("APPROVE_WORKFLOW_REQUEST", fallback=False):
+
+    # There are several options where the workflow request ID can come from:
+    # This is a bit convoluted here but it allows maximum flexibility (with switching certain examples on or off)
+    # 1. The config.ini file
+    WORKFLOW_REQUEST_ID_FROM_CONFIG = data_product_settings.get("WORKFLOW_REQUEST_ID", fallback="")
+    # 2. From the Get workflow requests listing run above
+    if example_switches.getboolean("LIST_WORKFLOW_REQUESTS", fallback=False):
+        for workflow_request in workflow_requests:
+            if workflow_request.product.external_product_id == DATA_PRODUCT_ID:
+                WORKFLOW_REQUEST_ID_FROM_LISTING = workflow_request.id
+                continue
+
+    # 3. From the publish data product call early on (ran further up) => Check RETRIEVED_WORKFLOW_REQUEST_ID
+
+    # logic to figure out which one should be picked:
+    # prefer the workflow request id retrieved from the publish data product call
+    if RETRIEVED_WORKFLOW_REQUEST_ID is not None:
+        WORKFLOW_REQUEST_ID = RETRIEVED_WORKFLOW_REQUEST_ID
+    # otherwise we retrieve the workflow request id from the listing call
+    elif WORKFLOW_REQUEST_ID_FROM_LISTING is not None:
+        WORKFLOW_REQUEST_ID = WORKFLOW_REQUEST_ID_FROM_LISTING
+    # as the last option we choose the workflow request id from the config.ini file
+    else:
+        WORKFLOW_REQUEST_ID = WORKFLOW_REQUEST_ID_FROM_CONFIG
+
+    approval_comment = data_product_settings.get("WORKFLOW_APPROVAL_COMMENT", fallback="")
+    approval_job = alation.data_product.approve_workflow_request(
+        workflow_request_id=WORKFLOW_REQUEST_ID,
+        action_request=allie.DataProductWorkflowActionRequest(comment=approval_comment) if approval_comment else None,
+    )
+    approved_workflow = approval_job.result
+    logging.info(f"Approval operation status: {approval_job.status}.")
+    logging.info(
+        f"Workflow request {approved_workflow.id}: {approved_workflow.status}; "
+        f"approvals {approved_workflow.current_approval_count}/{approved_workflow.required_approval_count}."
+    )
 
 # ================================
 # LIST AND FETCH PUBLISHED DATA PRODUCTS
@@ -302,6 +335,18 @@ if example_switches.getboolean("FETCH_PUBLISHED_DATA_PRODUCT"):
     logging.info(f"Fetched published product {published_product_details.product_id} version {published_product_details.version_id}.")
 
 # ================================
+# UPDATE DATA PRODUCT
+# ================================
+
+if example_switches.getboolean("UPDATE_DATA_PRODUCT"):
+    data_product_spec.product.contactEmail = data_product_settings["UPDATED_CONTACT_EMAIL"]
+    # we need to increase the version number otherwise we will receive an error
+    data_product_spec.product.version = data_product_settings["UPDATED_DATA_PRODUCT_VERSION"]
+    updated_data_product = alation.data_product.update_data_product(data_product_spec=data_product_spec)
+    logging.info(f"Update data product result: {updated_data_product}")
+
+
+# ================================
 # UPDATE A PUBLISHED DATA PRODUCT
 # ================================
 
@@ -314,9 +359,8 @@ if example_switches.getboolean("UPDATE_PUBLISHED_DATA_PRODUCT"):
     publication_job = alation.data_product.update_published_data_product(
         marketplace_id=MARKETPLACE_ID,
         product_id=DATA_PRODUCT_ID,
-        query_params=allie.DataProductPublishParams(version=UPDATED_DATA_PRODUCT_VERSION),
-        # Note: I had to explicitly state the version otherwise it would trigger the workflow on the already
-        # published version.
+        # query_params=allie.DataProductPublishParams(version=UPDATED_DATA_PRODUCT_VERSION),
+        # this will automatically pick the latest version
     )
 
     workflow_request_id = publication_job.result.workflow_request_id
@@ -324,8 +368,11 @@ if example_switches.getboolean("UPDATE_PUBLISHED_DATA_PRODUCT"):
     logging.info(f"Publication update status: {publication_job.status}")
     logging.info(f"Publication update response: {publication_job.result.message}")
     logging.info(f"Approval workflow request ID: {workflow_request_id}")
-
-    # TODO: approve the approval request - outside the scope of this change request.
+    # Note: You can use the returned workflow_request_id to approve the publish request.
+    approve_publish_request_result = alation.data_product.approve_workflow_request(
+        workflow_request_id=workflow_request_id,
+        action_request=allie.DataProductWorkflowActionRequest(comment="Contact email address updated.")
+    )
 
 
 # ================================
@@ -383,13 +430,18 @@ if example_switches.getboolean("VIEW_EFFECTIVE_PERMISSIONS"):
 # ================================
 
 if example_switches.getboolean("UNPUBLISH_PRODUCT_FROM_MARKETPLACE"):
-    publication_job = alation.data_product.unpublish_data_product(
+    unpublication_job = alation.data_product.unpublish_data_product(
         marketplace_id=MARKETPLACE_ID,
         product_id=DATA_PRODUCT_ID,
     )
-    logging.info(f"Unpublish request status: {publication_job.status}")
-    logging.info(f"Unpublish response: {publication_job.result.message}")
-    logging.info(f"Approval workflow request ID: {publication_job.result.workflow_request_id}")
+    logging.info(f"Unpublish request status: {unpublication_job.status}")
+    logging.info(f"Unpublish response: {unpublication_job.result.message}")
+    logging.info(f"Approval workflow request ID: {unpublication_job.result.workflow_request_id}")
+    # Note: You can use the returned workflow_request_id to approve the unpublish request.
+    approve_unpublish_request_result = alation.data_product.approve_workflow_request(
+        workflow_request_id=unpublication_job.result.workflow_request_id,
+        action_request=allie.DataProductWorkflowActionRequest(comment="No longer needed.")
+    )
 
 if example_switches.getboolean("DELETE_PERMISSION"):
     # Use the current role, including any change made by UPDATE_PERMISSION.

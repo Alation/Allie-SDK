@@ -918,6 +918,41 @@ def _convert_workflow_timestamp(value: str | datetime | None) -> datetime | None
 
 
 @dataclass(kw_only=True)
+class DataProductWorkflowActionRequest(BaseClass):
+    """Optional body for approving a workflow request (WorkflowActionRequest).
+
+    Attributes:
+        comment (str | None): Comment attached to the approval. None omits the
+            field; an empty string is sent unchanged.
+
+    Official documentation: https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/approval-workflows/approve_workflow_request.md
+    """
+
+    comment: str | None = None
+
+    def generate_api_payload(self) -> dict[str, Any]:
+        """Validate and serialize the optional approval comment.
+
+        Args:
+            self (DataProductWorkflowActionRequest): Approval body to serialize.
+
+        Returns:
+            dict[str, Any]: Comment object, or an empty object when unset.
+
+        Raises:
+            InvalidPostBody: If comment is neither a string nor None.
+
+        Official documentation: https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/approval-workflows/approve_workflow_request.md
+        """
+        if self.comment is not None and not isinstance(self.comment, str):
+            message = "'comment' must be a string or None for workflow approvals."
+            LOGGER.error(message)
+            raise InvalidPostBody(message)
+        LOGGER.debug("Generating workflow approval action payload.")
+        return {"comment": self.comment} if self.comment is not None else {}
+
+
+@dataclass(kw_only=True)
 class DataProductWorkflowUserInfo(BaseClass):
     """Hydrated workflow initiator or feed creator (API CreatorRef schema)."""
 

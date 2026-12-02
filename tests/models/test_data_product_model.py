@@ -31,6 +31,7 @@ from allie_sdk.models.data_product_model import (
     DataProductStandardDisplayName,
     DataProductVersionStatusUpdate,
     DataProductWithMarketplaceInfo,
+    DataProductWorkflowActionRequest,
     DataProductWorkflowAgentSummary,
     DataProductWorkflowFeedSummary,
     DataProductWorkflowProductInfo,
@@ -41,6 +42,33 @@ from allie_sdk.models.data_product_model import (
 
 
 class TestDataProductModels:
+    @pytest.mark.parametrize("comment", [None, "", "Reviewed — ready to publish"])
+    def test_workflow_action_request_payload(self, comment: str | None) -> None:
+        """Serialize optional comments without dropping empty strings.
+
+        Args:
+            comment (str | None): Supported approval comment value.
+
+        Returns:
+            None: Assertions verify the payload and public SDK export.
+        """
+        action_request = DataProductWorkflowActionRequest(comment=comment)
+        assert action_request.generate_api_payload() == ({"comment": comment} if comment is not None else {})
+        assert allie.DataProductWorkflowActionRequest is DataProductWorkflowActionRequest
+
+    @pytest.mark.parametrize("comment", [42, True, [], {}])
+    def test_workflow_action_request_rejects_invalid_comment(self, comment: object) -> None:
+        """Reject comments that do not match the nullable string API schema.
+
+        Args:
+            comment (object): Unsupported approval comment value.
+
+        Returns:
+            None: An assertion verifies invalid comments raise InvalidPostBody.
+        """
+        with pytest.raises(InvalidPostBody, match="comment"):
+            DataProductWorkflowActionRequest(comment=comment).generate_api_payload()
+
     def test_workflow_request_maps_response(self) -> None:
         """Map workflow details while retaining IDs, payloads, and evaluations.
 

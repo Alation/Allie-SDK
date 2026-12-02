@@ -2,6 +2,7 @@
 import json
 import logging
 from typing import Any, Literal, overload
+from uuid import UUID
 
 import requests
 import yaml
@@ -31,6 +32,7 @@ from ..models.data_product_model import (
     DataProductSpec,
     DataProductVersionStatusUpdate,
     DataProductWithMarketplaceInfo,
+    DataProductWorkflowActionRequest,
     DataProductWorkflowRequest,
     DataProductWorkflowRequestParams,
     PublishedDataProductParams,
@@ -285,6 +287,63 @@ class AlationDataProduct(RequestHandler):
             params["offset"] = len(workflow_requests)
             LOGGER.debug(f"Fetching more workflow requests at offset {params['offset']}.")
 
+    def approve_workflow_request(
+        self,
+        workflow_request_id: str,
+        action_request: DataProductWorkflowActionRequest | None = None,
+    ) -> JobDetails:
+        """Approve a workflow request, optionally attaching a comment.
+
+        Args:
+            workflow_request_id (str): Workflow request UUID returned as id by
+                get_workflow_requests or workflow_request_id by publication.
+            action_request (DataProductWorkflowActionRequest | None): Optional
+                comment body. Defaults to None to send no request body.
+
+        Returns:
+            JobDetails: Successful operation with the updated
+            DataProductWorkflowRequest in result. Its workflow status may still
+            be pending_approval when further approvals are required. For agent
+            targets, agent is None; feed targets include feed details.
+
+        Raises:
+            InvalidPostBody: If instance_id is not a UUID string or the comment
+                is neither a string nor None.
+            UnsupportedPostBody: If action_request has an unsupported type.
+            ValueError: If the response is not a non-empty object.
+            requests.HTTPError: If the approval request fails.
+
+        Official documentation: https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/approval-workflows/approve_workflow_request.md
+        """
+        try:
+            UUID(workflow_request_id)
+        except (ValueError, TypeError, AttributeError) as error:
+            message = "'instance_id' must be a valid workflow request UUID string."
+            LOGGER.error(message)
+            raise InvalidPostBody(message) from error
+
+        body = None
+        if action_request is not None:
+            if not isinstance(action_request, DataProductWorkflowActionRequest):
+                message = "'action_request' must be a DataProductWorkflowActionRequest instance or None."
+                LOGGER.error(message)
+                raise UnsupportedPostBody(message)
+            body = action_request.generate_api_payload()
+
+        LOGGER.info(f"Approving workflow request '{workflow_request_id}'.")
+        response = self.post(
+            url=f"/dps/integration/data-products/v1/workflow-requests/{workflow_request_id}/approve",
+            body=body,
+        )
+        if not isinstance(response, dict) or not response:
+            message = "Workflow approval responses must be a non-empty object."
+            LOGGER.error(message)
+            raise ValueError(message)
+
+        job_details = JobDetails.from_api_response(self._map_request_success_to_job_details(response_data=response))
+        job_details.result = DataProductWorkflowRequest.from_api_response(response)
+        return job_details
+
     def get_data_products(
         self,
         query_params: DataProductParams | None = None,
@@ -293,6 +352,9 @@ class AlationDataProduct(RequestHandler):
 
         All result pages are fetched unless query_params explicitly sets a limit
         or offset.
+
+        Note: Custom data product properties are not supported at the moment. If custom properties are important, use
+        the get_data_product method instead since you can get it to return YAML or JSON.
 
         Args:
             query_params (DataProductParams, optional): Product IDs, role and action
@@ -305,6 +367,10 @@ class AlationDataProduct(RequestHandler):
 
         Official documentation: https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/data-products/list_data_products
         """
+
+        # TODO: Add support for YAML or JSON output to support custom properties and any other properties currently
+        # not available in the data model. get_data_product() already supports this, so mirror implementation.
+
         validate_query_params(query_params, DataProductParams)
         params = query_params.generate_params_dict() if query_params else None
         paginate = self._paginate_when_unbounded(query_params)
@@ -371,6 +437,8 @@ class AlationDataProduct(RequestHandler):
                 replacement specification as a typed model, a dictionary containing
                 the product definition, or a YAML string. Models and dictionaries
                 are validated locally; YAML is sent directly to the API.
+                Note: You need to increase the version number in the data product spec otherwise
+                you will receive an error
 
         Returns:
             JobDetails | None: Operation status with the API's message stored in
@@ -1018,7 +1086,7 @@ class AlationDataProduct(RequestHandler):
         else:
             return self._parse_publication_job(response)
 
-    def check_data_product(self, data_product_check: DataProductCheck) -> list[DataProductCheckResultItem]:
+    def check_data_product_against_standards(self, data_product_check: DataProductCheck) -> list[DataProductCheckResultItem]:
         """Evaluate a data product specification against supplied standards.
 
         Args:
