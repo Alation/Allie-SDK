@@ -41,6 +41,7 @@ from allie_sdk.models.data_product_model import (
 from allie_sdk.models.job_model import JobDetails
 
 PRODUCT_REVIEWS_PATH = "/dps/integration/data-products/v1/data-product/review"
+BOOKMARKS_PATH = "/dps/integration/data-products/v1/data-product/bookmarks/"
 
 
 def build_product_review_summary(external_product_id: str) -> dict[str, Any]:
@@ -128,6 +129,162 @@ class TestDataProductMethods:
             session=requests.session(),
             host="https://test.com",
         )
+
+    @pytest.mark.parametrize("bound", [{"limit": 1}, {"offset": 0}])
+    def test_get_bookmarked_data_products_returns_one_page(self, requests_mock: Mocker, bound: dict[str, int]) -> None:
+        """Keep page links when a bound is set and send all explicit parameters.
+
+        Args:
+            requests_mock: Fixture intercepting requests to Alation.
+            bound: Explicit page limit or offset.
+
+        Returns:
+            None. Checks the page, query string, and authentication header.
+        """
+        next_link = f"{BOOKMARKS_PATH}?limit=1&offset=1"
+        previous_link = f"{BOOKMARKS_PATH}?limit=1&offset=0"
+        requests_mock.get(
+            f"https://test.com{BOOKMARKS_PATH}",
+            json={
+                "count": 3,
+                "next": next_link,
+                "previous": previous_link,
+                "results": [{"product_id": "finance:sales", "version_id": "1.0.0", "bookmark_count": 7}],
+            },
+        )
+
+        response = self.mock_data_product.get_bookmarked_data_products(
+            allie.BookmarkedDataProductParams(marketplace_id="finance:public", show_pending_reviews=False, **bound)
+        )
+
+        assert isinstance(response, allie.BookmarkedDataProductsResponse)
+        assert (response.count, response.next, response.previous) == (3, next_link, previous_link)
+        assert response.results == [allie.BookmarkedDataProduct(product_id="finance:sales", version_id="1.0.0", bookmark_count=7)]
+        assert requests_mock.call_count == 1
+        assert requests_mock.last_request.headers["TOKEN"] == "test-token"
+        assert requests_mock.last_request.qs == {
+            "marketplace_id": ["finance:public"],
+            "show_pending_reviews": ["false"],
+            **{key: [str(value)] for key, value in bound.items()},
+        }
+
+    def test_get_bookmarked_data_products_follows_next_links(self, requests_mock: Mocker) -> None:
+        """Combine pages in API order while keeping filters in subsequent requests.
+
+        Args:
+            requests_mock: Fixture intercepting requests to Alation.
+
+        Returns:
+            None. Checks the aggregate response and request history.
+        """
+        filters = "marketplace_id=finance%3Apublic&show_pending_reviews=true"
+        requests_mock.get(
+            f"https://test.com{BOOKMARKS_PATH}",
+            [
+                {
+                    "json": {
+                        "count": 3,
+                        "next": f"?offset=1&{filters}",
+                        "previous": None,
+                        "results": [{"product_id": "newest", "bookmark_count": 3, "pending_review_count": 0}],
+                    },
+                },
+                {
+                    "json": {
+                        "count": 3,
+                        "next": f"https://test.com{BOOKMARKS_PATH}?offset=2&{filters}",
+                        "previous": BOOKMARKS_PATH,
+                        "results": [{"product_id": "previous", "bookmark_count": 8, "pending_review_count": None}],
+                    },
+                },
+                {
+                    "json": {
+                        "count": 3,
+                        "next": None,
+                        "previous": f"?offset=1&{filters}",
+                        "results": [{"product_id": "oldest", "bookmark_count": 5, "pending_review_count": 2}],
+                    },
+                },
+            ],
+        )
+
+        response = self.mock_data_product.get_bookmarked_data_products(
+            allie.BookmarkedDataProductParams(marketplace_id="finance:public", show_pending_reviews=True)
+        )
+
+        assert (response.count, response.next, response.previous) == (3, None, None)
+        assert [(product.product_id, product.bookmark_count) for product in response.results] == [("newest", 3), ("previous", 8), ("oldest", 5)]
+        assert [product.pending_review_count for product in response.results] == [0, None, 2]
+        assert [request.qs.get("offset") for request in requests_mock.request_history] == [None, ["1"], ["2"]]
+        assert all(request.qs["marketplace_id"] == ["finance:public"] for request in requests_mock.request_history)
+        assert all(request.qs["show_pending_reviews"] == ["true"] for request in requests_mock.request_history)
+
+    def test_get_bookmarked_data_products_empty(self, requests_mock: Mocker) -> None:
+        """Use API defaults and return a typed page for a user with no bookmarks.
+
+        Args:
+            requests_mock: Fixture intercepting requests to Alation.
+
+        Returns:
+            None. Checks the empty page and default request.
+        """
+        requests_mock.get(f"https://test.com{BOOKMARKS_PATH}", json={"count": 0, "next": None, "previous": None, "results": []})
+
+        assert self.mock_data_product.get_bookmarked_data_products() == allie.BookmarkedDataProductsResponse(count=0, next=None, previous=None, results=[])
+        assert requests_mock.last_request.qs == {}
+
+    @pytest.mark.parametrize("response_body", [[], {}, {"count": 1, "next": None, "previous": None, "results": ["invalid"]}])
+    def test_get_bookmarked_data_products_rejects_invalid_response(self, requests_mock: Mocker, response_body: object) -> None:
+        """Raise for an invalid results envelope.
+
+        Args:
+            requests_mock: Fixture intercepting requests to Alation.
+            response_body: Malformed API response.
+
+        Returns:
+            None. Checks that the method raises a contextual ValueError.
+        """
+        requests_mock.get(f"https://test.com{BOOKMARKS_PATH}", json=response_body)
+
+        with pytest.raises(ValueError, match="Invalid bookmarked data products response"):
+            self.mock_data_product.get_bookmarked_data_products()
+
+    def test_get_bookmarked_data_products_propagates_page_error(self, requests_mock: Mocker) -> None:
+        """Raise the HTTP error if a later page request fails.
+
+        Args:
+            requests_mock: Fixture intercepting requests to Alation.
+
+        Returns:
+            None. Checks the propagated status code.
+        """
+        requests_mock.get(
+            f"https://test.com{BOOKMARKS_PATH}",
+            [
+                {"json": {"count": 2, "next": "?offset=1", "previous": None, "results": [{"product_id": "first"}]}},
+                {"status_code": 403, "json": {"detail": "Forbidden"}},
+            ],
+        )
+
+        with pytest.raises(requests.HTTPError) as error:
+            self.mock_data_product.get_bookmarked_data_products()
+
+        assert error.value.response.status_code == 403
+        assert requests_mock.call_count == 2
+
+    def test_get_bookmarked_data_products_rejects_wrong_parameter_model(self, requests_mock: Mocker) -> None:
+        """Reject query parameters for the general product list before sending a request.
+
+        Args:
+            requests_mock: Fixture intercepting requests to Alation.
+
+        Returns:
+            None. Checks the parameter error and request count.
+        """
+        with pytest.raises(UnsupportedQueryParams, match="BookmarkedDataProductParams"):
+            self.mock_data_product.get_bookmarked_data_products(DataProductParams(limit=1))
+
+        assert requests_mock.call_count == 0
 
     @pytest.mark.parametrize("bound", [{"limit": 1}, {"offset": 0}])
     def test_get_data_product_reviews_returns_one_page(self, requests_mock: Mocker, bound: dict[str, int]) -> None:
