@@ -15,7 +15,7 @@ The Data Products methods use the `/dps/integration/data-products/v1/` API names
 - Data product version management
 - Marketplace CRUD
 - Publishing
-- Approval workflow request listing
+- Approval workflow request listing and approval
 - Standards checks
 - Marketplace search
 - Permission management
@@ -65,13 +65,13 @@ Use `DataMarketplaceSpec` when creating or updating a marketplace.
 | `DataProductSearchResponse` | Marketplace search response containing `results` and `search_id`. |
 | `DataProductSearchResultItem` | Search match containing a `DataProductWithMarketplaceInfo` in `product` and a `suggestion`. |
 | `DataProductPublicationResponse` | API `message` and `workflow_request_id` stored in `JobDetails.result` by publish, update-published, and unpublish methods. |
-| `DataProductWorkflowRequest` | Approval request with status, approval counts, action payload, timestamps, and nested target/initiator details. |
+| `DataProductWorkflowRequest` | Approval request with status, approval counts, action payload, timestamps, and nested target/initiator details. Returned by listing and stored in `JobDetails.result` by approval. |
 | `DataProductWorkflowProductInfo` | External product ID, version, name, contact details, and chat flag on a workflow request. |
 | `DataProductWorkflowUserInfo` | Hydrated user identity used for the workflow initiator and feed creator (API `CreatorRef`). |
 | `DataProductWorkflowAgentSummary` | Agent identity, prompt, tags, owner, and timestamps for agent targets. |
 | `DataProductWorkflowFeedSummary` | Feed identity, page count, creator details, and timestamps for feed targets. |
 | `DataMarketplace` | Marketplace returned by list and get endpoints, and stored in `JobDetails.result` by marketplace updates. |
-| `JobDetails` | Operation status returned by version status updates, marketplace creation and updates, publication, deletion, and permission methods. Version status updates store a `DataProduct` in `result`; marketplace updates store a `DataMarketplace`. Marketplace creation stores the API's success message in `msg`. |
+| `JobDetails` | Operation status returned by version status updates, marketplace creation and updates, publication, workflow approval, deletion, and permission methods. Version status updates store a `DataProduct` in `result`; marketplace updates store a `DataMarketplace`; workflow approval stores a `DataProductWorkflowRequest`. Marketplace creation stores the API's success message in `msg`. |
 | `DataProductMarketplaceAssociation` | Marketplace association entry attached to a `DataProduct`. |
 | `DataProductVersionSummary` | Version summary returned when `group_by_product=True`. |
 
@@ -84,6 +84,7 @@ Use `DataMarketplaceSpec` when creating or updating a marketplace.
 | `PublishedDataProductParams` | Optional query parameters for `get_published_data_products`. |
 | `DataProductPublishParams` | Optional `version` query parameter for publish/update-published calls. |
 | `DataProductWorkflowRequestParams` | Optional product, marketplace, target, status, creator, and pagination filters for `get_workflow_requests`. |
+| `DataProductWorkflowActionRequest` | Optional approval body with a nullable `comment` string. |
 | `DataProductVersionStatusUpdate` | Request body for `update_data_product_version_status`. |
 | `DataProductCheck` | Request body for `check_data_product`. |
 | `DataProductCheckStandard` | Standard entry used inside `DataProductCheck`. |
@@ -341,6 +342,56 @@ An unsupported query model raises `UnsupportedQueryParams`. Malformed response
 shapes raise `ValueError`, and HTTP failures propagate as `requests.HTTPError`,
 including failures on later pages.
 
+#### Approve a Workflow Request
+
+```python
+approve_workflow_request(
+    instance_id: str,
+    action_request: DataProductWorkflowActionRequest | None = None,
+) -> JobDetails
+```
+
+Approves a request using
+`POST /dps/integration/data-products/v1/workflow-requests/{instance_id}/approve`
+(no trailing slash). See the
+[official approval endpoint documentation](https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/approval-workflows/approve_workflow_request.md).
+Use the workflow instance UUID returned by a publication method in
+`result.workflow_request_id`, or the `id` from `get_workflow_requests`.
+The authenticated user must have approval permission.
+
+Omit `action_request` to send no request body. Pass
+`DataProductWorkflowActionRequest(comment="...")` to attach a comment.
+An unset or `None` comment serializes to `{}`; an empty string is sent unchanged.
+
+```python
+approval_job = alation.data_product.approve_workflow_request(
+    instance_id="4459bebd-7f92-443d-b216-289148606301",
+    action_request=allie.DataProductWorkflowActionRequest(
+        comment="Reviewed the specification and marketplace standards.",
+    ),
+)
+print(approval_job.status)  # successful
+workflow = approval_job.result  # DataProductWorkflowRequest
+print(workflow.status)  # approved or pending_approval
+print(workflow.current_approval_count, workflow.required_approval_count)
+
+# Alternatively, approve without attaching a comment:
+# approval_job = alation.data_product.approve_workflow_request(instance_id=workflow_id)
+```
+
+The job's `successful` status means the approval call succeeded. The workflow can
+remain `pending_approval` until all required approvals and steps are complete.
+`result` uses the same nested models and timestamp conversion as workflow listing.
+For agent targets, the approval response has `agent=None`; the API requires
+`GET /workflow-requests/{instance_id}` to retrieve agent details. Feed targets
+include a typed `DataProductWorkflowFeedSummary` in `feed`.
+
+Invalid UUID strings or non-string comments raise `InvalidPostBody` before HTTP.
+An unsupported action body raises `UnsupportedPostBody`. Empty or non-object
+success responses raise `ValueError`. API failures propagate as
+`requests.HTTPError`, preserving the response (including 401, 403, 404, 422, 429,
+and 500 errors).
+
 ### Checks, Search, and Permissions
 
 ```python
@@ -384,6 +435,13 @@ Enable `LIST_WORKFLOW_REQUESTS` in `[data_product_examples]` of `examples/config
 and configure the `WORKFLOW_*` filters in `[data_product]`. Defaults and available
 switches are listed in `examples/config.ini.sample`.
 
+Enable `APPROVE_WORKFLOW_REQUEST` and set `WORKFLOW_REQUEST_ID` in `[data_product]`
+to run the approval example. Set `WORKFLOW_APPROVAL_COMMENT` to attach a comment,
+or leave it blank to send no body.
+
 For a validation-failure example, see `/example_errors/data_product/create_data_product_invalid_spec.py`.
 For invalid workflow status validation, see `/example_errors/data_product/get_workflow_requests_invalid_status.py`
 and enable `LIST_WORKFLOW_REQUESTS_INVALID_STATUS` in `example_errors/config.ini`.
+For invalid approval comment validation, see
+`/example_errors/data_product/approve_workflow_request_invalid_comment.py`
+and enable `APPROVE_WORKFLOW_REQUEST_INVALID_COMMENT` in `example_errors/config.ini`.

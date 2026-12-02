@@ -1,6 +1,7 @@
 # How to navigate the repo
 
 The main code base of Allie-SDK is within the `allie_sdk` folder. Inside this folder you can find:
+- The `context` folder includes additional information that LLMs can use when writing code based on Allie-SDK.
 - The `core` folder which includes core functionality used across all the methods and also essential functionality around authentication etc. 
 - The `methods` folder includes dedicated files for each Alation Alation API endpoint and lists all the methods that are available for this API endpoint.
 - The `models` folder includes dedicated files for each Alation Alation API endpoint and lists all the data classes required for this API endpoint. The data classes are used with the related method file in the `methods` folder.
@@ -31,7 +32,9 @@ uv sync
 - use double quotes instead of single quotes were possible
 - use f-strings not old-fashioned string variable substitutions
 - The result of a POST, PUT or PATCH method should be of type `JobDetails` (or inherit from it). Any content from the response should be mapped to `JobDetails.result`.
-- When creating the examples, add switches for each example which can be configured in `config.ini`.  Existing example that you can use as a reference: `example_data_product.py`.
+- When creating the examples:
+  - add switches for each example which can be configured in `config.ini` (and mirror this in `config.ini.sample`).  Existing example that you can use as a reference: `example_data_product.py`.
+  - if possible, create the examples in such a way that tehy go through the whole life cycle: So you utilise first the post method, then get, then put and finally delete.
 
 # Code Standards
 

@@ -111,6 +111,7 @@ from .models import (
     DataProductVersionSummary,
     DataProductVersionStatusUpdate,
     DataProductWithMarketplaceInfo,
+    DataProductWorkflowActionRequest as DataProductWorkflowActionRequest,
     DataProductWorkflowAgentSummary,
     DataProductWorkflowFeedSummary,
     DataProductWorkflowProductInfo,
