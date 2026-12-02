@@ -1,9 +1,11 @@
 """Tests for the Data Products API data models."""
 
-from datetime import datetime
+from datetime import datetime, timezone
+from typing import Any
 
 import pytest
 
+import allie_sdk as allie
 from allie_sdk.core.custom_exceptions import InvalidPostBody
 from allie_sdk.models.data_product_model import (
     DataMarketplace,
@@ -29,10 +31,222 @@ from allie_sdk.models.data_product_model import (
     DataProductStandardDisplayName,
     DataProductVersionStatusUpdate,
     DataProductWithMarketplaceInfo,
+    DataProductWorkflowAgentSummary,
+    DataProductWorkflowFeedSummary,
+    DataProductWorkflowProductInfo,
+    DataProductWorkflowRequest,
+    DataProductWorkflowRequestParams,
+    DataProductWorkflowUserInfo,
 )
 
 
 class TestDataProductModels:
+    def test_workflow_request_maps_response(self) -> None:
+        """Map workflow details while retaining IDs, payloads, and evaluations.
+
+        Returns:
+            None: Assertions verify typed nested details and lossless values.
+        """
+        response = {
+            "id": "4459bebd-7f92-443d-b216-289148606301",
+            "workflow_id": "b0838f50-a82f-462b-93a1-68eb0f09357e",
+            "data_product_id": "f8133b70-aa93-41f4-aa57-fd2445e44a6f",
+            "data_product_version_id": "87738a62-e0c6-4968-85f8-ee51a69bb4ca",
+            "product": {
+                "external_product_id": "finance:sales",
+                "data_product_version": "2.0.0",
+                "name": "Sales",
+                "contact_name": "Finance",
+                "contact_email": "finance@example.com",
+                "chat_enabled": False,
+            },
+            "marketplace_id": "798a4f76-f69b-4d5d-b1dd-d0f2bf930259",
+            "external_marketplace_id": "finance:public",
+            "target_kind": "data_product_version",
+            "target_id": "87738a62-e0c6-4968-85f8-ee51a69bb4ca",
+            "agent": None,
+            "feed": None,
+            "action_type": "list",
+            "action_payload": '{"version": "2.0.0"}',
+            "status": "pending_approval",
+            "current_step_order": 0,
+            "required_approval_count": 2,
+            "current_approval_count": 0,
+            "comments": "Ready for review",
+            "initiated_by": 42,
+            "initiator_info": {"id": 42, "name": "reviewer", "display_name": "Reviewer", "photo_url": None, "url": "/user/42/"},
+            "initiated_at": "2026-11-30T10:00:00Z",
+            "completed_at": None,
+            "standards_evaluation": [{"passed": True, "custom": {"score": 98.5}}],
+            "ts_created": "2026-11-30T10:00:00.123456+00:00",
+            "ts_updated": "2026-11-30T12:00:00+02:00",
+            "future_field": "ignored",
+        }
+
+        workflow = DataProductWorkflowRequest.from_api_response(response)
+
+        assert isinstance(workflow.product, DataProductWorkflowProductInfo)
+        assert workflow.product.external_product_id == "finance:sales"
+        assert workflow.product.data_product_version == "2.0.0"
+        assert workflow.product.contact_email == "finance@example.com"
+        assert workflow.product.chat_enabled is False
+        assert isinstance(workflow.initiator_info, DataProductWorkflowUserInfo)
+        assert workflow.initiator_info.id == 42
+        assert workflow.initiator_info.display_name == "Reviewer"
+        assert workflow.initiated_at == datetime(2026, 11, 30, 10, tzinfo=timezone.utc)
+        assert workflow.ts_created.microsecond == 123456
+        assert workflow.ts_updated.utcoffset().total_seconds() == 7200
+        assert workflow.completed_at is None
+        for name in (
+            "id",
+            "workflow_id",
+            "data_product_id",
+            "data_product_version_id",
+            "marketplace_id",
+            "external_marketplace_id",
+            "target_kind",
+            "target_id",
+            "agent",
+            "feed",
+            "action_type",
+            "action_payload",
+            "status",
+            "current_step_order",
+            "required_approval_count",
+            "current_approval_count",
+            "comments",
+            "initiated_by",
+            "standards_evaluation",
+        ):
+            assert getattr(workflow, name) == response[name]
+
+    def test_workflow_request_maps_agent_and_feed(self) -> None:
+        """Map non-product workflow targets and their nullable user details.
+
+        Returns:
+            None: Assertions verify agent/feed models and timestamp conversion.
+        """
+        agent_request = DataProductWorkflowRequest.from_api_response(
+            {
+                "target_kind": "agent",
+                "data_product_id": None,
+                "product": {"external_product_id": None},
+                "agent": {"id": "agent-id", "tags": ["finance"], "created_at": "2026-11-30T10:00:00Z", "owner_user_id": None},
+            }
+        )
+        feed_request = DataProductWorkflowRequest.from_api_response(
+            {
+                "target_kind": "feed",
+                "product": None,
+                "feed": {"external_feed_id": "sales-feed", "page_count": 2, "created_by_info": {"id": None}, "ts_updated": "2026-11-30T10:00:00Z"},
+            }
+        )
+
+        assert isinstance(agent_request.agent, DataProductWorkflowAgentSummary)
+        assert agent_request.agent.tags == ["finance"]
+        assert agent_request.agent.created_at == datetime(2026, 11, 30, 10, tzinfo=timezone.utc)
+        assert agent_request.agent.owner_user_id is None
+        assert agent_request.data_product_id is None
+        assert agent_request.product.external_product_id is None
+        assert isinstance(feed_request.feed, DataProductWorkflowFeedSummary)
+        assert feed_request.feed.page_count == 2
+        assert feed_request.feed.external_feed_id == "sales-feed"
+        assert isinstance(feed_request.feed.created_by_info, DataProductWorkflowUserInfo)
+        assert feed_request.feed.created_by_info.id is None
+        assert feed_request.feed.ts_updated == datetime(2026, 11, 30, 10, tzinfo=timezone.utc)
+        assert feed_request.product is None
+        assert feed_request.agent is None
+
+    def test_workflow_request_preserves_typed_values_and_nulls(self) -> None:
+        """Accept typed nested objects and keep independent mutable defaults.
+
+        Returns:
+            None: Assertions verify objects are preserved and exports are public.
+        """
+        product = DataProductWorkflowProductInfo(name="Sales")
+        initiator = DataProductWorkflowUserInfo(id=42)
+        agent = DataProductWorkflowAgentSummary()
+        feed = DataProductWorkflowFeedSummary(created_by_info=initiator)
+        timestamp = datetime(2026, 11, 30, tzinfo=timezone.utc)
+        workflow = DataProductWorkflowRequest(product=product, initiator_info=initiator, agent=agent, feed=feed, completed_at=timestamp)
+
+        assert workflow.product is product
+        assert workflow.initiator_info is initiator
+        assert workflow.agent is agent
+        assert workflow.feed is feed
+        assert workflow.feed.created_by_info is initiator
+        assert workflow.completed_at is timestamp
+        assert workflow.standards_evaluation is None
+        agent.tags.append("sales")
+        assert DataProductWorkflowAgentSummary().tags == []
+        for model in (
+            DataProductWorkflowRequest,
+            DataProductWorkflowRequestParams,
+            DataProductWorkflowProductInfo,
+            DataProductWorkflowUserInfo,
+            DataProductWorkflowAgentSummary,
+            DataProductWorkflowFeedSummary,
+        ):
+            assert getattr(allie, model.__name__) is model
+
+    def test_workflow_request_rejects_invalid_timestamp(self) -> None:
+        """Reject invalid timestamps instead of silently losing API values.
+
+        Returns:
+            None: An assertion verifies timestamp parsing raises ValueError.
+        """
+        with pytest.raises(ValueError):
+            DataProductWorkflowRequest.from_api_response({"initiated_at": "invalid"})
+
+    @pytest.mark.parametrize("status", ["pending_approval", "approved", "rejected", "cancelled"])
+    def test_workflow_request_params(self, status: str) -> None:
+        """Serialize every filter with the documented offset key.
+
+        Args:
+            status (str): Supported status to include in the query.
+
+        Returns:
+            None: Assertions verify defaults, filters, False, and zero values.
+        """
+        values = {
+            "data_product_id": "finance:sales",
+            "marketplace_id": "finance:public",
+            "target_id": "87738a62-e0c6-4968-85f8-ee51a69bb4ca",
+            "status": status,
+            "created_by_me": False,
+            "limit": 100,
+            "offset": 0,
+        }
+        assert DataProductWorkflowRequestParams(**values).generate_params_dict() == values
+        assert DataProductWorkflowRequestParams().generate_params_dict() == {}
+
+    @pytest.mark.parametrize(
+        "values",
+        [
+            {"status": "unknown"},
+            {"limit": 0},
+            {"limit": 101},
+            {"limit": True},
+            {"limit": 1.5},
+            {"limit": "50"},
+            {"offset": -1},
+            {"offset": False},
+            {"offset": 1.5},
+            {"offset": "0"},
+        ],
+    )
+    def test_workflow_request_params_reject_invalid_values(self, values: dict[str, Any]) -> None:
+        """Validate status and pagination bounds before sending a request.
+
+        Args:
+            values (dict[str, Any]): Invalid filter values to validate.
+
+        Returns:
+            None: An assertion verifies invalid parameters raise ValueError.
+        """
+        with pytest.raises(ValueError, match="Workflow"):
+            DataProductWorkflowRequestParams(**values).generate_params_dict()
+
     def test_data_product_spec_generates_payload(self):
         spec = DataProductSpec(
             product=DataProductSpecDefinition(

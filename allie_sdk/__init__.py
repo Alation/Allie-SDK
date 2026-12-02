@@ -1,6 +1,7 @@
 from .alation import Alation
 from .models import (
     AccessToken,
+    AuthHeaderType,
     BIFolder,
     BIFolderItem,
     BIFolderParams,
@@ -110,6 +111,12 @@ from .models import (
     DataProductVersionSummary,
     DataProductVersionStatusUpdate,
     DataProductWithMarketplaceInfo,
+    DataProductWorkflowAgentSummary,
+    DataProductWorkflowFeedSummary,
+    DataProductWorkflowProductInfo,
+    DataProductWorkflowRequest,
+    DataProductWorkflowRequestParams,
+    DataProductWorkflowUserInfo,
     DataQualityField,
     DataQualityFieldItem,
     DataQualityFieldParams,

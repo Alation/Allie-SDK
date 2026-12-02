@@ -38,6 +38,7 @@ dev = [
     "pytest>=8.4.2",
     "requests-mock>=1.12.1",
     "ruff>=0.14.3",
+    "types-pyyaml>=6.0.12.20261122",
 ]
 
 [project.urls]

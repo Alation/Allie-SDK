@@ -15,6 +15,7 @@ The Data Products methods use the `/dps/integration/data-products/v1/` API names
 - Data product version management
 - Marketplace CRUD
 - Publishing
+- Approval workflow request listing
 - Standards checks
 - Marketplace search
 - Permission management
@@ -64,6 +65,11 @@ Use `DataMarketplaceSpec` when creating or updating a marketplace.
 | `DataProductSearchResponse` | Marketplace search response containing `results` and `search_id`. |
 | `DataProductSearchResultItem` | Search match containing a `DataProductWithMarketplaceInfo` in `product` and a `suggestion`. |
 | `DataProductPublicationResponse` | API `message` and `workflow_request_id` stored in `JobDetails.result` by publish, update-published, and unpublish methods. |
+| `DataProductWorkflowRequest` | Approval request with status, approval counts, action payload, timestamps, and nested target/initiator details. |
+| `DataProductWorkflowProductInfo` | External product ID, version, name, contact details, and chat flag on a workflow request. |
+| `DataProductWorkflowUserInfo` | Hydrated user identity used for the workflow initiator and feed creator (API `CreatorRef`). |
+| `DataProductWorkflowAgentSummary` | Agent identity, prompt, tags, owner, and timestamps for agent targets. |
+| `DataProductWorkflowFeedSummary` | Feed identity, page count, creator details, and timestamps for feed targets. |
 | `DataMarketplace` | Marketplace returned by list and get endpoints, and stored in `JobDetails.result` by marketplace updates. |
 | `JobDetails` | Operation status returned by version status updates, marketplace creation and updates, publication, deletion, and permission methods. Version status updates store a `DataProduct` in `result`; marketplace updates store a `DataMarketplace`. Marketplace creation stores the API's success message in `msg`. |
 | `DataProductMarketplaceAssociation` | Marketplace association entry attached to a `DataProduct`. |
@@ -77,6 +83,7 @@ Use `DataMarketplaceSpec` when creating or updating a marketplace.
 | `DataMarketplaceParams` | Optional query parameters for `get_data_marketplaces` and `get_data_marketplace`. |
 | `PublishedDataProductParams` | Optional query parameters for `get_published_data_products`. |
 | `DataProductPublishParams` | Optional `version` query parameter for publish/update-published calls. |
+| `DataProductWorkflowRequestParams` | Optional product, marketplace, target, status, creator, and pagination filters for `get_workflow_requests`. |
 | `DataProductVersionStatusUpdate` | Request body for `update_data_product_version_status`. |
 | `DataProductCheck` | Request body for `check_data_product`. |
 | `DataProductCheckStandard` | Standard entry used inside `DataProductCheck`. |
@@ -267,6 +274,73 @@ The `successful` job status means the request succeeded. Publication changes tak
 effect after the workflow request is approved. If the API returns an empty body,
 `result` is still a `DataProductPublicationResponse`, with both fields set to `None`.
 
+### Approval Workflow Requests
+
+```python
+get_workflow_requests(
+    query_params: DataProductWorkflowRequestParams | None = None,
+) -> list[DataProductWorkflowRequest]
+```
+
+Lists requests using `GET /dps/integration/data-products/v1/workflow-requests/`.
+See the [official endpoint documentation](https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/approval-workflows/list_workflow_requests.md).
+The API returns a bare JSON array, which the SDK converts into typed models.
+An empty array returns `[]`.
+
+| Filter | Meaning |
+|------|------|
+| `data_product_id` | External product ID, such as `last-quarter-sales`. |
+| `marketplace_id` | External marketplace ID, such as `acme-market-2`. |
+| `target_id` | Internal UUID of the target, including agent or feed targets. |
+| `status` | `pending_approval`, `approved`, `rejected`, or `cancelled`. |
+| `created_by_me` | Restrict to requests created by the authenticated user when `True`. API default: `False`. |
+| `limit` | Page size from 1 to 100. API default for a single page: 50. |
+| `offset` | Non-negative number of results to skip. API default: 0. |
+
+Without an explicit `limit` or `offset`, the SDK fetches all pages, preserving
+filters and requesting at most 100 rows per page until a short or empty page.
+Setting either pagination bound, including `offset=0`, fetches just one page.
+This endpoint sends `offset` directly; it does not map that field to `skip`.
+
+```python
+# Fetch all pending requests for this product and marketplace.
+workflow_requests = alation.data_product.get_workflow_requests(
+    query_params=allie.DataProductWorkflowRequestParams(
+        data_product_id="last-quarter-sales",
+        marketplace_id="acme-market-2",
+        status="pending_approval",
+    ),
+)
+for workflow_request in workflow_requests:
+    print(workflow_request.id, workflow_request.status)
+    print(workflow_request.current_approval_count, workflow_request.required_approval_count)
+    if workflow_request.product is not None:
+        print(workflow_request.product.external_product_id)
+
+# Fetch a single page of requests initiated by the current user.
+workflow_page = alation.data_product.get_workflow_requests(
+    query_params=allie.DataProductWorkflowRequestParams(
+        created_by_me=True,
+        limit=25,
+        offset=0,
+    ),
+)
+```
+
+The request's `id` corresponds to the `workflow_request_id` returned by publication
+methods. Response `data_product_id`, `data_product_version_id`, and `marketplace_id`
+are internal UUIDs. Use `product.external_product_id`, `product.data_product_version`,
+and `external_marketplace_id` for external identifiers. The `target_kind` identifies
+`data_product_version`, `agent`, or `feed`; `agent` and `feed` contain typed summaries
+when present. Nullable values remain `None`. Timestamp strings become `datetime`
+objects with their timezone preserved. `action_payload` remains a JSON/YAML string,
+and `standards_evaluation` retains the API's dictionaries.
+
+Invalid statuses, limits, or offsets raise `ValueError` before sending a request.
+An unsupported query model raises `UnsupportedQueryParams`. Malformed response
+shapes raise `ValueError`, and HTTP failures propagate as `requests.HTTPError`,
+including failures on later pages.
+
 ### Checks, Search, and Permissions
 
 ```python
@@ -299,11 +373,17 @@ for match in search_response.results:
 ## Notes
 
 - The create and update endpoints for products and marketplaces accept either JSON or YAML. Pass a typed model or `dict` for JSON, or pass a raw YAML string when you want the request body sent as `application/x-yaml`.
-- Product and marketplace list methods auto-paginate only when you do not set `limit` or `offset`.
-- The SDK exposes `offset` in query param models, but the backing API currently expects the query-string key `skip`, so the SDK maps that for you.
+- Product, marketplace, and workflow request list methods auto-paginate only when you do not set `limit` or `offset`.
+- Product and marketplace query models map `offset` to the query-string key `skip`. Workflow requests use `offset` as documented by that endpoint.
 
 ## Examples
 
 See `/examples/example_data_product.py`.
 
+Enable `LIST_WORKFLOW_REQUESTS` in `[data_product_examples]` of `examples/config.ini`
+and configure the `WORKFLOW_*` filters in `[data_product]`. Defaults and available
+switches are listed in `examples/config.ini.sample`.
+
 For a validation-failure example, see `/example_errors/data_product/create_data_product_invalid_spec.py`.
+For invalid workflow status validation, see `/example_errors/data_product/get_workflow_requests_invalid_status.py`
+and enable `LIST_WORKFLOW_REQUESTS_INVALID_STATUS` in `example_errors/config.ini`.
