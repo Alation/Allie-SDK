@@ -2,13 +2,14 @@
 
 import json
 import logging
+from collections.abc import Iterator
 from typing import Any, TypeAlias
+from urllib.parse import urljoin, urlparse, urlsplit
 
 import requests
 from requests.auth import AuthBase
 from requests.structures import CaseInsensitiveDict
 
-from urllib.parse import urlparse
 from requests.adapters import HTTPAdapter, Retry
 from ..models.job_model import *
 from ..models.authentication_model import AuthHeaderType, AuthHeaderTypeInput
@@ -226,7 +227,7 @@ class RequestHandler(object):
         Args:
             url (str): GET API Call URL.
             query_params (dict): GET API Call Query Parameters.
-            pagination (bool): Follow the ``next`` URL until every result is fetched.
+            pagination (bool): Follow ``next`` links on the configured server until every result is fetched.
             body (RequestBody | None): Optional GET request body. Defaults to None.
             headers (dict): Optional headers merged with defaults without mutation.
 
@@ -235,48 +236,87 @@ class RequestHandler(object):
 
         Raises:
             requests.HTTPError: If the API returns a non-success status code.
-            ValueError: If the API response does not contain a ``results`` list.
+            ValueError: If a ``results`` list is missing or invalid, or a next link is invalid or repeated.
         """
-        returned_items = []
-        if query_params is None:
-            query_params = {}
-        else:
-            query_params = query_params.copy()
-
+        query_params = dict(query_params or {})
         if pagination and "limit" not in query_params:
             query_params["limit"] = self.page_size
 
-        api_response = self._api_single_get(
-            self.host + url, params=query_params, body=body, headers=headers
-        )
-        if api_response.status_code not in SUCCESS_CODES:
-            api_response.raise_for_status()
+        returned_items = []
+        for page in self._iter_nested_pages(url, query_params=query_params, pagination=pagination, body=body, headers=headers):
+            if not isinstance(page.get("results"), list):
+                message = "Nested GET requests must return a dictionary containing a 'results' list."
+                API_LOGGER.error(message)
+                raise ValueError(message)
+            returned_items.extend(page["results"])
+        return returned_items
 
-        response_data = self._parse_response(api_response)
+    def _iter_nested_pages(
+        self,
+        url: str,
+        query_params: dict[str, Any] | None = None,
+        pagination: bool = True,
+        body: RequestBody | None = None,
+        headers: dict[str, str] | None = None,
+        *,
+        require_same_path: bool = False,
+    ) -> Iterator[dict[str, Any]]:
+        """Yield GET response objects linked by a JSON next field.
 
-        if not isinstance(response_data, dict) or not isinstance(response_data.get("results"), list):
-            raise ValueError("Nested GET requests must return a dictionary containing a 'results' list.")
+        Args:
+            url: Initial endpoint path.
+            query_params: Parameters for the initial request.
+            pagination: Follow next links on the configured server when True.
+            body: Optional JSON body sent with each request.
+            headers: Optional request headers sent with each request.
+            require_same_path: Require next links to point to the initial endpoint
+                path with a query string.
 
-        returned_items.extend(response_data["results"])
+        Yields:
+            The complete response object for each page, including metadata.
 
-        next_url = response_data.get("next") if pagination else None
-        while next_url:
-            parsed_next_url = urlparse(next_url)
-            request_url = next_url if parsed_next_url.scheme else self.host + next_url
-            api_response = self._api_single_get(request_url, body=body, headers=headers)
-
+        Raises:
+            requests.HTTPError: If any page request fails.
+            ValueError: If a response is malformed or a next link is invalid or repeated.
+        """
+        request_url = self.host + url
+        endpoint = urlsplit(request_url)
+        visited_urls: set[str] = set()
+        while True:
+            api_response = self._api_single_get(request_url, params=query_params, body=body, headers=headers)
             if api_response.status_code not in SUCCESS_CODES:
                 api_response.raise_for_status()
 
-            response_data = self._parse_response(api_response)
+            page = self._parse_response(api_response)
+            if not isinstance(page, dict):
+                message = "Paginated GET responses must be objects."
+                API_LOGGER.error(message)
+                raise ValueError(message)
+            yield page
 
-            if not isinstance(response_data, dict) or not isinstance(response_data.get("results"), list):
-                raise ValueError("Nested GET requests must return a dictionary containing a 'results' list.")
+            next_link = page.get("next")
+            if not pagination or next_link in (None, ""):
+                return
+            if not isinstance(next_link, str):
+                message = "Paginated GET next page links must be strings."
+                API_LOGGER.error(message)
+                raise ValueError(message)
 
-            returned_items.extend(response_data["results"])
-            next_url = response_data.get("next")
-
-        return returned_items
+            current_url = urlsplit(api_response.url)._replace(fragment="").geturl()
+            visited_urls.add(current_url)
+            next_url = urlsplit(urljoin(current_url, next_link))._replace(fragment="")
+            request_url = next_url.geturl()
+            if (
+                (next_url.scheme, next_url.netloc) != (endpoint.scheme, endpoint.netloc)
+                or (require_same_path and (next_url.path != endpoint.path or not next_url.query))
+                or request_url in visited_urls
+            ):
+                message = "Paginated GET returned an invalid or repeated next page link."
+                API_LOGGER.error(message)
+                raise ValueError(message)
+            visited_urls.add(request_url)
+            query_params = None
+            API_LOGGER.debug("Fetching the next page of a paginated GET request.")
 
     def patch(
         self,

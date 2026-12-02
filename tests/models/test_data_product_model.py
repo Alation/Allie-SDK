@@ -42,6 +42,106 @@ from allie_sdk.models.data_product_model import (
 
 
 class TestDataProductModels:
+    def test_product_reviews_params_serialization(self) -> None:
+        """Serialize explicit review parameters and leave API defaults unset.
+
+        Returns:
+            None. Assertions verify omitted defaults and explicit false and zero values.
+        """
+        assert allie.DataProductReviewsParams().generate_params_dict() == {}
+        assert allie.DataProductReviewsParams(limit=200, offset=0, items_limit=1, include_contract_alerts=False).generate_params_dict() == {
+            "limit": 200,
+            "offset": 0,
+            "items_limit": 1,
+            "include_contract_alerts": False,
+        }
+
+    @pytest.mark.parametrize(
+        "parameter, value",
+        [("limit", 0), ("limit", 201), ("limit", True), ("offset", -1), ("offset", 1.5), ("items_limit", 0), ("items_limit", 201), ("include_contract_alerts", 0)],
+    )
+    def test_product_reviews_params_reject_invalid_values(self, parameter: str, value: int | float | bool) -> None:
+        """Reject review parameters that fall outside the endpoint schema.
+
+        Args:
+            parameter: Name of the field under validation.
+            value: Invalid value for that field.
+
+        Returns:
+            None. An assertion verifies the validation error identifies the field.
+        """
+        with pytest.raises(ValueError, match=parameter):
+            allie.DataProductReviewsParams(**{parameter: value}).generate_params_dict()
+
+    def test_product_reviews_response_maps_review_types(self) -> None:
+        """Map each documented peer type and a contract alert to distinct models.
+
+        Returns:
+            None. Assertions verify the nested fields, counts, and parsed dates.
+        """
+        peer_types = ("drift_heal", "chat_feedback", "suggested_improvement", "enrichment")
+        version_id = "87738a62-e0c6-4968-85f8-ee51a69bb4ca"
+        peer_fields = {
+            "created_at": "2026-11-30T10:00:00Z",
+            "target_id": "4459bebd-7f92-443d-b216-289148606301",
+            "external_product_id": "finance:sales",
+            "product_name": None,
+            "version_id": version_id,
+            "external_version_id": "2.0.0",
+        }
+        contract_fields = {
+            "type": "contract_alerts",
+            "created_at": "2026-11-30T09:00:00.123+01:00",
+            "version_id": version_id,
+            "external_version_id": "2.0.0",
+            "count": 7,
+        }
+        response = allie.DataProductReviewsResponse.from_api_response({
+            "data": [{
+                "external_product_id": "finance:sales",
+                "name": None,
+                "count": 5,
+                "total_count": 6,
+                "items": [{"type": review_type, **peer_fields} for review_type in peer_types] + [contract_fields],
+            }],
+            "total": 1,
+            "total_pending_count": 6,
+            "next": None,
+            "previous": None,
+        })
+
+        product = response.data[0]
+        assert isinstance(product, allie.DataProductReviews)
+        assert (product.external_product_id, product.name, product.count, product.total_count) == ("finance:sales", None, 5, 6)
+        assert [review.type for review in product.items] == [*peer_types, "contract_alerts"]
+        for review in product.items[:-1]:
+            assert isinstance(review, allie.DataProductPeerReviewItem)
+            assert review.target_id == peer_fields["target_id"]
+            assert review.external_product_id == peer_fields["external_product_id"]
+            assert review.product_name is None
+            assert review.version_id == version_id
+            assert review.external_version_id == "2.0.0"
+            assert review.created_at == datetime(2026, 11, 30, 10, tzinfo=timezone.utc)
+        contract_review = product.items[-1]
+        assert isinstance(contract_review, allie.DataProductContractReviewItem)
+        assert (contract_review.count, contract_review.version_id, contract_review.external_version_id) == (7, version_id, "2.0.0")
+        assert contract_review.created_at == datetime(2026, 11, 30, 8, 0, 0, 123000, tzinfo=timezone.utc)
+
+    def test_product_reviews_rejects_unknown_review_type(self) -> None:
+        """Raise when the review item discriminator cannot be mapped.
+
+        Returns:
+            None. An assertion verifies the discriminator is reported in the error.
+        """
+        with pytest.raises(ValueError, match="Unsupported product review item type"):
+            allie.DataProductReviews.from_api_response({
+                "external_product_id": "finance:sales",
+                "name": None,
+                "count": 1,
+                "total_count": 1,
+                "items": [{"type": "unknown"}],
+            })
+
     @pytest.mark.parametrize("comment", [None, "", "Reviewed — ready to publish"])
     def test_workflow_action_request_payload(self, comment: str | None) -> None:
         """Serialize optional comments without dropping empty strings.

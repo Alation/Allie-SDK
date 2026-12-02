@@ -4,7 +4,7 @@ Configure ``config.ini`` before running this file from the examples directory:
 
 - ``[api]``: ALATION_BASE_URL and either refresh-token or OAuth credentials.
 - ``[data_product]``: product/version/marketplace IDs, JSON spec definitions,
-  update values, report values, search text, pagination, workflow filters,
+  update values, report values, search text, pagination, review and workflow filters,
   approval request ID and comment, and permission subject.
 - ``[data_product_examples]``: switches selecting the examples to run.
 
@@ -146,6 +146,26 @@ if example_switches.getboolean("LIST_DATA_PRODUCTS"):
         )
     )
     logging.info(f"Fetched {len(data_products)} data product row(s).")
+
+# ================================
+# LIST OWNED PRODUCTS WITH PENDING REVIEWS
+# ================================
+
+if example_switches.getboolean("LIST_DATA_PRODUCT_REVIEWS", fallback=False):
+    pending_reviews = alation.data_product.get_data_product_reviews(
+        query_params=allie.DataProductReviewsParams(
+            items_limit=data_product_settings.getint("REVIEWS_ITEMS_LIMIT", fallback=100),
+            include_contract_alerts=data_product_settings.getboolean("REVIEWS_INCLUDE_CONTRACT_ALERTS", fallback=True),
+        )
+    )
+    logging.info(f"Found {pending_reviews.total_pending_count} pending review item(s) across {pending_reviews.total} owned product(s).")
+    for product_reviews in pending_reviews.data:
+        logging.info(f"{product_reviews.external_product_id} has {product_reviews.total_count} pending review item(s) and returned {product_reviews.count}.")
+        for review in product_reviews.items:
+            if isinstance(review, allie.DataProductContractReviewItem):
+                logging.info(f"Version {review.external_version_id} has {review.count} open contract issue(s).")
+            else:
+                logging.info(f"Version {review.external_version_id} has a pending {review.type} peer revision ({review.target_id}).")
 
 # ================================
 # FETCH A DATA PRODUCT VERSION

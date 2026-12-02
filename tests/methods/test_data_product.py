@@ -40,6 +40,36 @@ from allie_sdk.models.data_product_model import (
 )
 from allie_sdk.models.job_model import JobDetails
 
+PRODUCT_REVIEWS_PATH = "/dps/integration/data-products/v1/data-product/review"
+
+
+def build_product_review_summary(external_product_id: str) -> dict[str, Any]:
+    """Build an API response row with one pending peer revision.
+
+    Args:
+        external_product_id: External identifier of the product.
+
+    Returns:
+        Product review summary ready to include in a page response.
+    """
+    return {
+        "external_product_id": external_product_id,
+        "name": None,
+        "count": 1,
+        "total_count": 2,
+        "items": [
+            {
+                "type": "enrichment",
+                "created_at": "2026-11-30T10:00:00Z",
+                "target_id": "4459bebd-7f92-443d-b216-289148606301",
+                "external_product_id": external_product_id,
+                "product_name": None,
+                "version_id": "87738a62-e0c6-4968-85f8-ee51a69bb4ca",
+                "external_version_id": "1.0.0",
+            }
+        ],
+    }
+
 
 def build_data_product_spec() -> DataProductSpec:
     return DataProductSpec(
@@ -98,6 +128,157 @@ class TestDataProductMethods:
             session=requests.session(),
             host="https://test.com",
         )
+
+    @pytest.mark.parametrize("bound", [{"limit": 1}, {"offset": 0}])
+    def test_get_data_product_reviews_returns_one_page(self, requests_mock: Mocker, bound: dict[str, int]) -> None:
+        """Preserve the page envelope and send explicit bounds and review filters.
+
+        Args:
+            requests_mock: Fixture intercepting HTTP requests.
+            bound: Explicit page limit or offset.
+
+        Returns:
+            None. Assertions verify the response, query parameters, and authentication.
+        """
+        next_page = "?limit=1&offset=1&items_limit=1&include_contract_alerts=false"
+        requests_mock.get(
+            PRODUCT_REVIEWS_PATH,
+            json={
+                "data": [build_product_review_summary("finance:sales")],
+                "total": 2,
+                "total_pending_count": 4,
+                "next": next_page,
+                "previous": None,
+            },
+        )
+
+        reviews = self.mock_data_product.get_data_product_reviews(
+            allie.DataProductReviewsParams(**bound, items_limit=1, include_contract_alerts=False)
+        )
+
+        assert isinstance(reviews, allie.DataProductReviewsResponse)
+        assert (reviews.total, reviews.total_pending_count, reviews.next, reviews.previous) == (2, 4, next_page, None)
+        assert len(reviews.data) == 1
+        assert (reviews.data[0].count, reviews.data[0].total_count) == (1, 2)
+        assert isinstance(reviews.data[0].items[0], allie.DataProductPeerReviewItem)
+        assert requests_mock.call_count == 1
+        assert requests_mock.last_request.path == PRODUCT_REVIEWS_PATH
+        assert requests_mock.last_request.headers["Token"] == "test-token"
+        assert requests_mock.last_request.qs == {**{name: [str(value)] for name, value in bound.items()}, "items_limit": ["1"], "include_contract_alerts": ["false"]}
+
+    def test_get_data_product_reviews_follows_next_links(self, requests_mock: Mocker) -> None:
+        """Fetch every linked page in order and keep the initial overview totals.
+
+        Args:
+            requests_mock: Fixture intercepting HTTP requests.
+
+        Returns:
+            None. Assertions verify pagination, query strings, typed rows, and totals.
+        """
+        filters = "items_limit=1&include_contract_alerts=false"
+        first_page = {"total": 3, "total_pending_count": 6, "previous": None}
+        pages = [
+            {**first_page, "data": [build_product_review_summary("first")], "next": f"{PRODUCT_REVIEWS_PATH}?limit=1&offset=1&{filters}"},
+            {**first_page, "data": [build_product_review_summary("second")], "next": f"https://test.com{PRODUCT_REVIEWS_PATH}?limit=1&offset=2&{filters}"},
+            {**first_page, "data": [build_product_review_summary("third")], "next": None, "previous": PRODUCT_REVIEWS_PATH, "total_pending_count": 7},
+        ]
+        requests_mock.get(PRODUCT_REVIEWS_PATH, [{"json": page} for page in pages])
+
+        reviews = self.mock_data_product.get_data_product_reviews(allie.DataProductReviewsParams(items_limit=1, include_contract_alerts=False))
+
+        assert [product.external_product_id for product in reviews.data] == ["first", "second", "third"]
+        assert (reviews.total, reviews.total_pending_count, reviews.next, reviews.previous) == (3, 6, None, None)
+        assert requests_mock.call_count == 3
+        for index, request in enumerate(requests_mock.request_history):
+            expected_params = {"items_limit": ["1"], "include_contract_alerts": ["false"]}
+            if index:
+                expected_params.update(limit=["1"], offset=[str(index)])
+            assert request.qs == expected_params
+            assert request.headers["Token"] == "test-token"
+
+    def test_get_data_product_reviews_returns_empty_overview(self, requests_mock: Mocker) -> None:
+        """Return a typed overview when the authenticated user has no pending reviews.
+
+        Args:
+            requests_mock: Fixture intercepting HTTP requests.
+
+        Returns:
+            None. Assertions verify the empty response and omission of default filters.
+        """
+        requests_mock.get(PRODUCT_REVIEWS_PATH, json={"data": [], "total": 0, "total_pending_count": 0, "next": None, "previous": None})
+
+        assert self.mock_data_product.get_data_product_reviews() == allie.DataProductReviewsResponse(
+            data=[], total=0, total_pending_count=0, next=None, previous=None
+        )
+        assert requests_mock.last_request.qs == {}
+
+    @pytest.mark.parametrize("response", [[], {"data": []}, {"data": [None]}, {"next": 2}, {"total_pending_count": -1}])
+    def test_get_data_product_reviews_rejects_bad_response(self, requests_mock: Mocker, response: object) -> None:
+        """Raise for a malformed review envelope instead of returning partial results.
+
+        Args:
+            requests_mock: Fixture intercepting HTTP requests.
+            response: Malformed payload or fields to override in the envelope.
+
+        Returns:
+            None. An assertion checks the response error.
+        """
+        if isinstance(response, dict) and response != {"data": []}:
+            response = {"data": [], "total": 0, "total_pending_count": 0, "next": None, "previous": None} | response
+        requests_mock.get(PRODUCT_REVIEWS_PATH, json=response)
+
+        with pytest.raises(ValueError, match="Invalid product reviews response"):
+            self.mock_data_product.get_data_product_reviews()
+
+    @pytest.mark.parametrize(
+        "next_link, call_count",
+        [(f"https://other.example{PRODUCT_REVIEWS_PATH}?offset=1", 1), ("/another-endpoint?offset=1", 1), ("?offset=1", 2)],
+    )
+    def test_get_data_product_reviews_rejects_invalid_next_links(self, requests_mock: Mocker, next_link: str, call_count: int) -> None:
+        """Reject links to other endpoints and detect repeated links.
+
+        Args:
+            requests_mock: Fixture intercepting HTTP requests.
+            next_link: Link to another endpoint or relative link repeated by every page.
+            call_count: Number of successful page requests before rejection.
+
+        Returns:
+            None. Assertions verify the error and the requests sent.
+        """
+        requests_mock.get(PRODUCT_REVIEWS_PATH, json={"data": [], "total": 0, "total_pending_count": 0, "next": next_link, "previous": None})
+
+        with pytest.raises(ValueError, match="invalid or repeated next page link"):
+            self.mock_data_product.get_data_product_reviews()
+        assert requests_mock.call_count == call_count
+
+    def test_get_data_product_reviews_propagates_page_errors(self, requests_mock: Mocker) -> None:
+        """Raise an HTTP error if a later product review page fails.
+
+        Args:
+            requests_mock: Fixture intercepting HTTP requests.
+
+        Returns:
+            None. An assertion verifies the HTTP status on the exception.
+        """
+        first_page = {"data": [build_product_review_summary("first")], "total": 2, "total_pending_count": 4, "next": "?offset=1", "previous": None}
+        requests_mock.get(PRODUCT_REVIEWS_PATH, [{"json": first_page}, {"status_code": 403, "json": {"detail": "Forbidden"}}])
+
+        with pytest.raises(requests.HTTPError) as error:
+            self.mock_data_product.get_data_product_reviews()
+        assert error.value.response.status_code == 403
+
+    def test_get_data_product_reviews_rejects_wrong_query_type(self, requests_mock: Mocker) -> None:
+        """Check that a different SDK query model fails before making an HTTP call.
+
+        Args:
+            requests_mock: Fixture intercepting HTTP requests.
+
+        Returns:
+            None. Assertions verify local type validation and the lack of HTTP calls.
+        """
+        with pytest.raises(UnsupportedQueryParams, match="DataProductReviewsParams"):
+            self.mock_data_product.get_data_product_reviews(DataProductParams(limit=1))
+        assert requests_mock.call_count == 0
 
     def test_get_workflow_requests(self, requests_mock: Mocker) -> None:
         """Retrieve typed workflow requests using all filters and Token auth.

@@ -3,7 +3,7 @@
 import logging
 from dataclasses import dataclass, field, fields
 from datetime import datetime
-from typing import Any
+from typing import Any, Literal
 
 from ..core.custom_exceptions import InvalidPostBody, validate_rest_payload
 from ..core.data_structures import BaseClass, BaseParams
@@ -896,8 +896,8 @@ class DataProductPublicationResponse(BaseClass):
     workflow_request_id: str | None = field(default=None)
 
 
-def _convert_workflow_timestamp(value: str | datetime | None) -> datetime | None:
-    """Parse a workflow timestamp without losing valid ISO 8601 values.
+def _convert_data_product_timestamp(value: str | datetime | None) -> datetime | None:
+    """Convert an ISO 8601 timestamp from the Data Products API.
 
     Args:
         value (str | datetime | None): API timestamp, parsed timestamp, or null.
@@ -912,9 +912,212 @@ def _convert_workflow_timestamp(value: str | datetime | None) -> datetime | None
         try:
             return datetime.fromisoformat(value.removesuffix("Z") + ("+00:00" if value.endswith("Z") else ""))
         except ValueError:
-            LOGGER.error(f"Invalid workflow timestamp: {value!r}.")
+            LOGGER.error("Invalid Data Products timestamp: %r.", value)
             raise
     return value
+
+
+@dataclass(kw_only=True)
+class DataProductReviewsParams(BaseParams):
+    """Optional parameters for listing owned products with pending reviews.
+
+    Attributes:
+        limit: Number of products per page, from 1 to 200. The API defaults to 100.
+        offset: Number of products to skip. The API defaults to 0.
+        items_limit: Maximum review items per product, from 1 to 200. The API defaults to 100.
+        include_contract_alerts: Include products' contract alert rows in items and counts. The API defaults to True.
+
+    Official documentation: https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/data-products/list_product_reviews.md
+    """
+
+    limit: int | None = None
+    offset: int | None = None
+    items_limit: int | None = None
+    include_contract_alerts: bool | None = None
+
+    def generate_params_dict(self) -> dict[str, int | bool]:
+        """Validate and serialize the review query parameters.
+
+        Args:
+            self: Review query parameters to serialize.
+
+        Returns:
+            Non-null query parameters, including False and zero values.
+
+        Raises:
+            ValueError: If a parameter has an invalid type or is out of range.
+        """
+        for parameter_name in ("limit", "items_limit"):
+            limit = getattr(self, parameter_name)
+            if limit is not None and (type(limit) is not int or not 1 <= limit <= 200):
+                message = f"Product reviews '{parameter_name}' must be an integer between 1 and 200."
+                LOGGER.error(message)
+                raise ValueError(message)
+
+        if self.offset is not None and (type(self.offset) is not int or self.offset < 0):
+            message = "Product reviews 'offset' must be a non-negative integer."
+            LOGGER.error(message)
+            raise ValueError(message)
+        if self.include_contract_alerts is not None and not isinstance(self.include_contract_alerts, bool):
+            message = "Product reviews 'include_contract_alerts' must be a boolean."
+            LOGGER.error(message)
+            raise ValueError(message)
+
+        return {item.name: getattr(self, item.name) for item in fields(self) if getattr(self, item.name) is not None}
+
+
+@dataclass(kw_only=True)
+class _DataProductReviewItem(BaseClass):
+    """Fields shared by peer and contract review items."""
+
+    created_at: datetime
+    version_id: str
+    external_version_id: str
+
+    def __post_init__(self) -> None:
+        """Convert the review timestamp to a datetime.
+
+        Args:
+            self: Review item to normalize.
+
+        Returns:
+            None. Updates created_at in place.
+
+        Raises:
+            ValueError: If created_at is missing a valid timestamp.
+        """
+        created_at = _convert_data_product_timestamp(self.created_at)
+        if not isinstance(created_at, datetime):
+            raise ValueError("Product review item 'created_at' must be a timestamp.")
+        self.created_at = created_at
+
+
+@dataclass(kw_only=True)
+class DataProductPeerReviewItem(_DataProductReviewItem):
+    """Pending peer revision for a product version.
+
+    Attributes:
+        type: Kind of peer revision.
+        created_at: Timestamp of the peer revision.
+        target_id: Internal UUID of the peer revision.
+        external_product_id: External identifier of the affected product.
+        product_name: Name of the affected product, if available.
+        version_id: Internal UUID of the source version.
+        external_version_id: External identifier of the source version.
+    """
+
+    type: Literal["drift_heal", "chat_feedback", "suggested_improvement", "enrichment"]
+    target_id: str
+    external_product_id: str
+    product_name: str | None
+
+
+@dataclass(kw_only=True)
+class DataProductContractReviewItem(_DataProductReviewItem):
+    """Open contract issues rolled up for one product version.
+
+    Attributes:
+        type: Discriminator for a contract alert row.
+        created_at: First detection time of the newest open issue.
+        count: Number of open contract issues on the version.
+        version_id: Internal UUID of the affected version.
+        external_version_id: External identifier of the affected version.
+    """
+
+    type: Literal["contract_alerts"]
+    count: int
+
+
+@dataclass(kw_only=True)
+class DataProductReviews(BaseClass):
+    """Pending review items for one product.
+
+    Attributes:
+        external_product_id: External product identifier.
+        name: Product name, if available.
+        count: Number of review items returned in items.
+        total_count: Number of matching review items before applying items_limit.
+        items: Pending peer revisions and contract alert rows.
+    """
+
+    external_product_id: str
+    name: str | None
+    count: int
+    total_count: int
+    items: list[DataProductPeerReviewItem | DataProductContractReviewItem]
+
+    def __post_init__(self) -> None:
+        """Map nested review items using their type discriminator.
+
+        Args:
+            self: Product review summary to normalize.
+
+        Returns:
+            None. Updates items in place with typed review items.
+
+        Raises:
+            ValueError: If items is malformed or a review type is unsupported.
+        """
+        if not isinstance(self.items, list):
+            raise ValueError("Product review 'items' must be a list.")
+        review_items: list[DataProductPeerReviewItem | DataProductContractReviewItem] = []
+        for item in self.items:
+            if isinstance(item, (DataProductPeerReviewItem, DataProductContractReviewItem)):
+                review_items.append(item)
+                continue
+            if not isinstance(item, dict):
+                raise ValueError("Product review items must be objects.")
+            item_type = item.get("type")
+            if item_type == "contract_alerts":
+                review_items.append(DataProductContractReviewItem.from_api_response(item))
+            elif item_type in ("drift_heal", "chat_feedback", "suggested_improvement", "enrichment"):
+                review_items.append(DataProductPeerReviewItem.from_api_response(item))
+            else:
+                raise ValueError(f"Unsupported product review item type: {item_type!r}.")
+        self.items = review_items
+
+
+@dataclass(kw_only=True)
+class DataProductReviewsResponse(BaseClass):
+    """Product reviews and pagination metadata.
+
+    Attributes:
+        data: Products with pending reviews.
+        total: Number of matching products before product pagination.
+        next: Next product page URL, or None when there are no more pages.
+        previous: Previous product page URL, or None on the first page.
+        total_pending_count: Review item count across all matching products before any limits.
+
+    Official documentation: https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/data-products/list_product_reviews.md
+    """
+
+    data: list[DataProductReviews]
+    total: int
+    next: str | None
+    previous: str | None
+    total_pending_count: int
+
+    def __post_init__(self) -> None:
+        """Validate page metadata and convert nested product reviews.
+
+        Args:
+            self: Product reviews page to normalize.
+
+        Returns:
+            None. Updates data in place with typed product reviews.
+
+        Raises:
+            ValueError: If data, totals, or page links are malformed.
+        """
+        if not isinstance(self.data, list) or any(not isinstance(product, (dict, DataProductReviews)) for product in self.data):
+            raise ValueError("Product reviews response 'data' must be a list of objects.")
+        for count in (self.total, self.total_pending_count):
+            if type(count) is not int or count < 0:
+                raise ValueError("Product reviews response totals must be non-negative integers.")
+        for link in (self.next, self.previous):
+            if link is not None and (not isinstance(link, str) or not link.strip()):
+                raise ValueError("Product reviews page links must be non-empty strings or null.")
+        self.data = _map_list(self.data, DataProductReviews)
 
 
 @dataclass(kw_only=True)
@@ -998,8 +1201,8 @@ class DataProductWorkflowAgentSummary(BaseClass):
         Returns:
             None: Updates timestamps in place.
         """
-        self.created_at = _convert_workflow_timestamp(self.created_at)
-        self.updated_at = _convert_workflow_timestamp(self.updated_at)
+        self.created_at = _convert_data_product_timestamp(self.created_at)
+        self.updated_at = _convert_data_product_timestamp(self.updated_at)
 
 
 @dataclass(kw_only=True)
@@ -1027,8 +1230,8 @@ class DataProductWorkflowFeedSummary(BaseClass):
         """
         if isinstance(self.created_by_info, dict):
             self.created_by_info = DataProductWorkflowUserInfo.from_api_response(self.created_by_info)
-        self.ts_created = _convert_workflow_timestamp(self.ts_created)
-        self.ts_updated = _convert_workflow_timestamp(self.ts_updated)
+        self.ts_created = _convert_data_product_timestamp(self.ts_created)
+        self.ts_updated = _convert_data_product_timestamp(self.ts_updated)
 
 
 @dataclass(kw_only=True)
@@ -1086,10 +1289,10 @@ class DataProductWorkflowRequest(BaseClass):
             self.agent = DataProductWorkflowAgentSummary.from_api_response(self.agent)
         if isinstance(self.feed, dict):
             self.feed = DataProductWorkflowFeedSummary.from_api_response(self.feed)
-        self.initiated_at = _convert_workflow_timestamp(self.initiated_at)
-        self.completed_at = _convert_workflow_timestamp(self.completed_at)
-        self.ts_created = _convert_workflow_timestamp(self.ts_created)
-        self.ts_updated = _convert_workflow_timestamp(self.ts_updated)
+        self.initiated_at = _convert_data_product_timestamp(self.initiated_at)
+        self.completed_at = _convert_data_product_timestamp(self.completed_at)
+        self.ts_created = _convert_data_product_timestamp(self.ts_created)
+        self.ts_updated = _convert_data_product_timestamp(self.ts_updated)
 
 
 @dataclass(kw_only=True)

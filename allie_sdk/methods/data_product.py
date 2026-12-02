@@ -27,6 +27,8 @@ from ..models.data_product_model import (
     DataProductPermissionParams,
     DataProductPublicationResponse,
     DataProductPublishParams,
+    DataProductReviewsParams,
+    DataProductReviewsResponse,
     DataProductSearchQuery,
     DataProductSearchResponse,
     DataProductSpec,
@@ -190,12 +192,13 @@ class AlationDataProduct(RequestHandler):
         return spec_payload.generate_api_payload(), None
 
     @staticmethod
-    def _paginate_when_unbounded(query_params: DataProductParams | DataMarketplaceParams | PublishedDataProductParams | None) -> bool:
+    def _paginate_when_unbounded(
+        query_params: DataProductParams | DataMarketplaceParams | PublishedDataProductParams | DataProductReviewsParams | None,
+    ) -> bool:
         """Determine whether a list request should automatically fetch more pages.
 
         Args:
-            query_params (DataProductParams | DataMarketplaceParams | PublishedDataProductParams | None):
-                Optional query parameters whose limit and offset control pagination.
+            query_params: Optional query parameters whose limit and offset control pagination.
 
         Returns:
             bool: True when no parameters are supplied or both limit and offset
@@ -385,6 +388,55 @@ class AlationDataProduct(RequestHandler):
         if response:
             return [DataProduct.from_api_response(item) for item in response]
         return []
+
+    def get_data_product_reviews(
+        self,
+        query_params: DataProductReviewsParams | None = None,
+    ) -> DataProductReviewsResponse:
+        """List pending reviews for products the authenticated user owns and can view.
+
+        Follow product page links until complete unless limit or offset is set.
+        The per-product items_limit applies on every page.
+
+        Args:
+            query_params: Optional product page bounds, per-product item limit,
+                and contract alert filter.
+
+        Returns:
+            A DataProductReviewsResponse with typed products and review items.
+            When fetching all product pages, totals and previous come from the
+            first page and next is None.
+
+        Raises:
+            UnsupportedQueryParams: If query_params has the wrong model type.
+            ValueError: If parameters, a response, or a next page link are invalid.
+            requests.HTTPError: If any page request fails.
+
+        Official documentation: https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/data-products/list_product_reviews.md
+        """
+        if query_params is not None and not isinstance(query_params, DataProductReviewsParams):
+            message = "'query_params' must be a DataProductReviewsParams instance or None."
+            LOGGER.error(message)
+            raise UnsupportedQueryParams(message)
+
+        params = query_params.generate_params_dict() if query_params is not None else None
+        LOGGER.info("Fetching pending reviews for owned data products.")
+        response_pages = self._iter_nested_pages(
+            url="/dps/integration/data-products/v1/data-product/review",
+            query_params=params,
+            pagination=self._paginate_when_unbounded(query_params),
+            require_same_path=True,
+        )
+        try:
+            pages = (DataProductReviewsResponse.from_api_response(response) for response in response_pages)
+            reviews = next(pages)
+            for page in pages:
+                reviews.data.extend(page.data)
+                reviews.next = page.next
+        except (TypeError, ValueError) as error:
+            LOGGER.error("Invalid product reviews response: %s", error)
+            raise ValueError(f"Invalid product reviews response: {error}") from error
+        return reviews
 
     def create_data_product(
         self,
