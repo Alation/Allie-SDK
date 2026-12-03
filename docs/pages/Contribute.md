@@ -14,7 +14,7 @@ This topic describes how to contribute to the Allie SDK project.
 ## Setup
 
 Before you can contribute to the Allie SDK project, you need to have the following installed:
- - Python 3.10+
+ - Python 3.13
 
 Install package and dev dependencies:
 
