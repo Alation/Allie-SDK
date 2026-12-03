@@ -2,6 +2,9 @@ from .alation import Alation
 from .models import (
     AccessToken,
     AuthHeaderType,
+    BookmarkedDataProduct as BookmarkedDataProduct,
+    BookmarkedDataProductParams as BookmarkedDataProductParams,
+    BookmarkedDataProductsResponse as BookmarkedDataProductsResponse,
     BIFolder,
     BIFolderItem,
     BIFolderParams,
@@ -109,6 +112,7 @@ from .models import (
     DataProductSearchQuery,
     DataProductSearchResponse,
     DataProductSearchResultItem,
+    DataProductSourceInfo as DataProductSourceInfo,
     DataProductSpec,
     DataProductSpecDefinition,
     DataProductStandard,

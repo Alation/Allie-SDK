@@ -4,7 +4,7 @@ Configure ``config.ini`` before running this file from the examples directory:
 
 - ``[api]``: ALATION_BASE_URL and either refresh-token or OAuth credentials.
 - ``[data_product]``: product/version/marketplace IDs, JSON spec definitions,
-  update values, report values, search text, pagination, review and workflow filters,
+  update values, report values, search text, pagination, bookmark, review and workflow filters,
   approval request ID and comment, and permission subject.
 - ``[data_product_examples]``: switches selecting the examples to run.
 
@@ -146,6 +146,25 @@ if example_switches.getboolean("LIST_DATA_PRODUCTS"):
         )
     )
     logging.info(f"Fetched {len(data_products)} data product row(s).")
+
+# ================================
+# LIST BOOKMARKED DATA PRODUCTS
+# ================================
+
+if example_switches.getboolean("LIST_BOOKMARKED_DATA_PRODUCTS", fallback=False):
+    bookmarks = alation.data_product.get_bookmarked_data_products(
+        query_params=allie.BookmarkedDataProductParams(
+            marketplace_id=data_product_settings.get("BOOKMARKS_MARKETPLACE_ID", fallback="").strip() or None,
+            show_pending_reviews=data_product_settings.getboolean("BOOKMARKS_SHOW_PENDING_REVIEWS", fallback=False),
+        )
+    )
+    logging.info(f"Found {bookmarks.count} bookmarked data product(s).")
+    for product in bookmarks.results:
+        logging.info(f"{product.product_id} version {product.version_id} was bookmarked on {product.bookmarked_at}.")
+        if product.bookmark_count is not None:
+            logging.info(f"{product.bookmark_count} user(s) in the tenant bookmarked this product.")
+        if product.pending_review_count is not None:
+            logging.info(f"This product has {product.pending_review_count} pending review(s).")
 
 # ================================
 # LIST OWNED PRODUCTS WITH PENDING REVIEWS

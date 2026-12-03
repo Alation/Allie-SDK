@@ -75,10 +75,21 @@ def _merge_extensions(payload: dict[str, Any], extensions: dict[str, Any], field
 
 
 def _convert_timestamp(value: str | datetime | None) -> datetime | None:
-    """Convert API timestamp strings into ``datetime`` objects."""
+    """Convert API timestamp strings into ``datetime`` objects.
+
+    Args:
+        value: API timestamp, parsed datetime, or None.
+
+    Returns:
+        The parsed datetime or None. Timestamps in the legacy format retain
+        their existing representation.
+
+    Raises:
+        ValueError: If a timestamp string is invalid.
+    """
 
     if isinstance(value, str):
-        return BaseClass.convert_timestamp(value)
+        return BaseClass.convert_timestamp(value) or _convert_data_product_timestamp(value)
     return value
 
 
@@ -775,13 +786,24 @@ class DataProductVersionSummary(BaseClass):
 
     version_id: str = field(default=None)
     name: str = field(default=None)
-    status: str = field(default=None)
+    status: int | str | None = None
     ts_created: datetime | None = field(default=None)
     ts_updated: datetime | None = field(default=None)
+    is_peer_minted: bool = False
+    marketplace_associations: list[DataProductMarketplaceAssociation] = field(default_factory=list)
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
+        """Normalize version summary timestamps and marketplace associations.
+
+        Args:
+            self: Version summary to normalize.
+
+        Returns:
+            None. Updates timestamps and associations in place.
+        """
         self.ts_created = _convert_timestamp(self.ts_created)
         self.ts_updated = _convert_timestamp(self.ts_updated)
+        self.marketplace_associations = _map_list(self.marketplace_associations, DataProductMarketplaceAssociation)
 
 
 @dataclass(kw_only=True)
@@ -790,7 +812,7 @@ class DataProduct(BaseClass):
 
     product_id: str = field(default=None)
     version_id: str = field(default=None)
-    status: str = field(default=None)
+    status: int | str | None = None
     spec_json: DataProductSpec = field(default=None)
     spec_yaml: str = field(default=None)
     ts_created: datetime | None = field(default=None)
@@ -832,6 +854,128 @@ class DataProductWithMarketplaceInfo(DataProduct):
             self.marketplace_context = DataProductMarketplaceContext.from_api_response(
                 self.marketplace_context
             )
+
+
+@dataclass(kw_only=True)
+class DataProductSourceInfo(BaseClass):
+    """Catalog object or semantic source linked to a data product version."""
+
+    catalog_object_id: int | None = None
+    catalog_object_type: str | None = None
+    ds_id: int | None = None
+    semantic_view_fqn: str | None = None
+    source_name: str
+    source_provider: str
+    source_type: str
+
+
+@dataclass(kw_only=True)
+class BookmarkedDataProduct(DataProduct):
+    """Latest product version with the current user's bookmark details.
+
+    Attributes:
+        id: Internal UUID of the product version.
+        data_product_id: Internal UUID of the parent product.
+        badges: Marketplace badges granted to the version.
+        chat_enabled: Whether chat is enabled for the version.
+        related_assets_enabled: Whether the related assets section is shown.
+        delivery_systems_enabled: Whether the Get Data button is shown.
+        marketplace_context: Marketplace-specific properties returned by Alation.
+        bookmarked: Whether the current user has bookmarked the product.
+        bookmarked_at: When the current user bookmarked the product.
+        bookmark_count: Tenant-wide bookmark count, or None when unavailable.
+        pending_review_count: Pending peer revisions if requested and visible.
+        ds_ids: Data source IDs referenced by the version's record sets.
+        privacy_mode: Privacy mode derived from product permissions.
+        owner: Owner information, which Alation leaves null on this endpoint.
+        release_notes: Release notes for the version.
+        auto_improvements_enabled: Whether automatic improvements are enabled.
+        auto_sync_on_mde: Whether to sync from the source on metadata extraction.
+        auto_export_on_publish: Whether to export when the listing is approved.
+        has_unresolved_drift: Whether the product has open drift.
+        latest_drift_summary: Summary of the most recent drift.
+        sources: Sources linked to the product version.
+
+    Official documentation: https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/data-products/list_bookmarked_data_products.md
+    """
+
+    id: str | None = None
+    data_product_id: str | None = None
+    badges: dict[str, Any] | None = None
+    chat_enabled: bool = False
+    related_assets_enabled: bool = True
+    delivery_systems_enabled: bool = True
+    marketplace_context: dict[str, Any] | None = None
+    bookmarked: bool = False
+    bookmarked_at: datetime | None = None
+    bookmark_count: int | None = None
+    pending_review_count: int | None = None
+    ds_ids: list[int] | None = None
+    privacy_mode: Literal["public", "private_unrestricted", "private_restricted"] | None = None
+    owner: dict[str, Any] | None = None
+    release_notes: str | None = None
+    auto_improvements_enabled: bool | None = None
+    auto_sync_on_mde: bool | None = None
+    auto_export_on_publish: bool | None = None
+    has_unresolved_drift: bool = False
+    latest_drift_summary: str | None = None
+    sources: list[DataProductSourceInfo] = field(default_factory=list)
+
+    def __post_init__(self) -> None:
+        """Normalize the product version and its bookmark details.
+
+        Args:
+            self: Bookmarked product version to normalize.
+
+        Returns:
+            None. Updates the timestamp and nested models in place.
+
+        Raises:
+            ValueError: If a timestamp is invalid.
+        """
+        super().__post_init__()
+        self.bookmarked_at = _convert_data_product_timestamp(self.bookmarked_at)
+        if self.bookmarked_at is not None and not isinstance(self.bookmarked_at, datetime):
+            raise ValueError("'bookmarked_at' must be a timestamp or null.")
+        self.sources = _map_list(self.sources, DataProductSourceInfo)
+
+
+@dataclass(kw_only=True)
+class BookmarkedDataProductsResponse(BaseClass):
+    """Bookmarked data products with the API's pagination metadata.
+
+    Attributes:
+        count: Total number of bookmarked products before pagination.
+        next: Next page URL, or None when there are no further pages.
+        previous: Previous page URL, or None when there is no prior page.
+        results: Latest versions of bookmarked products in API order.
+    """
+
+    count: int
+    next: str | None
+    previous: str | None
+    results: list[BookmarkedDataProduct]
+
+    def __post_init__(self) -> None:
+        """Validate the page and map its product results to SDK models.
+
+        Args:
+            self: Page of bookmarked products to normalize.
+
+        Returns:
+            None. Replaces result dictionaries with typed products.
+
+        Raises:
+            ValueError: If the page metadata or result list is malformed.
+        """
+        if type(self.count) is not int or self.count < 0:
+            raise ValueError("Bookmarked products response 'count' must be a non-negative integer.")
+        for link in (self.next, self.previous):
+            if link is not None and (not isinstance(link, str) or not link.strip()):
+                raise ValueError("Bookmarked products page links must be non-empty strings or null.")
+        if not isinstance(self.results, list) or any(not isinstance(product, (dict, BookmarkedDataProduct)) for product in self.results):
+            raise ValueError("Bookmarked products response 'results' must be a list of objects.")
+        self.results = _map_list(self.results, BookmarkedDataProduct)
 
 
 @dataclass(kw_only=True)
@@ -1388,6 +1532,57 @@ class DataProductParams(BaseParams):
         if self.group_by_product is not None:
             params["group_by_product"] = self.group_by_product
         return params
+
+
+@dataclass(kw_only=True)
+class BookmarkedDataProductParams(BaseParams):
+    """Optional parameters for listing the authenticated user's bookmarks.
+
+    Attributes:
+        marketplace_id: External marketplace ID used to populate marketplace context.
+        limit: Products per page, from 1 to 500. The API defaults to 100.
+        offset: Number of products to skip. The API defaults to 0.
+        show_pending_reviews: Request pending review counts for products the user can update.
+            The API defaults to False.
+
+    Official documentation: https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/data-products/list_bookmarked_data_products.md
+    """
+
+    marketplace_id: str | None = None
+    limit: int | None = None
+    offset: int | None = None
+    show_pending_reviews: bool | None = None
+
+    def generate_params_dict(self) -> dict[str, str | int | bool]:
+        """Validate and serialize the bookmark query parameters.
+
+        Args:
+            self: Bookmark parameters to serialize.
+
+        Returns:
+            Explicit parameters, including False and zero values.
+
+        Raises:
+            ValueError: If a parameter has an invalid type or value.
+        """
+        if self.marketplace_id is not None and not isinstance(self.marketplace_id, str):
+            message = "'marketplace_id' must be a string."
+            LOGGER.error(message)
+            raise ValueError(message)
+        if self.limit is not None and (type(self.limit) is not int or not 1 <= self.limit <= 500):
+            message = "'limit' must be an integer between 1 and 500."
+            LOGGER.error(message)
+            raise ValueError(message)
+        if self.offset is not None and (type(self.offset) is not int or self.offset < 0):
+            message = "'offset' must be a non-negative integer."
+            LOGGER.error(message)
+            raise ValueError(message)
+        if self.show_pending_reviews is not None and not isinstance(self.show_pending_reviews, bool):
+            message = "'show_pending_reviews' must be a boolean."
+            LOGGER.error(message)
+            raise ValueError(message)
+
+        return {item.name: getattr(self, item.name) for item in fields(self) if getattr(self, item.name) is not None}
 
 
 @dataclass(kw_only=True)
