@@ -12,9 +12,11 @@ parent: SDK Reference
 The Data Products methods use the `/dps/integration/data-products/v1/` API namespace and cover:
 
 - Data product CRUD
+- Bookmarked data product listing
 - Data product version management
 - Marketplace CRUD
 - Publishing
+- Pending reviews for owned products
 - Approval workflow request listing and approval
 - Standards checks
 - Marketplace search
@@ -61,9 +63,16 @@ Use `DataMarketplaceSpec` when creating or updating a marketplace.
 | Model | Purpose |
 |------|------|
 | `DataProduct` | Data product returned by list, get, create, update, and version endpoints. |
+| `BookmarkedDataProductsResponse` | Bookmarked product versions, total count, and page links. |
+| `BookmarkedDataProduct` | A `DataProduct` with the current user's bookmark details, tenant-wide bookmark count, and optional pending review count. |
+| `DataProductSourceInfo` | Catalog object or semantic source linked to a product version. |
 | `DataProductWithMarketplaceInfo` | Data product response that also contains `marketplace_context`. |
 | `DataProductSearchResponse` | Marketplace search response containing `results` and `search_id`. |
 | `DataProductSearchResultItem` | Search match containing a `DataProductWithMarketplaceInfo` in `product` and a `suggestion`. |
+| `DataProductReviewsResponse` | Products with pending reviews, overview totals, and product page links. |
+| `DataProductReviews` | A product's pending review items and counts. |
+| `DataProductPeerReviewItem` | Pending peer revision with its target UUID and source version. |
+| `DataProductContractReviewItem` | Open contract issue count for a product version. |
 | `DataProductPublicationResponse` | API `message` and `workflow_request_id` stored in `JobDetails.result` by publish, update-published, and unpublish methods. |
 | `DataProductWorkflowRequest` | Approval request with status, approval counts, action payload, timestamps, and nested target/initiator details. Returned by listing and stored in `JobDetails.result` by approval. |
 | `DataProductWorkflowProductInfo` | External product ID, version, name, contact details, and chat flag on a workflow request. |
@@ -80,6 +89,8 @@ Use `DataMarketplaceSpec` when creating or updating a marketplace.
 | Model | Purpose |
 |------|------|
 | `DataProductParams` | Optional query parameters for `get_data_products`. |
+| `BookmarkedDataProductParams` | Optional marketplace context, pagination, and pending review flag for `get_bookmarked_data_products`. |
+| `DataProductReviewsParams` | Optional product pagination, per-product item limit, and contract alert filter for `get_data_product_reviews`. |
 | `DataMarketplaceParams` | Optional query parameters for `get_data_marketplaces` and `get_data_marketplace`. |
 | `PublishedDataProductParams` | Optional query parameters for `get_published_data_products`. |
 | `DataProductPublishParams` | Optional `version` query parameter for publish/update-published calls. |
@@ -130,6 +141,104 @@ data_product_json = alation.data_product.get_data_product(
     output_format="json",
 )
 print(data_product_json["product"]["productId"])
+```
+
+### Bookmarked Data Products
+
+```python
+get_bookmarked_data_products(
+    query_params: BookmarkedDataProductParams | None = None,
+) -> BookmarkedDataProductsResponse
+```
+
+Returns the latest version of each product bookmarked by the authenticated
+user, ordered from most to least recently bookmarked. The SDK calls
+`GET /dps/integration/data-products/v1/data-product/bookmarks/`.
+[Official Alation endpoint documentation](https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/data-products/list_bookmarked_data_products.md)
+
+| Parameter | Meaning |
+|-----------|---------|
+| `marketplace_id` | Marketplace ID used to populate `marketplace_context`. |
+| `limit` | Products per page, from 1 to 500. The API defaults to 100. |
+| `offset` | Number of products to skip. The API defaults to 0. |
+| `show_pending_reviews` | Set to `True` to request pending peer review counts. The API defaults to `False`. |
+
+The response includes `results`, `count` (the total before pagination),
+`next`, and `previous`. The SDK follows `next` links by default and returns
+the combined results with `next=None`. Set `limit` or `offset` explicitly to
+fetch one page and retain its links. When the user has no bookmarks, `results`
+is empty and `count` is zero.
+
+Each result includes the user's `bookmarked_at` timestamp as a `datetime` and
+the tenant-wide `bookmark_count`. `pending_review_count` is populated when
+requested for products the user can update. Unavailable counts are `None`.
+
+```python
+from allie_sdk import BookmarkedDataProductParams
+
+page = alation.data_product.get_bookmarked_data_products(
+    query_params=BookmarkedDataProductParams(
+        marketplace_id="finance:public",
+        limit=25,
+        show_pending_reviews=True,
+    ),
+)
+for product in page.results:
+    print(product.product_id, product.version_id, product.bookmarked_at, product.bookmark_count)
+```
+
+### Pending Product Reviews
+
+```python
+get_data_product_reviews(
+    query_params: DataProductReviewsParams | None = None,
+) -> DataProductReviewsResponse
+```
+
+Lists pending reviews for products the authenticated user owns and can view using
+`GET /dps/integration/data-products/v1/data-product/review`. The response includes
+products with pending peer revisions or open contract issues. Peer revision types
+are `drift_heal`, `chat_feedback`, `suggested_improvement`, and `enrichment`.
+Enrichment revisions appear once the enrichment job for their source version has
+finished. Each version with open contract issues contributes one `contract_alerts`
+item, whose `count` is the number of open issues for that version.
+[Official Alation endpoint documentation](https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/data-products/list_product_reviews.md)
+
+| Parameter | Meaning |
+|-----------|---------|
+| `limit` | Products per page, from 1 to 200. Defaults to 100. |
+| `offset` | Number of products to skip, starting at 0. Defaults to 0. |
+| `items_limit` | Maximum review items per product, from 1 to 200. Defaults to 100. |
+| `include_contract_alerts` | Defaults to `True`. Set to `False` to exclude contract alert rows from products and counts. |
+
+The SDK follows the API's `next` links on the configured Alation endpoint until
+all product pages have been fetched. Set either `limit` or `offset` explicitly
+to fetch a single page with its `next` and `previous` links. With automatic
+pagination, the SDK keeps the first page's totals and returns `next=None`.
+
+`data` contains the products, `total` counts matching products, and
+`total_pending_count` counts review items across all matching products before
+product pagination and per-product truncation. Each product's `count` is the
+number of items returned and `total_count` is its item count before truncation.
+Review timestamps are returned as `datetime` values. When no products match,
+`data` is an empty list and both overview totals are zero.
+
+```python
+from allie_sdk import DataProductReviewsParams
+
+reviews = alation.data_product.get_data_product_reviews()
+print(reviews.total_pending_count)
+
+page = alation.data_product.get_data_product_reviews(
+    query_params=DataProductReviewsParams(
+        limit=25,
+        offset=0,
+        items_limit=10,
+        include_contract_alerts=False,
+    ),
+)
+for product in page.data:
+    print(product.external_product_id, product.count, product.total_count)
 ```
 
 ### Versions
@@ -425,11 +534,21 @@ for match in search_response.results:
 
 - The create and update endpoints for products and marketplaces accept either JSON or YAML. Pass a typed model or `dict` for JSON, or pass a raw YAML string when you want the request body sent as `application/x-yaml`.
 - Product, marketplace, and workflow request list methods auto-paginate only when you do not set `limit` or `offset`.
-- Product and marketplace query models map `offset` to the query-string key `skip`. Workflow requests use `offset` as documented by that endpoint.
+- General product and marketplace query models map `offset` to the query-string key `skip`. Bookmarks and workflow requests use `offset`.
 
 ## Examples
 
 See `/examples/example_data_product.py`.
+
+Enable `LIST_BOOKMARKED_DATA_PRODUCTS` in `[data_product_examples]` of
+`examples/config.ini` to list the authenticated user's bookmarked products.
+Use `BOOKMARKS_MARKETPLACE_ID` and `BOOKMARKS_SHOW_PENDING_REVIEWS` in
+`[data_product]` to request marketplace context and pending review counts.
+
+Enable `LIST_DATA_PRODUCT_REVIEWS` in `[data_product_examples]` of
+`examples/config.ini` to list pending reviews for the authenticated user's
+products. Set `REVIEWS_ITEMS_LIMIT` and `REVIEWS_INCLUDE_CONTRACT_ALERTS` in
+`[data_product]` to configure the review item limit and contract alert filter.
 
 Enable `LIST_WORKFLOW_REQUESTS` in `[data_product_examples]` of `examples/config.ini`
 and configure the `WORKFLOW_*` filters in `[data_product]`. Defaults and available
@@ -440,6 +559,12 @@ to run the approval example. Set `WORKFLOW_APPROVAL_COMMENT` to attach a comment
 or leave it blank to send no body.
 
 For a validation-failure example, see `/example_errors/data_product/create_data_product_invalid_spec.py`.
+For invalid bookmark page size validation, see
+`/example_errors/data_product/get_bookmarked_data_products_invalid_limit.py`
+and enable `LIST_BOOKMARKED_DATA_PRODUCTS_INVALID_LIMIT` in `example_errors/config.ini`.
+For invalid review item limit validation, see
+`/example_errors/data_product/get_data_product_reviews_invalid_items_limit.py`
+and enable `LIST_DATA_PRODUCT_REVIEWS_INVALID_ITEMS_LIMIT` in `example_errors/config.ini`.
 For invalid workflow status validation, see `/example_errors/data_product/get_workflow_requests_invalid_status.py`
 and enable `LIST_WORKFLOW_REQUESTS_INVALID_STATUS` in `example_errors/config.ini`.
 For invalid approval comment validation, see

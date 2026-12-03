@@ -209,30 +209,52 @@ class TestRequestHandler:
             self.handler.get('/test/get')
         assert context.value.response.status_code == 500
 
-    def test_get_nested_results(self, requests_mock):
+    @pytest.mark.parametrize(
+        ("next_link", "next_request_url"),
+        [
+            ("/test/nested-get?offset=1", "https://test.alation.com/test/nested-get?offset=1"),
+            ("?offset=1", "https://test.alation.com/test/nested-get?offset=1"),
+            ("https://test.alation.com/test/next?offset=1", "https://test.alation.com/test/next?offset=1"),
+        ],
+    )
+    def test_get_nested_results(self, requests_mock: Mocker, next_link: str, next_request_url: str) -> None:
+        """Flatten results from pages linked by absolute or relative URLs.
+
+        Args:
+            requests_mock: Fixture intercepting HTTP requests.
+            next_link: Link returned on the first page.
+            next_request_url: Expected URL of the second request.
+
+        Returns:
+            None. Assertions verify the flattened list and both requests.
+        """
         requests_mock.get(
-            'https://test.alation.com/test/nested-get',
+            "https://test.alation.com/test/nested-get",
             json={
-                'count': 2,
-                'next': '/test/nested-get?limit=1&offset=1',
-                'previous': None,
-                'results': [{'id': 1, 'name': 'Test 1'}],
+                "count": 2,
+                "next": next_link,
+                "previous": None,
+                "results": [{"id": 1, "name": "Test 1"}],
             },
         )
         requests_mock.get(
-            'https://test.alation.com/test/nested-get?limit=1&offset=1',
+            next_request_url,
             json={
-                'count': 2,
-                'next': None,
-                'previous': '/test/nested-get?limit=1&offset=0',
-                'results': [{'id': 2, 'name': 'Test 2'}],
+                "count": 2,
+                "next": None,
+                "previous": "/test/nested-get?offset=0",
+                "results": [{"id": 2, "name": "Test 2"}],
             },
         )
 
-        result = self.handler.get_nested_results('/test/nested-get')
+        result = self.handler.get_nested_results("/test/nested-get")
 
-        assert result == [{'id': 1, 'name': 'Test 1'}, {'id': 2, 'name': 'Test 2'}]
+        assert result == [{"id": 1, "name": "Test 1"}, {"id": 2, "name": "Test 2"}]
         assert requests_mock.call_count == 2
+        first_request, second_request = requests_mock.request_history
+        assert first_request.qs == {"limit": [str(self.handler.page_size)]}
+        assert second_request.url == next_request_url
+        assert second_request.headers["Authorization"] == "Bearer test_token"
 
     def test_get_nested_results_error(self, requests_mock):
         requests_mock.get(

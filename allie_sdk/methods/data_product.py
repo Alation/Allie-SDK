@@ -16,6 +16,8 @@ from ..core.custom_exceptions import (
 )
 from ..core.request_handler import RequestHandler
 from ..models.data_product_model import (
+    BookmarkedDataProductParams,
+    BookmarkedDataProductsResponse,
     DataMarketplace,
     DataMarketplaceParams,
     DataMarketplaceSpec,
@@ -27,6 +29,8 @@ from ..models.data_product_model import (
     DataProductPermissionParams,
     DataProductPublicationResponse,
     DataProductPublishParams,
+    DataProductReviewsParams,
+    DataProductReviewsResponse,
     DataProductSearchQuery,
     DataProductSearchResponse,
     DataProductSpec,
@@ -190,12 +194,15 @@ class AlationDataProduct(RequestHandler):
         return spec_payload.generate_api_payload(), None
 
     @staticmethod
-    def _paginate_when_unbounded(query_params: DataProductParams | DataMarketplaceParams | PublishedDataProductParams | None) -> bool:
+    def _paginate_when_unbounded(
+        query_params: (
+            BookmarkedDataProductParams | DataProductParams | DataMarketplaceParams | PublishedDataProductParams | DataProductReviewsParams | None
+        ),
+    ) -> bool:
         """Determine whether a list request should automatically fetch more pages.
 
         Args:
-            query_params (DataProductParams | DataMarketplaceParams | PublishedDataProductParams | None):
-                Optional query parameters whose limit and offset control pagination.
+            query_params: Optional query parameters whose limit and offset control pagination.
 
         Returns:
             bool: True when no parameters are supplied or both limit and offset
@@ -385,6 +392,104 @@ class AlationDataProduct(RequestHandler):
         if response:
             return [DataProduct.from_api_response(item) for item in response]
         return []
+
+    def get_bookmarked_data_products(
+        self,
+        query_params: BookmarkedDataProductParams | None = None,
+    ) -> BookmarkedDataProductsResponse:
+        """List the latest version of each bookmarked product for the authenticated user.
+
+        Results are ordered by most recently bookmarked. Fetch all pages unless
+        limit or offset is explicitly set.
+
+        Args:
+            query_params: Optional marketplace context, page bounds, and pending
+                review count flag.
+
+        Returns:
+            BookmarkedDataProductsResponse: Product versions with bookmark details,
+            the total count, and page links. When fetching all pages, count and
+            previous come from the first page and next is None.
+
+        Raises:
+            UnsupportedQueryParams: If query_params has the wrong model type.
+            ValueError: If parameters, a response, or a next page link are invalid.
+            requests.HTTPError: If any page request fails.
+
+        Official documentation: https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/data-products/list_bookmarked_data_products
+        """
+        if query_params is not None and not isinstance(query_params, BookmarkedDataProductParams):
+            message = "'query_params' must be a BookmarkedDataProductParams instance or None."
+            LOGGER.error(message)
+            raise UnsupportedQueryParams(message)
+
+        params = query_params.generate_params_dict() if query_params is not None else None
+        LOGGER.info("Fetching bookmarked data products for the authenticated user.")
+        response_pages = self._iter_nested_pages(
+            url="/dps/integration/data-products/v1/data-product/bookmarks/",
+            query_params=params,
+            pagination=self._paginate_when_unbounded(query_params),
+            require_same_path=True,
+        )
+        try:
+            pages = (BookmarkedDataProductsResponse.from_api_response(response) for response in response_pages)
+            bookmarks = next(pages)
+            for page in pages:
+                bookmarks.results.extend(page.results)
+                bookmarks.next = page.next
+        except (TypeError, ValueError) as error:
+            LOGGER.error("Invalid bookmarked data products response: %s", error)
+            raise ValueError(f"Invalid bookmarked data products response: {error}") from error
+        return bookmarks
+
+    def get_data_product_reviews(
+        self,
+        query_params: DataProductReviewsParams | None = None,
+    ) -> DataProductReviewsResponse:
+        """List pending reviews for products the authenticated user owns and can view.
+
+        Follow product page links until complete unless limit or offset is set.
+        The per-product items_limit applies on every page.
+
+        Args:
+            query_params: Optional product page bounds, per-product item limit,
+                and contract alert filter.
+
+        Returns:
+            A DataProductReviewsResponse with typed products and review items.
+            When fetching all product pages, totals and previous come from the
+            first page and next is None.
+
+        Raises:
+            UnsupportedQueryParams: If query_params has the wrong model type.
+            ValueError: If parameters, a response, or a next page link are invalid.
+            requests.HTTPError: If any page request fails.
+
+        Official documentation: https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/data-products/list_product_reviews
+        """
+        if query_params is not None and not isinstance(query_params, DataProductReviewsParams):
+            message = "'query_params' must be a DataProductReviewsParams instance or None."
+            LOGGER.error(message)
+            raise UnsupportedQueryParams(message)
+
+        params = query_params.generate_params_dict() if query_params is not None else None
+        LOGGER.info("Fetching pending reviews for owned data products.")
+        response_pages = self._iter_nested_pages(
+            url="/dps/integration/data-products/v1/data-product/review",
+            query_params=params,
+            pagination=self._paginate_when_unbounded(query_params),
+            require_same_path=True,
+        )
+        try:
+            pages = (DataProductReviewsResponse.from_api_response(response) for response in response_pages)
+            reviews = next(pages)
+            for page in pages:
+                reviews.data.extend(page.data)
+                reviews.next = page.next
+        except (TypeError, ValueError) as error:
+            LOGGER.error("Invalid product reviews response: %s", error)
+            raise ValueError(f"Invalid product reviews response: {error}") from error
+        return reviews
 
     def create_data_product(
         self,
