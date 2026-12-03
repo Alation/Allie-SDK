@@ -15,7 +15,7 @@ Allie SDK is a Python library that Alation customers and partners can use to inc
 
 Before installing the Allie SDK, you must have:
 
-* Python. The Allie SDK supports python versions 3.10+.
+* Python 3.13 or later.
 * Git: Git is required to clone the Allie SDK repository and to contribute to it.
 
 ## Install Allie SDK
