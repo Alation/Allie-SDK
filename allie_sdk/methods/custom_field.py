@@ -9,7 +9,9 @@ from ..core.custom_exceptions import validate_query_params, validate_rest_payloa
 from ..models.custom_field_model import *
 from ..models.job_model import *
 
-LOGGER = logging.getLogger('allie_sdk_logger')
+LOGGER = logging.getLogger("allie_sdk_logger")
+_CUSTOM_FIELD_VALUES_PATH = "/integration/v2/custom_field_value/"
+_MAX_CUSTOM_FIELD_VALUES_BATCH_SIZE = 10000
 
 
 class AlationCustomField(AsyncHandler):
@@ -48,11 +50,13 @@ class AlationCustomField(AsyncHandler):
         custom_fields = self.get('/integration/v2/custom_field/', query_params=params)
         return [CustomField.from_api_response(custom_field) for custom_field in custom_fields]
 
-    def get_custom_field_values(self, query_params: CustomFieldValueParams = None) -> list[CustomFieldValue]:
-        """Get the details of all Alation Custom Field Values.
+    def get_custom_field_values(self, query_params: CustomFieldValueParams | None = None) -> list[CustomFieldValue]:
+        """List the custom field values displayed in the Alation catalog.
+
+        https://developer.alation.com/dev/reference/getcustomfieldvalues
 
         Args:
-            query_params (CustomFieldValueParams): REST  API Get Filter Values.
+            query_params: Filters to apply to the returned custom field values.
 
         Returns:
             list: Alation Custom Field Values
@@ -63,7 +67,7 @@ class AlationCustomField(AsyncHandler):
         validate_query_params(query_params, CustomFieldValueParams)
         params = query_params.generate_params_dict() if query_params else None
         
-        custom_field_values = self.get('/integration/v2/custom_field_value/', query_params=params)
+        custom_field_values = self.get(_CUSTOM_FIELD_VALUES_PATH, query_params=params)
         return [CustomFieldValue.from_api_response(value) for value in custom_field_values]
 
     def get_a_builtin_custom_field(self, field_name: str) -> CustomField:
@@ -117,25 +121,45 @@ class AlationCustomField(AsyncHandler):
         async_results = self.async_post('/integration/v2/custom_field/', payload)
         return [JobDetailsCustomFieldPost.from_api_response(item) for item in async_results]
 
-    def put_custom_field_values(self, custom_field_values: list[CustomFieldValueItem], batch_size: int = 10000) -> list[JobDetails]:
-        """Put (Update) Alation Custom Field Values.
+    def put_custom_field_values(
+        self,
+        custom_field_values: list[CustomFieldValueItem],
+        batch_size: int | None = _MAX_CUSTOM_FIELD_VALUES_BATCH_SIZE,
+        *,
+        synchronous: bool = False,
+    ) -> list[JobDetails]:
+        """Insert or update Alation custom field values, using background jobs by default.
+
+        https://developer.alation.com/dev/reference/putcustomfieldvaluesasync
+        https://developer.alation.com/dev/reference/putcustomfieldvalues
 
         Args:
-            custom_field_values (list): Alation Custom Field Values to be updated.
-            batch_size (int): REST API PUT Body Size Limit.
+            custom_field_values: Custom field values to insert or update.
+            batch_size: Requested objects per PUT request, capped at 10,000.
+                Use None to use the SDK's standard page size.
+            synchronous: Use the synchronous endpoint when True.
 
         Returns:
-             List of JobDetails: Status report of the executed background jobs
+            Background job details or, for synchronous updates, one JobDetails per
+            request with Alation's insert and update statistics in its result.
 
         Raises:
+            ValueError: If batch_size is negative.
             requests.HTTPError: If the API returns a non-success status code.
         """
-        item: CustomFieldValueItem
-        validate_rest_payload(custom_field_values, (CustomFieldValueItem, CustomFieldValue))
+        batch_size = min(batch_size or self.page_size, _MAX_CUSTOM_FIELD_VALUES_BATCH_SIZE)
+        if batch_size < 1:
+            message = "batch_size must be positive."
+            LOGGER.error(message)
+            raise ValueError(message)
+
+        validate_rest_payload(custom_field_values, (CustomFieldValueItem,))
         payload = [item.generate_api_put_payload() for item in custom_field_values]
-        
-        # URI for custom field value operations
-        mock_uri = '/integration/v2/custom_field_value/async/'
-        
-        async_results = self.async_put(mock_uri, payload, batch_size)
+        if synchronous:
+            return [
+                JobDetails(status="successful", result=self.put(_CUSTOM_FIELD_VALUES_PATH, body=batch))
+                for batch in self._batch_objects(payload, batch_size)
+            ]
+
+        async_results = self.async_put(f"{_CUSTOM_FIELD_VALUES_PATH}async/", payload, batch_size)
         return [JobDetails.from_api_response(item) for item in async_results]

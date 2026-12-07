@@ -39,6 +39,7 @@ from ..models.data_product_model import (
     DataProductWorkflowActionRequest,
     DataProductWorkflowRequest,
     DataProductWorkflowRequestParams,
+    MarketplaceFilterOptions,
     PublishedDataProductParams,
 )
 from ..models.job_model import JobDetails
@@ -1011,6 +1012,34 @@ class AlationDataProduct(RequestHandler):
         else:
             return JobDetails.from_api_response(response)
 
+    def get_marketplace_filter_options(self, marketplace_id: str) -> MarketplaceFilterOptions:
+        """Get the filter groups enabled for a marketplace, in display order.
+
+        Args:
+            marketplace_id: External identifier of the marketplace to browse.
+
+        Returns:
+            Enabled groups with their options, and the deprecated badge and owner lists.
+
+        Raises:
+            InvalidPostBody: If marketplace_id is empty or None.
+            ValueError: If the response is not an object or contains an unsupported filter group.
+            requests.HTTPError: If the API request fails.
+
+        Official documentation: https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplace-listings/list_marketplace_filter_options
+        """
+        self._validate_identifier(marketplace_id, "marketplace_id")
+        LOGGER.info("Fetching filter options for marketplace '%s'.", marketplace_id)
+        response = self.get(
+            url=f"/dps/integration/data-products/v1/marketplace/{marketplace_id}/filter-options/",
+            pagination=False,
+        )
+        if not isinstance(response, dict):
+            message = "Marketplace filter options response must be an object."
+            LOGGER.error(message)
+            raise ValueError(message)
+        return MarketplaceFilterOptions.from_api_response(response)
+
     def get_published_data_products(
         self,
         marketplace_id: str,
@@ -1023,13 +1052,19 @@ class AlationDataProduct(RequestHandler):
 
         Args:
             marketplace_id (str): Non-empty identifier of the marketplace to browse.
-            query_params (PublishedDataProductParams, optional): Limit and offset
-                for the request. Defaults to None to fetch all pages.
+            query_params: Optional pagination, badge, owner, and pick-list filters.
+                Set count=True to request marketplace page-visit totals. Alation
+                matches any value within a filter and combines different filters.
 
         Returns:
             list[DataProductWithMarketplaceInfo]: Published products with any
-            marketplace context, such as badges, supplied by the API. Returns an
-            empty list if no products are found.
+            marketplace context and page-visit totals supplied by the API. Returns
+            an empty list if no products are found.
+
+        Raises:
+            InvalidPostBody: If marketplace_id is empty or None.
+            UnsupportedQueryParams: If query_params is the wrong model type.
+            requests.HTTPError: If the API request fails, including invalid filters.
 
         Official documentation: https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/data-products-publishing/list_published_data_products
         """
@@ -1196,13 +1231,14 @@ class AlationDataProduct(RequestHandler):
 
         Args:
             data_product_check (DataProductCheck): Product specification and a
-                non-empty list of standards to evaluate. Each standard defines
-                its type, check, and key.
+                non-empty list of standards to evaluate. Supply marketplace_id
+                and product_id to look up stored domains or custom fields.
+                Template pick-list standards can supply oneOf alongside the x- key.
 
         Returns:
             list[DataProductCheckResultItem]: Parsed evaluation results containing
-            each standard's key, check, type, pass status, and explanation. Returns
-            an empty list if the API response is empty.
+            each standard's key, check, type, pass status, and explanation in
+            submission order. Returns an empty list if the API response is empty.
 
         Official documentation: https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/data-products-publishing/check_data_product#check-a-data-product-against-standards
         """

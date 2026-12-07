@@ -25,7 +25,11 @@ Attributes:
 | ds_id | int                   | Data source ID for the RDBMS object |
 | key | str                   | Period delimited, Fully Qualified Name of the RDBMS object |
 | url | str                   | Relative url of the object in alation. |
-| custom_fields | list                   | A list of `CustomFieldValueItem` objects containing custom field information relative to the RDBMS object |
+| custom_fields | list[CustomFieldValue] or None | The custom field values returned for the relational object. |
+
+For Tags 2.0 source tags, `get_schemas`, `get_tables`, and `get_columns` return `applied_without_value=True` on a `CustomFieldValue` when any instance of the tag was applied with an empty value. An empty single-value tag is returned as `CustomFieldStringValue(value="")`. For a multi-value tag, `value` contains the populated values and can be `[]`. Inherited tag values use the same representation.
+
+Alation omits the flag in other cases, so the SDK attribute defaults to `None`. A legacy source tag can instead return `source_tag_applied_state`. The API returns at most one of these two properties per field.
 
 ### BaseRDBMSItem
 Sub-model used in the parent Models of `SchemaItem`, `TableItem`, and `ColumnItem`. These python objects are used to create RDBMS objects in Alation.

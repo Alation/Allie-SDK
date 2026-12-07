@@ -16,11 +16,19 @@ class BaseRDBMS(BaseClass):
     ds_id: int = field(default=None)
     key: str = field(default=None)
     url: str = field(default=None)
-    custom_fields: str = field(default=None)
+    custom_fields: list[CustomFieldValue] | None = field(default=None)
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
+        """Parse custom field response dictionaries into SDK models.
+
+        Returns:
+            None.
+        """
         if isinstance(self.custom_fields, list):
-            self.custom_fields = [CustomFieldValue.from_api_response(item) for item in self.custom_fields]
+            self.custom_fields = [
+                item if isinstance(item, CustomFieldValue) else CustomFieldValue.from_api_response(item)
+                for item in self.custom_fields
+            ]
 
 
 @dataclass
@@ -44,7 +52,7 @@ class BaseRDBMSParams(BaseParams):
     name: set = field(default_factory=set)
     ds_id: set = field(default_factory=set)
     order_by: str = field(default=None)
-    custom_fields: list = field(default=None)
+    custom_fields: list = field(default=None, metadata = {"description": "It takes a JSON-encoded array of objects, each with a field_id and an optional value. Omit value to match every object that has the field set, regardless of its value."})
     values: str = field(default=None)
     fields: str = field(default=None)
     id__gt: set = field(default_factory=set)
@@ -265,9 +273,13 @@ class Column(BaseRDBMS):
     table_name: str = field(default=None)
     position: int = field(default=None)
 
-    def __post_init__(self):
-        if isinstance(self.custom_fields, list):
-            self.custom_fields = [CustomFieldValue.from_api_response(item) for item in self.custom_fields]
+    def __post_init__(self) -> None:
+        """Parse a column's custom fields and index from the API response.
+
+        Returns:
+            None.
+        """
+        super().__post_init__()
         if isinstance(self.index, dict):
             self.index = ColumnIndex.from_api_response(self.index)
 
