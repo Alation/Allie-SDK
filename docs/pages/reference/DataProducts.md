@@ -12,6 +12,8 @@ parent: SDK Reference
 The Data Products methods use the `/dps/integration/data-products/v1/` API namespace and cover:
 
 - Data product CRUD
+- JSON Schemas for products, marketplaces, and UI page templates
+- Example YAML definitions for products and marketplaces
 - Bookmarked data product listing
 - Data product version management
 - Marketplace CRUD
@@ -105,6 +107,62 @@ Use `DataMarketplaceSpec` when creating or updating a marketplace.
 | `DataProductPermissionParams` | Optional filters for `get_permissions`. |
 
 ## Methods
+
+### Specification Schemas
+
+```python
+get_spec(item_type: Literal["product", "marketplace", "template"]) -> str
+```
+
+Retrieve the JSON Schema for a data product (`product`), a marketplace
+(`marketplace`), or a UI page template (`template`). The SDK calls
+`GET /dps/integration/data-products/v1/specs/{item_type}/` and returns YAML text.
+It preserves YAML text and converts JSON schema objects and booleans to YAML.
+Pass the result to `yaml.safe_load()` to work with the schema in Python.
+An unsupported item type or an invalid response raises `ValueError`. Failed
+HTTP requests raise `requests.HTTPError`.
+[Official Alation endpoint documentation](https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/specifications/get_spec.md)
+
+```python
+schema_yaml = alation.data_product.get_spec(item_type="product")
+print(schema_yaml)
+```
+
+```python
+download_spec(item_type: Literal["product", "marketplace", "template"]) -> bytes
+```
+
+Download the schema file using `GET /dps/integration/data-products/v1/specs/{item_type}/download/`.
+Alation names the YAML attachment `{item_type}.yaml`. The SDK returns its bytes
+unchanged so you can save them to a path of your choice. An unsupported item
+type or an empty attachment raises `ValueError`.
+[Official Alation download endpoint documentation](https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/specifications/download_spec.md)
+
+```python
+from pathlib import Path
+
+schema_bytes = alation.data_product.download_spec(item_type="product")
+Path("product.yaml").write_bytes(schema_bytes)
+```
+
+### Example YAML Documents
+
+```python
+get_example(item_type: Literal["product", "marketplace"]) -> str
+```
+
+Retrieve a complete example definition using
+`GET /dps/integration/data-products/v1/tools/examples/{item_type}/`.
+Alation names the attachment `{item_type}_example.yaml`. The SDK returns the
+definition as YAML text, preserving comments and formatting in YAML responses
+and converting JSON objects to YAML. An unsupported item type or a response
+without a non-empty definition mapping raises `ValueError`.
+[Official Alation example endpoint documentation](https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/specifications/get_example.md)
+
+```python
+example_yaml = alation.data_product.get_example(item_type="marketplace")
+print(example_yaml)
+```
 
 ### Data Products
 
@@ -540,6 +598,15 @@ for match in search_response.results:
 
 See `/examples/example_data_product.py`.
 
+Enable `FETCH_SPEC` in `[data_product_examples]` of `examples/config.ini` and set
+`SPEC_ITEM_TYPE` in `[data_product]` to choose the schema to fetch.
+
+Enable `DOWNLOAD_SPEC` in the same section to save the selected schema to
+`{item_type}.yaml` in the working directory.
+
+Enable `FETCH_EXAMPLE` in `[data_product_examples]` of `examples/config.ini` and set
+`EXAMPLE_ITEM_TYPE` in `[data_product]` to print a product or marketplace example.
+
 Enable `LIST_BOOKMARKED_DATA_PRODUCTS` in `[data_product_examples]` of
 `examples/config.ini` to list the authenticated user's bookmarked products.
 Use `BOOKMARKS_MARKETPLACE_ID` and `BOOKMARKS_SHOW_PENDING_REVIEWS` in
@@ -559,6 +626,14 @@ to run the approval example. Set `WORKFLOW_APPROVAL_COMMENT` to attach a comment
 or leave it blank to send no body.
 
 For a validation-failure example, see `/example_errors/data_product/create_data_product_invalid_spec.py`.
+For an unsupported schema item type, see `/example_errors/data_product/get_spec_invalid_item_type.py`
+and enable `FETCH_SPEC_INVALID_ITEM_TYPE` in `example_errors/config.ini`.
+For the corresponding download error example, see
+`/example_errors/data_product/download_spec_invalid_item_type.py` and enable
+`DOWNLOAD_SPEC_INVALID_ITEM_TYPE` in `example_errors/config.ini`.
+To demonstrate validation of the example item type, see
+`/example_errors/data_product/get_example_invalid_item_type.py` and enable
+`FETCH_EXAMPLE_INVALID_ITEM_TYPE` in `example_errors/config.ini`.
 For invalid bookmark page size validation, see
 `/example_errors/data_product/get_bookmarked_data_products_invalid_limit.py`
 and enable `LIST_BOOKMARKED_DATA_PRODUCTS_INVALID_LIMIT` in `example_errors/config.ini`.

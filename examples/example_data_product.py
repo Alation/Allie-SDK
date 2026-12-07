@@ -3,7 +3,7 @@
 Configure ``config.ini`` before running this file from the examples directory:
 
 - ``[api]``: ALATION_BASE_URL and either refresh-token or OAuth credentials.
-- ``[data_product]``: product/version/marketplace IDs, JSON spec definitions,
+- ``[data_product]``: schema and example item types, product/version/marketplace IDs, JSON spec definitions,
   update values, report values, search text, pagination, bookmark, review and workflow filters,
   approval request ID and comment, and permission subject.
 - ``[data_product_examples]``: switches selecting the examples to run.
@@ -20,6 +20,7 @@ import configparser
 import json
 import logging
 import sys
+from pathlib import Path
 
 import allie_sdk as allie
 
@@ -71,6 +72,35 @@ else:
         user_id=ALATION_USER_ID,
         refresh_token=ALATION_API_REFRESH_TOKEN,
     )
+
+# ================================
+# FETCH ITEM TYPE SCHEMA
+# ================================
+
+if example_switches.getboolean("FETCH_SPEC", fallback=False):
+    item_type = data_product_settings.get("SPEC_ITEM_TYPE", fallback="product")
+    schema_yaml = alation.data_product.get_spec(item_type=item_type)
+    logging.info(f"Schema for {item_type}:\n{schema_yaml}")
+
+# ================================
+# DOWNLOAD ITEM TYPE SCHEMA
+# ================================
+
+if example_switches.getboolean("DOWNLOAD_SPEC", fallback=False):
+    item_type = data_product_settings.get("SPEC_ITEM_TYPE", fallback="product")
+    schema_bytes = alation.data_product.download_spec(item_type=item_type)
+    schema_path = Path(f"{item_type}.yaml")
+    schema_path.write_bytes(schema_bytes)
+    logging.info(f"Saved the {item_type} schema to {schema_path.resolve()}.")
+
+# ================================
+# FETCH ITEM TYPE EXAMPLE
+# ================================
+
+if example_switches.getboolean("FETCH_EXAMPLE", fallback=False):
+    example_item_type = data_product_settings.get("EXAMPLE_ITEM_TYPE", fallback="product")
+    example_yaml = alation.data_product.get_example(item_type=example_item_type)
+    logging.info(f"Example {example_item_type} definition:\n{example_yaml}")
 
 # ================================
 # Build Typed Specifications From Config

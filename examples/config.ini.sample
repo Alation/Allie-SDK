@@ -9,6 +9,10 @@ ALATION_OAUTH_CLIENT_SECRET=
 
 # Data Products example inputs. JSON values may span indented lines.
 [data_product]
+# Use product, marketplace, or template.
+SPEC_ITEM_TYPE=product
+# Use product or marketplace.
+EXAMPLE_ITEM_TYPE=product
 DATA_PRODUCT_ID=last-quarter-sales
 DATA_PRODUCT_VERSION=1.0.0
 UPDATED_DATA_PRODUCT_VERSION=2.0.0
@@ -120,6 +124,9 @@ MARKETPLACE_DEFINITION={
 
 # Enable only the examples you want to run. Cleanup executes last.
 [data_product_examples]
+FETCH_SPEC=False
+DOWNLOAD_SPEC=False
+FETCH_EXAMPLE=False
 CREATE_DATA_PRODUCT=False
 CHECK_DATA_PRODUCT_AGAINST_STANDARDS=False
 FETCH_A_SINGLE_DATA_PRODUCT=False

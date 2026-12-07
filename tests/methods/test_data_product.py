@@ -42,6 +42,8 @@ from allie_sdk.models.job_model import JobDetails
 
 PRODUCT_REVIEWS_PATH = "/dps/integration/data-products/v1/data-product/review"
 BOOKMARKS_PATH = "/dps/integration/data-products/v1/data-product/bookmarks/"
+SPEC_PATH = "/dps/integration/data-products/v1/specs/"
+EXAMPLE_PATH = "/dps/integration/data-products/v1/tools/examples/"
 
 
 def build_product_review_summary(external_product_id: str) -> dict[str, Any]:
@@ -129,6 +131,309 @@ class TestDataProductMethods:
             session=requests.session(),
             host="https://test.com",
         )
+
+    @pytest.mark.parametrize("item_type", ["product", "marketplace", "template"])
+    def test_get_spec_preserves_yaml(self, requests_mock: Mocker, item_type: Literal["product", "marketplace", "template"]) -> None:
+        """Fetch each supported item type and preserve the server's YAML text.
+
+        Args:
+            requests_mock: Fixture intercepting requests to Alation.
+            item_type: Schema to retrieve.
+
+        Returns:
+            None. Checks the body, endpoint, authentication, and absence of pagination.
+        """
+        schema_yaml = f"# Schema for {item_type}\ntype: object\nproperties:\n  name:\n    type: string\n"
+        url = f"https://test.com{SPEC_PATH}{item_type}/"
+        request = requests_mock.get(url, text=schema_yaml, headers={"Content-Type": "text/x-yaml; charset=utf-8"})
+
+        assert self.mock_data_product.get_spec(item_type=item_type) == schema_yaml
+        assert request.call_count == 1
+        assert request.last_request.url == url
+        assert request.last_request.headers["TOKEN"] == "test-token"
+
+    @pytest.mark.parametrize(
+        "schema",
+        [
+            {
+                "$schema": "https://json-schema.org/draft/2020-12/schema",
+                "$defs": {"name": {"type": "string", "examples": ["Café", "2026-12-07"]}},
+                "properties": {"name": {"$ref": "#/$defs/name"}},
+                "additionalProperties": False,
+            },
+            {},
+            False,
+        ],
+    )
+    def test_get_spec_serializes_json_schema_as_yaml(self, requests_mock: Mocker, schema: dict[str, Any] | bool) -> None:
+        """Convert a JSON response to YAML without dropping schema keywords or values.
+
+        Args:
+            requests_mock: Fixture intercepting requests to Alation.
+            schema: JSON Schema document returned by the API.
+
+        Returns:
+            None. Checks that the result is YAML text equivalent to the input.
+        """
+        requests_mock.get(f"{SPEC_PATH}product/", json=schema, headers={"Content-Type": "application/json"})
+
+        result = self.mock_data_product.get_spec("product")
+
+        assert isinstance(result, str)
+        assert yaml.safe_load(result) == schema
+
+    def test_get_spec_unwraps_json_encoded_yaml(self, requests_mock: Mocker) -> None:
+        """Return the YAML document when the API encodes it as a JSON string.
+
+        Args:
+            requests_mock: Fixture intercepting requests to Alation.
+
+        Returns:
+            None. Checks that the resulting YAML retains its original formatting.
+        """
+        schema_yaml = "# Marketplace schema\ntype: object\n"
+        requests_mock.get(f"{SPEC_PATH}marketplace/", json=schema_yaml, headers={"Content-Type": "application/json"})
+
+        assert self.mock_data_product.get_spec("marketplace") == schema_yaml
+
+    @pytest.mark.parametrize("item_type", ["invalid", "", " ", None, 42])
+    def test_spec_methods_reject_invalid_item_type(self, requests_mock: Mocker, item_type: object) -> None:
+        """Reject unsupported item types before making a request.
+
+        Args:
+            requests_mock: Fixture intercepting requests to Alation.
+            item_type: Invalid item type to reject.
+
+        Returns:
+            None. Checks the validation error and absence of HTTP calls.
+        """
+        with pytest.raises(ValueError, match="item_type"):
+            self.mock_data_product.get_spec(item_type)  # type: ignore[arg-type]
+        with pytest.raises(ValueError, match="item_type"):
+            self.mock_data_product.download_spec(item_type)  # type: ignore[arg-type]
+        assert requests_mock.call_count == 0
+
+    @pytest.mark.parametrize("response_body", [b"", b"null", b"[]", b"42", b"unexpected", b"properties: [", b"\xff"])
+    def test_get_spec_rejects_invalid_response(self, requests_mock: Mocker, response_body: bytes) -> None:
+        """Reject empty, malformed, or unexpected success bodies.
+
+        Args:
+            requests_mock: Fixture intercepting requests to Alation.
+            response_body: Invalid success body to reject.
+
+        Returns:
+            None. Checks that invalid responses raise ValueError.
+        """
+        requests_mock.get(f"{SPEC_PATH}product/", content=response_body)
+
+        with pytest.raises(ValueError, match="Invalid schema response for item type 'product'"):
+            self.mock_data_product.get_spec("product")
+
+    @pytest.mark.parametrize("status_code", [401, 403, 404, 422, 429, 500])
+    def test_get_spec_propagates_http_errors(self, requests_mock: Mocker, status_code: int) -> None:
+        """Keep the original HTTP error and response when a request fails.
+
+        Args:
+            requests_mock: Fixture intercepting requests to Alation.
+            status_code: HTTP status returned by the API.
+
+        Returns:
+            None. Checks the status and error details remain available.
+        """
+        requests_mock.get(f"{SPEC_PATH}template/", status_code=status_code, json={"detail": "Rejected"})
+
+        with pytest.raises(requests.HTTPError) as error:
+            self.mock_data_product.get_spec("template")
+        assert error.value.response.status_code == status_code
+        assert error.value.response.json() == {"detail": "Rejected"}
+
+    @pytest.mark.parametrize("item_type", ["product", "marketplace", "template"])
+    def test_download_spec_returns_attachment_bytes(self, requests_mock: Mocker, item_type: Literal["product", "marketplace", "template"]) -> None:
+        """Download each schema through its authenticated download route.
+
+        Args:
+            requests_mock: Fixture intercepting requests to Alation.
+            item_type: Schema to download.
+
+        Returns:
+            None. Checks the exact bytes, URL, and authentication header.
+        """
+        schema_bytes = f"# Schéma for {item_type}\r\ntype: object\r\n".encode("utf-8-sig")
+        url = f"https://test.com{SPEC_PATH}{item_type}/download/"
+        request = requests_mock.get(
+            url,
+            content=schema_bytes,
+            headers={"Content-Type": "text/x-yaml", "Content-Disposition": f'attachment; filename="{item_type}.yaml"'},
+        )
+
+        assert self.mock_data_product.download_spec(item_type=item_type) == schema_bytes
+        assert request.call_count == 1
+        assert request.last_request.url == url
+        assert request.last_request.headers["TOKEN"] == "test-token"
+
+    def test_download_spec_preserves_json_compatible_yaml(self, requests_mock: Mocker) -> None:
+        """Keep the response bytes even when the attachment can be decoded as JSON.
+
+        Args:
+            requests_mock: Fixture intercepting requests to Alation.
+
+        Returns:
+            None. Checks that the attachment retains its original formatting.
+        """
+        schema_bytes = b'{ "type": "object" }\r\n'
+        requests_mock.get(f"{SPEC_PATH}product/download/", content=schema_bytes, headers={"Content-Type": "application/json"})
+
+        assert self.mock_data_product.download_spec("product") == schema_bytes
+
+    def test_download_spec_rejects_empty_attachment(self, requests_mock: Mocker) -> None:
+        """Raise a validation error when the download succeeds without file content.
+
+        Args:
+            requests_mock: Fixture intercepting requests to Alation.
+
+        Returns:
+            None. Checks that no empty attachment is returned.
+        """
+        requests_mock.get(f"{SPEC_PATH}product/download/", content=b"", headers={"Content-Type": "text/x-yaml"})
+
+        with pytest.raises(ValueError, match="schema attachment for item type 'product' is empty"):
+            self.mock_data_product.download_spec("product")
+
+    @pytest.mark.parametrize("status_code", [401, 403, 404, 422, 429, 500])
+    def test_download_spec_propagates_http_errors(self, requests_mock: Mocker, status_code: int) -> None:
+        """Propagate documented API errors without returning the error body as a file.
+
+        Args:
+            requests_mock: Fixture intercepting requests to Alation.
+            status_code: Failure status to return from the download endpoint.
+
+        Returns:
+            None. Checks that the error includes the original response.
+        """
+        requests_mock.get(f"{SPEC_PATH}product/download/", status_code=status_code, json={"detail": "Rejected"})
+
+        with pytest.raises(requests.HTTPError) as error:
+            self.mock_data_product.download_spec("product")
+        assert error.value.response.status_code == status_code
+        assert error.value.response.json() == {"detail": "Rejected"}
+
+    @pytest.mark.parametrize("item_type", ["product", "marketplace"])
+    def test_get_example_preserves_yaml(self, requests_mock: Mocker, item_type: Literal["product", "marketplace"]) -> None:
+        """Fetch each example through its authenticated route and preserve the YAML.
+
+        Args:
+            requests_mock: Fixture intercepting requests to Alation.
+            item_type: Example to retrieve.
+
+        Returns:
+            None. Checks the document, URL, and authentication header.
+        """
+        example_yaml = f"# Example {item_type}\r\n{item_type}:\r\n  en:\r\n    name: Café Sales\r\n"
+        url = f"https://test.com{EXAMPLE_PATH}{item_type}/"
+        request = requests_mock.get(
+            url,
+            content=example_yaml.encode("utf-8"),
+            headers={"Content-Type": "text/x-yaml", "Content-Disposition": f'attachment; filename="{item_type}_example.yaml"'},
+        )
+
+        assert self.mock_data_product.get_example(item_type=item_type) == example_yaml
+        assert request.call_count == 1
+        assert request.last_request.url == url
+        assert request.last_request.headers["TOKEN"] == "test-token"
+
+    def test_get_example_preserves_yaml_that_is_also_json(self, requests_mock: Mocker) -> None:
+        """Keep format and spacing when Alation sends YAML in JSON-compatible syntax.
+
+        Args:
+            requests_mock: Fixture intercepting requests to Alation.
+
+        Returns:
+            None. Checks that the YAML body is returned verbatim.
+        """
+        example_yaml = '{ "product": { "version": "1.0.0" } }\n'
+        requests_mock.get(f"{EXAMPLE_PATH}product/", text=example_yaml, headers={"Content-Type": "text/x-yaml"})
+
+        assert self.mock_data_product.get_example("product") == example_yaml
+
+    def test_get_example_converts_json_object_to_yaml(self, requests_mock: Mocker) -> None:
+        """Serialize a JSON example to YAML while preserving extension fields.
+
+        Args:
+            requests_mock: Fixture intercepting requests to Alation.
+
+        Returns:
+            None. Checks that the YAML represents the same definition.
+        """
+        definition = {"product": {"version": "1.0.0", "x-labels": ["Café", "001"]}}
+        requests_mock.get(f"{EXAMPLE_PATH}product/", json=definition, headers={"Content-Type": "application/json; charset=utf-8"})
+
+        result = self.mock_data_product.get_example("product")
+
+        assert isinstance(result, str)
+        assert yaml.safe_load(result) == definition
+
+    def test_get_example_preserves_json_encoded_yaml(self, requests_mock: Mocker) -> None:
+        """Return the original YAML document when the API wraps it in a JSON string.
+
+        Args:
+            requests_mock: Fixture intercepting requests to Alation.
+
+        Returns:
+            None. Checks that comments and line endings are preserved.
+        """
+        example_yaml = "# Example marketplace\nmarketplace: {marketplaceId: finance}\n"
+        requests_mock.get(f"{EXAMPLE_PATH}marketplace/", json=example_yaml, headers={"Content-Type": "application/json"})
+
+        assert self.mock_data_product.get_example("marketplace") == example_yaml
+
+    @pytest.mark.parametrize("item_type", ["template", "unexpected", "", None, 42])
+    def test_get_example_rejects_unsupported_item_types(self, requests_mock: Mocker, item_type: object) -> None:
+        """Reject item types outside the example endpoint's contract before requesting.
+
+        Args:
+            requests_mock: Fixture intercepting requests to Alation.
+            item_type: Unsupported value passed to the SDK.
+
+        Returns:
+            None. Checks the validation error and absence of HTTP calls.
+        """
+        with pytest.raises(ValueError, match="'item_type' must be 'product' or 'marketplace'"):
+            self.mock_data_product.get_example(item_type)  # type: ignore[arg-type]
+        assert requests_mock.call_count == 0
+
+    @pytest.mark.parametrize("response_body", [b"", b" \n", b"null", b"{}", b"[]", b"product: [", b"\xff"])
+    def test_get_example_rejects_invalid_yaml(self, requests_mock: Mocker, response_body: bytes) -> None:
+        """Reject empty, malformed, and non-mapping examples.
+
+        Args:
+            requests_mock: Fixture intercepting requests to Alation.
+            response_body: Invalid successful response to reject.
+
+        Returns:
+            None. Checks that the invalid example raises ValueError.
+        """
+        requests_mock.get(f"{EXAMPLE_PATH}product/", content=response_body, headers={"Content-Type": "text/x-yaml"})
+
+        with pytest.raises(ValueError, match="Invalid example response for item type 'product'"):
+            self.mock_data_product.get_example("product")
+
+    @pytest.mark.parametrize("status_code", [401, 403, 404, 422, 429, 500])
+    def test_get_example_propagates_http_errors(self, requests_mock: Mocker, status_code: int) -> None:
+        """Return HTTP failures through the shared request error handling.
+
+        Args:
+            requests_mock: Fixture intercepting requests to Alation.
+            status_code: Failure status to return from the endpoint.
+
+        Returns:
+            None. Checks that the error retains the original response.
+        """
+        requests_mock.get(f"{EXAMPLE_PATH}marketplace/", status_code=status_code, json={"detail": "Rejected"})
+
+        with pytest.raises(requests.HTTPError) as error:
+            self.mock_data_product.get_example("marketplace")
+        assert error.value.response.status_code == status_code
+        assert error.value.response.json() == {"detail": "Rejected"}
 
     @pytest.mark.parametrize("bound", [{"limit": 1}, {"offset": 0}])
     def test_get_bookmarked_data_products_returns_one_page(self, requests_mock: Mocker, bound: dict[str, int]) -> None:
