@@ -81,6 +81,24 @@ class AlationDataProduct(RequestHandler):
             raise InvalidPostBody(f"'{field_name}' must be provided for the Data Products request.")
 
     @staticmethod
+    def _validate_spec_item_type(item_type: str) -> None:
+        """Validate the item type before building a specification request URL.
+
+        Args:
+            item_type: Item type requested by the caller.
+
+        Returns:
+            None. Returns normally for a supported item type.
+
+        Raises:
+            ValueError: If the item type is unsupported.
+        """
+        if item_type not in ("product", "marketplace", "template"):
+            message = "'item_type' must be 'product', 'marketplace', or 'template'."
+            LOGGER.error(message)
+            raise ValueError(message)
+
+    @staticmethod
     def _validate_output_format(output_format: Literal["dataproduct", "yaml", "json"]) -> None:
         """Validate the output format before retrieving a data product.
 
@@ -490,6 +508,118 @@ class AlationDataProduct(RequestHandler):
             LOGGER.error("Invalid product reviews response: %s", error)
             raise ValueError(f"Invalid product reviews response: {error}") from error
         return reviews
+
+    def get_spec(self, item_type: Literal["product", "marketplace", "template"]) -> str:
+        """Get the JSON Schema that describes an item type.
+
+        Args:
+            item_type: Type of item to describe. Use "product", "marketplace",
+                or "template" for a UI page template.
+
+        Returns:
+            str: JSON Schema as YAML text. JSON objects and booleans returned by
+            the API are serialized to YAML.
+
+        Raises:
+            ValueError: If the item type is unsupported or the API response does
+                not contain a YAML or JSON schema document.
+            requests.HTTPError: If the API request fails.
+
+        Official documentation: https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/specifications/get_spec.md
+        """
+        self._validate_spec_item_type(item_type)
+        LOGGER.info(f"Fetching the specification schema for item type '{item_type}'.")
+        response = self.get(url=f"/dps/integration/data-products/v1/specs/{item_type}/", pagination=False)
+        if isinstance(response, (dict, bool)):
+            return yaml.safe_dump(response, sort_keys=False, allow_unicode=True)
+
+        message = f"Invalid schema response for item type '{item_type}': expected a JSON Schema object or boolean."
+        if isinstance(response, str):
+            try:
+                schema = yaml.safe_load(response)
+            except yaml.YAMLError as error:
+                LOGGER.error(message)
+                raise ValueError(message) from error
+            if isinstance(schema, (dict, bool)):
+                return response
+
+        LOGGER.error(message)
+        raise ValueError(message)
+
+    def download_spec(self, item_type: Literal["product", "marketplace", "template"]) -> bytes:
+        """Download the JSON Schema attachment for an item type.
+
+        Args:
+            item_type: Type of item to describe. Use "product", "marketplace",
+                or "template" for a UI page template.
+
+        Returns:
+            bytes: Contents of the YAML attachment, which Alation names
+            "{item_type}.yaml". The caller can save these bytes to a file.
+
+        Raises:
+            ValueError: If the item type is unsupported or the attachment is empty.
+            requests.RequestException: If the download request fails.
+
+        Official documentation: https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/specifications/download_spec.md
+        """
+        self._validate_spec_item_type(item_type)
+        LOGGER.info(f"Downloading the specification schema for item type '{item_type}'.")
+        response = self._api_single_get(f"{self.host}/dps/integration/data-products/v1/specs/{item_type}/download/")
+        response.raise_for_status()
+
+        content = response.content
+        if not content:
+            message = f"The schema attachment for item type '{item_type}' is empty."
+            LOGGER.error(message)
+            raise ValueError(message)
+        return content
+
+    def get_example(self, item_type: Literal["product", "marketplace"]) -> str:
+        """Get a complete example YAML definition for a data product or marketplace.
+
+        Args:
+            item_type: Type of example to retrieve. Use "product" or "marketplace".
+
+        Returns:
+            str: Example definition as YAML text. A JSON object returned by the
+            API is serialized to YAML.
+
+        Raises:
+            ValueError: If the item type is unsupported or the response does not
+                contain a non-empty example mapping.
+            requests.RequestException: If the request fails.
+
+        Official documentation: https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/specifications/get_example.md
+        """
+        if item_type not in ("product", "marketplace"):
+            message = "'item_type' must be 'product' or 'marketplace' to fetch an example."
+            LOGGER.error(message)
+            raise ValueError(message)
+
+        LOGGER.info(f"Fetching an example YAML definition for item type '{item_type}'.")
+        api_response = self._api_single_get(f"{self.host}/dps/integration/data-products/v1/tools/examples/{item_type}/")
+        api_response.raise_for_status()
+
+        content_type = api_response.headers.get("Content-Type", "").partition(";")[0].strip().lower()
+        response = self._parse_response(api_response) if content_type == "application/json" else api_response.content
+        if isinstance(response, dict) and response:
+            return yaml.safe_dump(response, sort_keys=False, allow_unicode=True)
+
+        message = f"Invalid example response for item type '{item_type}': expected a non-empty YAML mapping."
+        try:
+            if isinstance(response, bytes):
+                response = response.decode("utf-8")
+            if isinstance(response, str):
+                definition = yaml.compose(response, Loader=yaml.SafeLoader)
+                if isinstance(definition, yaml.MappingNode) and definition.value:
+                    return response
+        except (UnicodeDecodeError, yaml.YAMLError) as error:
+            LOGGER.error(message)
+            raise ValueError(message) from error
+
+        LOGGER.error(message)
+        raise ValueError(message)
 
     def create_data_product(
         self,
