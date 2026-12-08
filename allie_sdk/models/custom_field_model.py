@@ -178,11 +178,22 @@ class _BaseCustomFieldValue(BaseClass):
 
 @dataclass(kw_only = True)
 class CustomFieldValue(_BaseCustomFieldValue):
-    field_name:str = field(default=None) # this is only returned by some endpoints, e.g. documents API
-    value: CustomFieldStringValue | list[CustomFieldStringValue | CustomFieldDictValue] = field(default=None)
+    """Represent a custom field value and any source tag metadata returned by Alation."""
 
-    def __post_init__(self):
-        if self.value:
+    field_name: str | None = None
+    value: CustomFieldStringValue | list[CustomFieldStringValue | CustomFieldDictValue] | Literal[""] | None = None
+    applied_without_value: Literal[True] | None = None
+    source_tag_applied_state: Literal[
+        "not_applied", "applied_without_value", "applied_with_value", "applied_with_and_without_value"
+    ] | None = None
+
+    def __post_init__(self) -> None:
+        """Convert response values to SDK types, including an applied empty source tag.
+
+        Returns:
+            None.
+        """
+        if self.value or self.applied_without_value:
             self._parse_field_values()
         if isinstance(self.ts_updated, str):
             self.ts_updated = self.convert_timestamp(self.ts_updated)

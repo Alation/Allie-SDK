@@ -505,6 +505,22 @@ class DataProductSpecDefinition(BaseClass):
     metadata: DataProductMetadata = field(default=None)
     extensions: dict[str, Any] = field(default_factory=dict)
 
+    @classmethod
+    def from_api_response(cls, body_params: dict[str, Any]) -> "DataProductSpecDefinition":
+        """Preserve product extension values when loading a wire-format spec.
+
+        Args:
+            body_params: Product definition, including any top-level x- fields.
+
+        Returns:
+            The product definition with x- fields available in extensions.
+        """
+        extension_values = {key: value for key, value in body_params.items() if isinstance(key, str) and key.startswith("x-")}
+        explicit_extensions = body_params.get("extensions")
+        if extension_values and (explicit_extensions is None or isinstance(explicit_extensions, dict)):
+            body_params = {**body_params, "extensions": {**extension_values, **(explicit_extensions or {})}}
+        return super().from_api_response(body_params)
+
     def __post_init__(self):
         if isinstance(self.en, dict):
             self.en = DataProductDescription.from_api_response(self.en)
@@ -844,9 +860,10 @@ class DataProductMarketplaceContext(BaseClass):
 
 @dataclass(kw_only=True)
 class DataProductWithMarketplaceInfo(DataProduct):
-    """Data product with marketplace-specific context."""
+    """Data product with marketplace context and a page-visit total when requested."""
 
     marketplace_context: DataProductMarketplaceContext = field(default=None)
+    count: int | None = None
 
     def __post_init__(self):
         super().__post_init__()
@@ -854,6 +871,91 @@ class DataProductWithMarketplaceInfo(DataProduct):
             self.marketplace_context = DataProductMarketplaceContext.from_api_response(
                 self.marketplace_context
             )
+
+
+@dataclass(kw_only=True)
+class BadgeFilterOption(BaseClass):
+    """Badge display details, listing filter ID, and matching product count."""
+
+    id: str
+    name: str
+    product_count: int
+    icon: str | None = None
+
+
+@dataclass(kw_only=True)
+class OwnerFilterOption(BaseClass):
+    """An owner or contact name and the identities it matches."""
+
+    id: str
+    name: str
+    kinds: list[Literal["user", "group", "contact"]]
+    user_ids: list[str]
+    group_ids: list[str]
+    product_count: int
+
+
+@dataclass(kw_only=True)
+class CustomFieldFilterOption(BaseClass):
+    """A case-sensitive pick-list value and its matching product count."""
+
+    value: str
+    product_count: int
+
+
+@dataclass(kw_only=True)
+class MarketplaceFilterGroup(BaseClass):
+    """A configured filter group with its options in display order."""
+
+    type: Literal["badge", "owner", "customField"]
+    name: str
+    options: list[BadgeFilterOption | OwnerFilterOption | CustomFieldFilterOption]
+    fieldId: str | None = None
+    source: Literal["catalog", "template"] | None = None
+
+    def __post_init__(self) -> None:
+        """Parse each option into the SDK model for its group type.
+
+        Args:
+            self: Filter group to normalize.
+
+        Returns:
+            None. Updates options in their original order.
+
+        Raises:
+            ValueError: If the group has an unsupported type.
+        """
+        option_model = {"badge": BadgeFilterOption, "owner": OwnerFilterOption, "customField": CustomFieldFilterOption}.get(self.type)
+        if option_model is None:
+            message = f"Unsupported marketplace filter group type: {self.type!r}."
+            LOGGER.error(message)
+            raise ValueError(message)
+        self.options = _map_list(self.options, option_model)
+
+
+@dataclass(kw_only=True)
+class MarketplaceFilterOptions(BaseClass):
+    """Configured filter groups and the deprecated badge and owner lists.
+
+    Official documentation: https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplace-listings/list_marketplace_filter_options
+    """
+
+    groups: list[MarketplaceFilterGroup] = field(default_factory=list)
+    badges: list[BadgeFilterOption] = field(default_factory=list)
+    owners: list[OwnerFilterOption] = field(default_factory=list)
+
+    def __post_init__(self) -> None:
+        """Parse enabled groups and legacy options while preserving response order.
+
+        Args:
+            self: Marketplace filter options to normalize.
+
+        Returns:
+            None. Updates groups, badges, and owners with typed objects.
+        """
+        self.groups = _map_list(self.groups, MarketplaceFilterGroup)
+        self.badges = _map_list(self.badges, BadgeFilterOption)
+        self.owners = _map_list(self.owners, OwnerFilterOption)
 
 
 @dataclass(kw_only=True)
@@ -1605,19 +1707,50 @@ class DataMarketplaceParams(BaseParams):
 
 @dataclass(kw_only=True)
 class PublishedDataProductParams(BaseParams):
-    """Optional filters for published data product list calls."""
+    """Optional pagination, filters, and page-visit counts for published products.
 
-    limit: int = field(default=None)
-    offset: int = field(default=None)
+    Attributes:
+        limit: Maximum number of products to return.
+        offset: Number of matching products to skip.
+        badge: Badge IDs to match, using any value in the list.
+        owner: Owner or contact IDs to match, using any value in the list.
+        custom_field: Raw fieldId:value strings. Values match exactly and are
+            URL-encoded when the SDK sends the request.
+        count: Request each product's page-visit count in this marketplace.
+            None uses the API default of false.
+    """
+
+    limit: int | None = None
+    offset: int | None = None
+    badge: list[str] = field(default_factory=list)
+    owner: list[str] = field(default_factory=list)
+    custom_field: list[str] = field(default_factory=list)
+    count: bool | None = None
 
     def generate_params_dict(self) -> dict[str, Any]:
-        """Generate query parameters for published data product lists."""
+        """Build query parameters for published data product lists.
 
-        params = {}
-        if self.limit is not None:
-            params["limit"] = self.limit
-        if self.offset is not None:
-            params["skip"] = self.offset
+        Args:
+            self: Listing filters and pagination to serialize.
+
+        Returns:
+            Query parameters with list values ready for repeated-key URL encoding.
+
+        Official documentation: https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/data-products-publishing/list_published_data_products
+        """
+        params: dict[str, Any] = {
+            name: value
+            for name, value in (
+                ("limit", self.limit),
+                ("offset", self.offset),
+                ("badge", self.badge),
+                ("owner", self.owner),
+                ("custom_field", self.custom_field),
+            )
+            if value is not None and value != []
+        }
+        if self.count is not None:
+            params["count"] = str(self.count).lower()
         return params
 
 
@@ -1708,14 +1841,34 @@ class ProductReportResult(BaseClass):
 
 @dataclass(kw_only=True)
 class DataProductCheckStandard(BaseClass):
-    """Standard used when checking a product against marketplace rules."""
+    """Standard used when checking a product against marketplace rules.
+
+    Attributes:
+        type: Standard type understood by the API.
+        check: Requirement to evaluate.
+        key: Field or other value to evaluate. Use the x- identifier for a template field.
+        oneOf: Allowed options for a template pick-list field.
+    """
 
     type: str = field(default=None)
     check: str = field(default=None)
     key: str = field(default=None)
+    oneOf: list[Any] | None = None
 
     def generate_api_payload(self) -> dict[str, Any]:
-        """Generate the API payload for a data product check standard."""
+        """Serialize a data product check standard.
+
+        Args:
+            self: The standard to serialize.
+
+        Returns:
+            The standard payload, including oneOf when supplied.
+
+        Raises:
+            InvalidPostBody: If a required standard field is missing.
+
+        Official documentation: https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/data-products-publishing/check_data_product
+        """
 
         if self.type is None:
             raise InvalidPostBody("'type' is a required field for Data Product check payload bodies")
@@ -1723,27 +1876,60 @@ class DataProductCheckStandard(BaseClass):
             raise InvalidPostBody("'check' is a required field for Data Product check payload bodies")
         if self.key is None:
             raise InvalidPostBody("'key' is a required field for Data Product check payload bodies")
-        return {
+        payload: dict[str, Any] = {
             "type": self.type,
             "check": self.check,
             "key": self.key,
         }
+        if self.oneOf is not None:
+            payload["oneOf"] = self.oneOf
+        return payload
 
 
 @dataclass(kw_only=True)
 class DataProductCheck(BaseClass):
-    """Payload used to validate a data product against standards."""
+    """Payload used to validate a data product against standards.
+
+    Attributes:
+        product_spec: Product specification to evaluate.
+        standards: Standards to evaluate in submission order.
+        marketplace_id: External marketplace identifier for looking up stored domains or custom fields.
+        product_id: External product identifier for looking up stored domains or custom fields.
+    """
 
     product_spec: DataProductSpec = field(default=None)
     standards: list[DataProductCheckStandard] = field(default_factory=list)
+    marketplace_id: str | None = None
+    product_id: str | None = None
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
+        """Convert nested request dictionaries to SDK models.
+
+        Args:
+            self: The request to normalize.
+
+        Returns:
+            None. Updates the product spec and standards in place.
+        """
         if isinstance(self.product_spec, dict):
             self.product_spec = DataProductSpec.from_api_response(self.product_spec)
         self.standards = _map_list(self.standards, DataProductCheckStandard)
 
     def generate_api_payload(self) -> dict[str, Any]:
-        """Generate the API payload for a standards check request."""
+        """Serialize a standards check request in submission order.
+
+        Args:
+            self: The request to serialize.
+
+        Returns:
+            The product spec, ordered standards, and any supplied lookup identifiers.
+
+        Raises:
+            InvalidPostBody: If the product spec or standards are missing or invalid.
+            UnsupportedPostBody: If a standard is an unsupported object type.
+
+        Official documentation: https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/data-products-publishing/check_data_product
+        """
 
         if self.product_spec is None:
             raise InvalidPostBody("'product_spec' is a required field for Data Product check payload bodies")
@@ -1751,10 +1937,15 @@ class DataProductCheck(BaseClass):
             raise InvalidPostBody("'standards' is a required field for Data Product check payload bodies")
 
         validate_rest_payload(self.standards, (DataProductCheckStandard,))
-        return {
+        payload: dict[str, Any] = {
             "product_spec": self.product_spec.generate_api_payload(),
             "standards": [item.generate_api_payload() for item in self.standards],
         }
+        if self.marketplace_id is not None:
+            payload["marketplace_id"] = self.marketplace_id
+        if self.product_id is not None:
+            payload["product_id"] = self.product_id
+        return payload
 
 
 @dataclass(kw_only=True)

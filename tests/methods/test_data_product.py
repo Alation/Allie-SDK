@@ -3,6 +3,7 @@
 import json
 from datetime import datetime, timezone
 from typing import Any, Literal
+from urllib.parse import parse_qs, urlsplit
 
 import pytest
 import requests
@@ -2014,6 +2015,81 @@ product:
 
         assert error.value.response.status_code == 403
 
+    @pytest.mark.parametrize("show_badges", [True, False])
+    def test_get_marketplace_filter_options(self, requests_mock: Mocker, show_badges: bool) -> None:
+        """Parse configured groups and legacy options in the order returned by Alation.
+
+        Args:
+            requests_mock: Fixture intercepting HTTP requests.
+            show_badges: Whether the marketplace enables the badge filter group.
+
+        Returns:
+            None.
+        """
+        badge = {"id": "Certified", "name": "Certified", "icon": None, "product_count": 0}
+        owner = {
+            "id": "Finance Team",
+            "name": "Finance Team",
+            "kinds": ["group", "contact"],
+            "user_ids": [],
+            "group_ids": ["42"],
+            "product_count": 3,
+        }
+        custom_options = [{"value": "  Dashboard", "product_count": 3}, {"value": "API", "product_count": 0}]
+        groups = [
+            {
+                "type": "customField",
+                "fieldId": "x-consumption-pattern",
+                "name": "Consumption pattern",
+                "source": "template",
+                "options": custom_options,
+            },
+            {"type": "owner", "name": "Owners", "options": [owner]},
+        ]
+        if show_badges:
+            groups.append({"type": "badge", "name": "Badges", "options": [badge]})
+        requests_mock.get(
+            "/dps/integration/data-products/v1/marketplace/finance:public/filter-options/",
+            json={"groups": groups, "badges": [badge] if show_badges else [], "owners": [owner]},
+        )
+
+        options = self.mock_data_product.get_marketplace_filter_options("finance:public")
+
+        assert isinstance(options, allie.MarketplaceFilterOptions)
+        assert [group.type for group in options.groups] == [group["type"] for group in groups]
+        assert options.groups[0] == allie.MarketplaceFilterGroup(
+            type="customField",
+            fieldId="x-consumption-pattern",
+            name="Consumption pattern",
+            source="template",
+            options=[allie.CustomFieldFilterOption(**option) for option in custom_options],
+        )
+        assert options.groups[1].options == options.owners == [allie.OwnerFilterOption(**owner)]
+        if show_badges:
+            assert options.groups[2].options == options.badges == [allie.BadgeFilterOption(**badge)]
+        else:
+            assert options.badges == []
+        assert requests_mock.last_request.qs == {}
+
+    def test_get_marketplace_filter_options_accepts_legacy_response(self, requests_mock: Mocker) -> None:
+        """Parse the options an older server returns without the groups field.
+
+        Args:
+            requests_mock: Fixture intercepting HTTP requests.
+
+        Returns:
+            None.
+        """
+        badge = {"id": "Certified", "name": "Certified", "icon": "check", "product_count": 1}
+        requests_mock.get(
+            "/dps/integration/data-products/v1/marketplace/finance:public/filter-options/",
+            json={"badges": [badge], "owners": []},
+        )
+
+        options = self.mock_data_product.get_marketplace_filter_options("finance:public")
+
+        assert options == allie.MarketplaceFilterOptions(badges=[allie.BadgeFilterOption(**badge)])
+
     def test_get_published_marketplace_products(self, requests_mock: Mocker) -> None:
         """Verify published products are returned as product models.
 
@@ -2040,6 +2116,64 @@ product:
             PublishedDataProductParams(limit=10, offset=0),
         )
         assert published[0].product_id == "finance:last_quarter_sales"
+        assert published[0].count is None
+        assert requests_mock.last_request.qs == {"limit": ["10"], "offset": ["0"]}
+
+    def test_get_published_products_sends_filters_and_returns_visit_counts(self, requests_mock: Mocker) -> None:
+        """Send repeated listing filters and preserve literal custom values and visit counts.
+
+        Args:
+            requests_mock: Fixture intercepting HTTP requests.
+
+        Returns:
+            None.
+        """
+        badges = ["Certified", "Undefined Badge"]
+        owners = ["Finance Team", "Taylor & Co."]
+        custom_fields = ["x-consumption-pattern:  Dashboard + QA & 50%: Café ", "x-consumption-pattern:API"]
+        requests_mock.get(
+            "/dps/integration/data-products/v1/marketplace/finance:public/data-product/",
+            json=[{"product_id": "sales", "count": 42}, {"product_id": "forecasts", "count": 0}],
+        )
+
+        products = self.mock_data_product.get_published_data_products(
+            "finance:public",
+            PublishedDataProductParams(limit=5, offset=2, badge=badges, owner=owners, custom_field=custom_fields, count=True),
+        )
+
+        assert parse_qs(urlsplit(requests_mock.last_request.url).query) == {
+            "limit": ["5"],
+            "offset": ["2"],
+            "badge": badges,
+            "owner": owners,
+            "custom_field": custom_fields,
+            "count": ["true"],
+        }
+        assert [(product.product_id, product.count) for product in products] == [("sales", 42), ("forecasts", 0)]
+
+    @pytest.mark.parametrize(("custom_fields", "status"), [(["missing-colon"], 400), ([f"x-field:{index}" for index in range(51)], 422)])
+    def test_get_published_products_propagates_custom_filter_errors(self, requests_mock: Mocker, custom_fields: list[str], status: int) -> None:
+        """Preserve the API's validation status for rejected custom field filters.
+
+        Args:
+            requests_mock: Fixture intercepting HTTP requests.
+            custom_fields: Invalid custom field selections to send.
+            status: Alation's HTTP status for those selections.
+
+        Returns:
+            None.
+        """
+        requests_mock.get(
+            "/dps/integration/data-products/v1/marketplace/finance:public/data-product/",
+            status_code=status,
+            json={"detail": "Invalid custom field filters."},
+        )
+
+        with pytest.raises(requests.HTTPError) as error:
+            self.mock_data_product.get_published_data_products("finance:public", PublishedDataProductParams(custom_field=custom_fields))
+
+        assert error.value.response.status_code == status
+        assert requests_mock.last_request.qs["custom_field"] == custom_fields
 
     @pytest.mark.parametrize(
         ("method_name", "http_method", "version"),
@@ -2253,6 +2387,62 @@ product:
         assert json.loads(requests_mock.request_history[1].text) == {
             "user_query": "Which products have recent sales information?"
         }
+
+    def test_check_data_product_sends_new_standards_and_preserves_result_order(self, requests_mock: Mocker) -> None:
+        """Send template field and domain standards and parse their ordered results.
+
+        Args:
+            requests_mock: Fixture intercepting HTTP requests.
+
+        Returns:
+            None. Assertions verify the request body and ordered result list.
+        """
+        product_spec = build_data_product_spec().generate_api_payload()
+        product_spec["product"]["x-classification"] = "internal"
+        template_standard = {
+            "type": "template_field",
+            "check": "Uses an allowed classification",
+            "key": "x-classification",
+            "oneOf": ["internal", "public"],
+        }
+        domains_standard = {
+            "type": "domains",
+            "check": "Belongs to the Finance domain",
+            "key": "domains",
+        }
+        expected_payload = {
+            "product_spec": product_spec,
+            "standards": [template_standard, domains_standard],
+            "marketplace_id": "finance:public",
+            "product_id": "finance:last_quarter_sales",
+        }
+        evaluations = [
+            {
+                "type": "template_field",
+                "check": "Uses an allowed classification",
+                "key": "x-classification",
+                "passed": True,
+                "explanation": "Internal is an allowed classification.",
+            },
+            {
+                "type": "domains",
+                "check": "Belongs to the Finance domain",
+                "key": "domains",
+                "passed": False,
+                "explanation": "The product is not assigned to Finance.",
+            },
+        ]
+        requests_mock.post(
+            "/dps/integration/data-products/v1/data-product-check/",
+            json={"evaluations": evaluations},
+        )
+
+        results = self.mock_data_product.check_data_product_against_standards(
+            DataProductCheck.from_api_response(expected_payload)
+        )
+
+        assert requests_mock.last_request.json() == expected_payload
+        assert results == [allie.DataProductCheckResultItem(**evaluation) for evaluation in evaluations]
 
     def test_search_data_products_in_marketplace(self, requests_mock: Mocker) -> None:
         """Verify marketplace search returns typed matches and the search identifier.

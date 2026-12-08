@@ -1,7 +1,10 @@
 """Test the Alation REST API Relational Integration Methods."""
 import pytest
+from requests_mock import Mocker
+
 from allie_sdk.methods.rdbms import *
 from allie_sdk.core.custom_exceptions import InvalidPostBody
+from allie_sdk.models.custom_field_model import CustomFieldStringValue
 
 class TestRDBMS:
 
@@ -13,6 +16,50 @@ class TestRDBMS:
         )
 
     
+    @pytest.mark.parametrize(
+        ("resource", "method_name"),
+        [("schema", "get_schemas"), ("table", "get_tables"), ("column", "get_columns")],
+    )
+    def test_get_source_tag_custom_fields(self, requests_mock: Mocker, resource: str, method_name: str) -> None:
+        """Check empty, populated, and legacy source tags through each relational GET.
+
+        Args:
+            requests_mock: HTTP request mock.
+            resource: Alation resource path segment.
+            method_name: SDK getter to call.
+
+        Returns:
+            None.
+        """
+        requests_mock.get(
+            f"/integration/v2/{resource}/",
+            json=[{
+                "id": 1,
+                "custom_fields": [
+                    {"field_id": 101, "value": "", "applied_without_value": True},
+                    {"field_id": 102, "value": [], "applied_without_value": True},
+                    {"field_id": 103, "value": ["Internal", "Restricted"], "applied_without_value": True},
+                    {"field_id": 104, "value": "Internal"},
+                    {"field_id": 105, "value": None, "source_tag_applied_state": "applied_without_value"},
+                    {"field_id": 106, "value": ""},
+                ],
+            }],
+        )
+
+        [catalog_object] = getattr(self.mock_user, method_name)()
+        fields = catalog_object.custom_fields
+
+        assert [item.value for item in fields] == [
+            CustomFieldStringValue(value=""),
+            [],
+            [CustomFieldStringValue(value="Internal"), CustomFieldStringValue(value="Restricted")],
+            CustomFieldStringValue(value="Internal"),
+            None,
+            "",
+        ]
+        assert [item.applied_without_value for item in fields] == [True, True, True, None, None, None]
+        assert [item.source_tag_applied_state for item in fields] == [None, None, None, None, "applied_without_value", None]
+
     def test_success_get_schemas(self, requests_mock):
 
         mock_params = SchemaParams()

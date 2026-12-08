@@ -7,6 +7,8 @@ Prerequisites:
 - In the "Set Global Variables" define the object and field that you want to update.
   The custom field and object have to exist already.
   The custom field has to be assigned to the object's custom template.
+- To try the synchronous update, set SYNCHRONOUS_UPDATE=True in the
+  [custom_field_value_examples] section of config.ini.
 
 """
 
@@ -48,6 +50,7 @@ config.read("config.ini")
 ALATION_USER_ID = config.get(section = "api", option = "ALATION_USER_ID")
 ALATION_BASE_URL = config.get(section = "api", option = "ALATION_BASE_URL")
 ALATION_API_REFRESH_TOKEN = config.get(section = "api", option = "ALATION_API_REFRESH_TOKEN")
+SYNCHRONOUS_UPDATE = config.getboolean("custom_field_value_examples", "SYNCHRONOUS_UPDATE", fallback=False)
 
 # ================================
 # Create session with your Alation instance
@@ -100,19 +103,21 @@ populate_custom_field_response = alation.custom_field.put_custom_field_values(
                 value = CUSTOM_RICH_TEXT_FIELD_VALUE
             )
         )
-    ]
+    ],
+    synchronous=SYNCHRONOUS_UPDATE,
 )
 
 if populate_custom_field_response:
-    for r in populate_custom_field_response:
-        if r.status == "successful":
+    for update_result in populate_custom_field_response:
+        if update_result.status == "successful":
             logging.info(f"Custom field '{CUSTOM_RICH_TEXT_FIELD_NAME}' successfully populated.")
-        elif r.status == "failed":
-            logging.error(f"Execution failed: {r.msg}")
-            logging.error(r.result.errors)
+            if SYNCHRONOUS_UPDATE:
+                logging.info(f"Update statistics: {update_result.result}")
+        elif update_result.status == "failed":
+            logging.error(f"Execution failed: {update_result.msg}. Details: {update_result.result}")
             sys.exit(1)
         else:
-            logging.warning(f"Hm, that's odd, we didn't expect to get a status of '{populate_custom_field_response[0].status}'!")
+            logging.warning(f"Unexpected update status '{update_result.status}'.")
 
 # ================================
 # GET CUSTOM FIELD VALUE
@@ -129,7 +134,7 @@ get_field_values_response = alation.custom_field.get_custom_field_values(
     params
 )
 
-if get_field_values_response is None:
+if not get_field_values_response:
     logging.info("No custom field value found!")
 else:
     logging.info("Managed to fetch custom field value.")

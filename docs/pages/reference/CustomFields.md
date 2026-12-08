@@ -117,7 +117,7 @@ Attributes:
 | value | str                   | Contents of Field Values. Data structure depends on the type of field.                |
 
 ### CustomFieldValue
-Individual list item returned in the response of the function `get_custom_field_values`
+`get_custom_field_values` and the relational GET methods use this model for each custom field value.
 
 Attributes:
 
@@ -125,6 +125,8 @@ Attributes:
 | Name        | Type                  | Description                                                                              |
 |-------------|-----------------------|------------------------------------------------------------------------------------------|
 | field_name          | str                   | The name of the field                                                     |
+| applied_without_value | bool or None | `True` when Alation reports that a Tags 2.0 source tag was applied with an empty value. Defaults to `None` when the response omits the property. |
+| source_tag_applied_state | str or None | Legacy source tag state when provided by Alation. Defaults to `None` when the response omits the property. |
 
 ### CustomFieldValueParams
 Optional item used to filter the response of the returned data from the function `get_custom_field_values`.
@@ -156,10 +158,10 @@ Returns:
 ### get_custom_field_values
 
 ```
-get_custom_field_values(query_params: CustomFieldValueParams = None) -> list:
+get_custom_field_values(query_params: CustomFieldValueParams | None = None) -> list[CustomFieldValue]:
 ```
 
-Get the details of all Alation Custom Field Values.
+List the custom field values displayed in the Alation catalog using `GET /integration/v2/custom_field_value/`.
 
 
 Args:
@@ -213,21 +215,27 @@ Returns:
 ### put_custom_field_values
 
 ```
-put_custom_field_values(custom_field_values: list, batch_size: int = 10000) -> list[JobDetails]:
+put_custom_field_values(
+    custom_field_values: list[CustomFieldValueItem],
+    batch_size: int | None = 10_000,
+    *,
+    synchronous: bool = False,
+) -> list[JobDetails]:
 ```
 
-Put (Update) Alation Custom Field Values.
+Insert or update custom field values. By default, the SDK uses `PUT /integration/v2/custom_field_value/async/` and waits for the background jobs. Set `synchronous=True` to use `PUT /integration/v2/custom_field_value/` and receive the update statistics directly. Alation recommends the asynchronous endpoint for better performance.
 
 Args:
-* custom_field_values (list): Alation Custom Field Values to be updated.
-* batch_size (int): REST API PUT Body Size Limit.
+* `custom_field_values` contains the values to insert or update.
+* `batch_size` sets the requested number of objects per request. The SDK caps each request at 10,000 objects for both endpoints. Use `None` for the SDK's standard page size.
+* `synchronous` selects the synchronous endpoint when `True`.
 
 Returns:
-* list of job details
+* The asynchronous endpoint returns background job details. The synchronous endpoint returns one `JobDetails` per request with the server's insert and update statistics in `result`.
 
 ## Examples
 
-See `/examples/example_custom_field.py`.
+See `/examples/example_custom_field.py` for field definitions and `/examples/example_custom_field_value.py` for updating and retrieving values. Set `SYNCHRONOUS_UPDATE=True` under `[custom_field_value_examples]` in `config.ini` to try the synchronous update.
 
 
 

@@ -5,7 +5,7 @@ Configure ``config.ini`` before running this file from the examples directory:
 - ``[api]``: ALATION_BASE_URL and either refresh-token or OAuth credentials.
 - ``[data_product]``: schema and example item types, product/version/marketplace IDs, JSON spec definitions,
   update values, report values, search text, pagination, bookmark, review and workflow filters,
-  approval request ID and comment, and permission subject.
+  marketplace listing filters, approval request ID and comment, and permission subject.
 - ``[data_product_examples]``: switches selecting the examples to run.
 
 All switches in config.ini.sample are disabled initially. Enable create switches
@@ -386,15 +386,29 @@ if example_switches.getboolean("APPROVE_WORKFLOW_REQUEST", fallback=False):
     )
 
 # ================================
-# LIST AND FETCH PUBLISHED DATA PRODUCTS
+# BROWSE MARKETPLACE FILTERS AND PUBLISHED DATA PRODUCTS
 # ================================
+
+if example_switches.getboolean("LIST_MARKETPLACE_FILTER_OPTIONS", fallback=False):
+    filter_options = alation.data_product.get_marketplace_filter_options(marketplace_id=MARKETPLACE_ID)
+    for group in filter_options.groups:
+        logging.info(f"Marketplace filter '{group.name}' ({group.type}): {group.options}")
 
 if example_switches.getboolean("LIST_PUBLISHED_DATA_PRODUCTS"):
     published_products = alation.data_product.get_published_data_products(
         marketplace_id=MARKETPLACE_ID,
-        query_params=allie.PublishedDataProductParams(limit=data_product_settings.getint("LIST_LIMIT")),
+        query_params=allie.PublishedDataProductParams(
+            limit=data_product_settings.getint("LIST_LIMIT"),
+            badge=json.loads(data_product_settings.get("PUBLISHED_PRODUCT_BADGES", "[]")),
+            owner=json.loads(data_product_settings.get("PUBLISHED_PRODUCT_OWNERS", "[]")),
+            custom_field=json.loads(data_product_settings.get("PUBLISHED_PRODUCT_CUSTOM_FIELDS", "[]")),
+            count=data_product_settings.getboolean("PUBLISHED_PRODUCT_INCLUDE_VISIT_COUNTS", fallback=None),
+        ),
     )
     logging.info(f"Fetched {len(published_products)} published product(s).")
+    for product in published_products:
+        if product.count is not None:
+            logging.info(f"Product '{product.product_id}' has {product.count} marketplace page visits.")
 
 if example_switches.getboolean("FETCH_PUBLISHED_DATA_PRODUCT"):
     published_product_details = alation.data_product.get_published_data_product(

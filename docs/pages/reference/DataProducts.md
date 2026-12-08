@@ -68,7 +68,9 @@ Use `DataMarketplaceSpec` when creating or updating a marketplace.
 | `BookmarkedDataProductsResponse` | Bookmarked product versions, total count, and page links. |
 | `BookmarkedDataProduct` | A `DataProduct` with the current user's bookmark details, tenant-wide bookmark count, and optional pending review count. |
 | `DataProductSourceInfo` | Catalog object or semantic source linked to a product version. |
-| `DataProductWithMarketplaceInfo` | Data product response that also contains `marketplace_context`. |
+| `DataProductWithMarketplaceInfo` | Data product response with `marketplace_context` and an optional marketplace page-visit `count`. |
+| `MarketplaceFilterOptions` | Ordered enabled filter groups and the deprecated `badges` and `owners` lists. |
+| `MarketplaceFilterGroup` | Badge, owner, or pick-list custom field group, with its options in display order. |
 | `DataProductSearchResponse` | Marketplace search response containing `results` and `search_id`. |
 | `DataProductSearchResultItem` | Search match containing a `DataProductWithMarketplaceInfo` in `product` and a `suggestion`. |
 | `DataProductReviewsResponse` | Products with pending reviews, overview totals, and product page links. |
@@ -94,14 +96,14 @@ Use `DataMarketplaceSpec` when creating or updating a marketplace.
 | `BookmarkedDataProductParams` | Optional marketplace context, pagination, and pending review flag for `get_bookmarked_data_products`. |
 | `DataProductReviewsParams` | Optional product pagination, per-product item limit, and contract alert filter for `get_data_product_reviews`. |
 | `DataMarketplaceParams` | Optional query parameters for `get_data_marketplaces` and `get_data_marketplace`. |
-| `PublishedDataProductParams` | Optional query parameters for `get_published_data_products`. |
+| `PublishedDataProductParams` | Pagination, badge, owner, pick-list custom field, and visit count options for `get_published_data_products`. |
 | `DataProductPublishParams` | Optional `version` query parameter for publish/update-published calls. |
 | `DataProductWorkflowRequestParams` | Optional product, marketplace, target, status, creator, and pagination filters for `get_workflow_requests`. |
 | `DataProductWorkflowActionRequest` | Optional approval body with a nullable `comment` string. |
 | `DataProductVersionStatusUpdate` | Request body for `update_data_product_version_status`. |
-| `DataProductCheck` | Request body for `check_data_product`. |
+| `DataProductCheck` | Request body for `check_data_product_against_standards`. |
 | `DataProductCheckStandard` | Standard entry used inside `DataProductCheck`. |
-| `DataProductCheckResultItem` | Result row returned by `check_data_product`. |
+| `DataProductCheckResultItem` | Result row returned by `check_data_product_against_standards`. |
 | `DataProductSearchQuery` | Natural-language marketplace search request. |
 | `DataProductPermission` | Permission request and response model. |
 | `DataProductPermissionParams` | Optional filters for `get_permissions`. |
@@ -395,12 +397,47 @@ print(update_result.status)  # successful
 print(update_result.result.external_marketplace_id)
 ```
 
+### Marketplace Filters
+
+`get_marketplace_filter_options(marketplace_id)` returns `MarketplaceFilterOptions`.
+Use `groups` to display the filters in the order configured by the marketplace
+admin. With all filters enabled, Alation returns badges, owners, and a group
+for each pick-list custom field. The deprecated `badges` and `owners` lists are
+empty when their respective group is disabled. Filter configuration controls
+which options are offered. Product listings accept filter values independently
+of that configuration. [Alation filter options API](https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplace-listings/list_marketplace_filter_options)
+
+Pass each badge or owner option's `id` to `PublishedDataProductParams.badge`
+or `.owner`. For a custom field, join the group's `fieldId` and the selected
+option's `value` with a colon and pass the resulting string in `custom_field`.
+Supply raw values and the SDK URL-encodes them. Case and whitespace are
+significant. Alation accepts up to 50 custom field values, returns HTTP 400 for
+malformed values, and returns HTTP 422 when the limit is exceeded.
+
+Alation matches any value within each of the `badge`, `owner`, and `custom_field`
+filters. It combines different filters to narrow the result. Undefined badge
+names are ignored. A badge selection with no defined names produces an empty
+result. Set `count=True` to include each product's marketplace page-visit total.
+The SDK represents an omitted count as `None`. [Alation published products API](https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/data-products-publishing/list_published_data_products)
+
+```python
+products = alation.data_product.get_published_data_products(
+    marketplace_id="acme-market-2",
+    query_params=allie.PublishedDataProductParams(
+        badge=["Certified", "Reviewed"],
+        owner=["Finance Data Team"],
+        custom_field=["x-consumption-pattern:Executive Dashboard"],
+        count=True,
+    ),
+)
+```
+
 ### Publishing
 
 ```python
 get_published_data_products(
     marketplace_id: str,
-    query_params: PublishedDataProductParams = None,
+    query_params: PublishedDataProductParams | None = None,
 ) -> list[DataProductWithMarketplaceInfo]
 get_published_data_product(
     marketplace_id: str,
@@ -562,7 +599,7 @@ and 500 errors).
 ### Checks, Search, and Permissions
 
 ```python
-check_data_product(data_product_check: DataProductCheck) -> list[DataProductCheckResultItem]
+check_data_product_against_standards(data_product_check: DataProductCheck) -> list[DataProductCheckResultItem]
 search_data_products_in_marketplace(
     marketplace_id: str,
     search_query: DataProductSearchQuery,
@@ -573,6 +610,15 @@ update_permission(permission: DataProductPermission) -> JobDetails
 delete_permission(permission: DataProductPermission) -> JobDetails
 get_user_permissions() -> list[DataProductPermission]
 ```
+
+For a Domains standard, set `marketplace_id` and `product_id` on
+`DataProductCheck` so Alation can load the product's stored domains.
+For a Template field standard, set `key` to the field's `x-` identifier and
+`oneOf` to its allowed options on `DataProductCheckStandard`. Include the
+product's field value under the same `x-` identifier in
+`DataProductSpecDefinition.extensions` or in the product definition dictionary.
+The returned list contains one result per standard in submission order.
+[Alation API documentation](https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/data-products-publishing/check_data_product)
 
 Marketplace search returns the API's `results` wrapper and `search_id`. Each entry
 in `results` contains a typed `product` and the API's `suggestion` string. When

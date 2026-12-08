@@ -1,5 +1,7 @@
 """Test the Alation REST API Custom Field Methods."""
 import pytest
+from requests_mock import Mocker
+
 from allie_sdk.methods.custom_field import *
 
 class TestCustomField:
@@ -189,6 +191,59 @@ class TestCustomField:
         input_transformed = [JobDetailsCustomFieldPost(**job_response)]
 
         assert input_transformed == async_result
+
+    @pytest.mark.parametrize("synchronous", [False, True])
+    def test_put_custom_field_values_caps_batch_size(self, requests_mock: Mocker, synchronous: bool) -> None:
+        """Verify both v2 PUT routes respect the limit and return Alation's results.
+
+        Args:
+            requests_mock: HTTP request mock.
+            synchronous: Whether to use the synchronous update route.
+
+        Returns:
+            None.
+        """
+        custom_field_values = [
+            CustomFieldValueItem(field_id=1, otype="Table", oid=object_id, value=CustomFieldStringValueItem(value="Test"))
+            for object_id in range(1, 10_002)
+        ]
+        first_statistics = {"created": 10_000, "updated": 0}
+        second_statistics = {"created": 0, "updated": 1}
+        first_result = JobDetails(status="successful", result=first_statistics)
+        second_result = JobDetails(status="successful", result=second_statistics)
+        if synchronous:
+            put_request = requests_mock.put(
+                "/integration/v2/custom_field_value/", [{"json": first_statistics}, {"json": second_statistics}]
+            )
+        else:
+            put_request = requests_mock.put("/integration/v2/custom_field_value/async/", [{"json": {"job_id": 1}}, {"json": {"job_id": 2}}])
+            requests_mock.get("/api/v1/bulk_metadata/job/?id=1", json={"status": "successful", "result": first_statistics})
+            requests_mock.get("/api/v1/bulk_metadata/job/?id=2", json={"status": "successful", "result": second_statistics})
+
+        results = self.mock_custom_field.put_custom_field_values(custom_field_values, batch_size=20_000, synchronous=synchronous)
+
+        assert results == [first_result, second_result]
+        first_batch, second_batch = [request.json() for request in put_request.request_history]
+        assert len(first_batch) == 10_000
+        assert first_batch[0] == {"field_id": 1, "otype": "table", "oid": 1, "value": "Test"}
+        assert second_batch == [{"field_id": 1, "otype": "table", "oid": 10_001, "value": "Test"}]
+
+    def test_put_custom_field_values_synchronous_http_error(self, requests_mock: Mocker) -> None:
+        """Propagate a synchronous update failure from the v2 API.
+
+        Args:
+            requests_mock: HTTP request mock.
+
+        Returns:
+            None.
+        """
+        value = CustomFieldValueItem(field_id=1, otype="table", oid=1, value=CustomFieldStringValueItem(value="Test"))
+        requests_mock.put("/integration/v2/custom_field_value/", status_code=403, json={"detail": "Forbidden"})
+
+        with pytest.raises(requests.HTTPError) as error:
+            self.mock_custom_field.put_custom_field_values([value], synchronous=True)
+
+        assert error.value.response.status_code == 403
 
 
     def test_failed_post_custom_fields(self, requests_mock):

@@ -883,3 +883,27 @@ class TestDataProductModels:
                 }
             ],
         }
+
+    @pytest.mark.parametrize("options", [[], [{"const": "internal", "title": "Internal"}, {"const": "public", "title": "Public"}]])
+    def test_check_standard_preserves_one_of_options(self, options: list[dict[str, str]]) -> None:
+        """Serialize template options as supplied, including an empty list.
+
+        Args:
+            options: Allowed options defined for the template field.
+
+        Returns:
+            None. The payload assertion verifies exact option values and order.
+        """
+        standard = DataProductCheckStandard(
+            type="template_field",
+            check="Uses an allowed classification",
+            key="x-classification",
+            oneOf=options,
+        )
+
+        assert standard.generate_api_payload() == {
+            "type": "template_field",
+            "check": "Uses an allowed classification",
+            "key": "x-classification",
+            "oneOf": options,
+        }
