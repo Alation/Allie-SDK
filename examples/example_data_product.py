@@ -4,7 +4,7 @@ Configure ``config.ini`` before running this file from the examples directory:
 
 - ``[api]``: ALATION_BASE_URL and either refresh-token or OAuth credentials.
 - ``[data_product]``: schema and example item types, product/version/marketplace IDs, JSON spec definitions,
-  update values, report values, search text, pagination, bookmark, review and workflow filters,
+  update values, report values, search text, pagination, bookmark, linked feed, review and workflow filters,
   marketplace listing filters, approval request ID and comment, and permission subject.
 - ``[data_product_examples]``: switches selecting the examples to run.
 
@@ -163,6 +163,22 @@ if example_switches.getboolean("FETCH_A_SINGLE_DATA_PRODUCT"):
         output_format="json",
     )
     logging.info(f"Data product specification as JSON:\n{json.dumps(data_product_json, indent=2, ensure_ascii=False)}")
+
+# ================================
+# LIST FEEDS LINKED TO A DATA PRODUCT
+# ================================
+
+if example_switches.getboolean("LIST_RELATED_FEEDS", fallback=False):
+    related_feeds = alation.data_product.get_related_feeds(
+        external_product_id=DATA_PRODUCT_ID,
+        query_params=allie.DataProductRelatedFeedsParams(
+            limit=data_product_settings.getint("RELATED_FEEDS_LIMIT", fallback=None),
+            offset=data_product_settings.getint("RELATED_FEEDS_OFFSET", fallback=None),
+        ),
+    )
+    logging.info(f"Fetched {len(related_feeds.results)} of {related_feeds.count} visible feeds linked to {DATA_PRODUCT_ID}.")
+    for feed in related_feeds.results:
+        logging.info(f"Feed {feed.external_feed_id} has {feed.page_count} page(s).")
 
 # ================================
 # LIST DATA PRODUCTS

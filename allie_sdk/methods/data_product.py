@@ -2,6 +2,7 @@
 import json
 import logging
 from typing import Any, Literal, overload
+from urllib.parse import quote
 from uuid import UUID
 
 import requests
@@ -29,6 +30,8 @@ from ..models.data_product_model import (
     DataProductPermissionParams,
     DataProductPublicationResponse,
     DataProductPublishParams,
+    DataProductRelatedFeedsParams,
+    DataProductRelatedFeedsResponse,
     DataProductReviewsParams,
     DataProductReviewsResponse,
     DataProductSearchQuery,
@@ -215,7 +218,13 @@ class AlationDataProduct(RequestHandler):
     @staticmethod
     def _paginate_when_unbounded(
         query_params: (
-            BookmarkedDataProductParams | DataProductParams | DataMarketplaceParams | PublishedDataProductParams | DataProductReviewsParams | None
+            BookmarkedDataProductParams
+            | DataProductParams
+            | DataMarketplaceParams
+            | PublishedDataProductParams
+            | DataProductRelatedFeedsParams
+            | DataProductReviewsParams
+            | None
         ),
     ) -> bool:
         """Determine whether a list request should automatically fetch more pages.
@@ -509,6 +518,74 @@ class AlationDataProduct(RequestHandler):
             LOGGER.error("Invalid product reviews response: %s", error)
             raise ValueError(f"Invalid product reviews response: {error}") from error
         return reviews
+
+    def get_related_feeds(
+        self,
+        external_product_id: str,
+        query_params: DataProductRelatedFeedsParams | None = None,
+    ) -> DataProductRelatedFeedsResponse:
+        """List active feeds linked to a data product and visible to the caller.
+
+        Fetch all pages unless limit or offset is explicitly set.
+
+        Args:
+            external_product_id: External identifier of the data product.
+            query_params: Optional feed page bounds.
+
+        Returns:
+            Typed feed results, the total count, and page links. When fetching
+            all pages, count and previous come from the first page and next is None.
+
+        Raises:
+            UnsupportedQueryParams: If query_params has the wrong model type.
+            ValueError: If the product identifier, bounds, or response are invalid.
+            requests.HTTPError: If any page request fails.
+
+        Official documentation: https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/data-products/get_related_feeds.md
+        """
+        if not isinstance(external_product_id, str) or not external_product_id.strip():
+            message = "'external_product_id' must be a non-empty string."
+            LOGGER.error(message)
+            raise ValueError(message)
+        if query_params is not None and not isinstance(query_params, DataProductRelatedFeedsParams):
+            message = "'query_params' must be a DataProductRelatedFeedsParams instance or None."
+            LOGGER.error(message)
+            raise UnsupportedQueryParams(message)
+
+        encoded_product_id = quote(external_product_id, safe=":")
+        path = f"/dps/integration/data-products/v1/data-product/{encoded_product_id}/related-feeds/"
+        params = query_params.generate_params_dict() if query_params is not None else None
+        paginate = self._paginate_when_unbounded(query_params)
+        LOGGER.info("Fetching feeds linked to data product %s.", external_product_id)
+
+        feeds = None
+        offset = 0
+        latest_count = 0
+        try:
+            while True:
+                for body in self._iter_nested_pages(url=path, query_params=params, pagination=paginate, require_same_path=True):
+                    page = DataProductRelatedFeedsResponse.from_api_response(body)
+                    latest_count = page.count
+                    if feeds is None:
+                        feeds = page
+                    else:
+                        feeds.results.extend(page.results)
+                        feeds.next = page.next
+
+                if feeds is None:
+                    raise ValueError("No feed page was returned.")
+                returned_count = len(feeds.results)
+                if not paginate or returned_count >= latest_count:
+                    return feeds
+                if returned_count == offset:
+                    raise ValueError("Feed pagination returned no results before reaching the reported count.")
+
+                # Some Data Products API responses leave next null and require an explicit offset.
+                offset = returned_count
+                params = {"offset": offset}
+        except (TypeError, ValueError) as error:
+            LOGGER.error("Invalid related feeds response: %s", error)
+            raise ValueError(f"Invalid related feeds response: {error}") from error
 
     def get_spec(self, item_type: Literal["product", "marketplace", "template"]) -> str:
         """Get the JSON Schema that describes an item type.
