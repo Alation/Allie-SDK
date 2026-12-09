@@ -42,6 +42,82 @@ from allie_sdk.models.data_product_model import (
 
 
 class TestDataProductModels:
+    def test_active_drafts_response_maps_version_details(self) -> None:
+        """Map candidate versions, timestamps, and marketplace associations.
+
+        Returns:
+            None. Checks all candidate fields and nested models.
+        """
+        response = allie.DataProductActiveDraftsResponse.from_api_response(
+            {
+                "marketplace_id": "finance:public",
+                "resolved_version_id": "2.0.0",
+                "candidates": [
+                    {
+                        "version_id": "2.0.0",
+                        "name": None,
+                        "status": 1,
+                        "ts_created": "2026-11-30T10:00:00Z",
+                        "ts_updated": "2026-12-01T10:00:00+00:00",
+                        "is_peer_minted": True,
+                        "marketplace_associations": [
+                            {
+                                "marketplace": {"external_id": "finance:internal", "name": "Finance Internal"},
+                                "state": {"status": "listed", "ts_created": None, "ts_updated": "2026-12-02T10:00:00Z"},
+                            }
+                        ],
+                    }
+                ],
+            }
+        )
+
+        assert response.marketplace_id == "finance:public"
+        assert response.resolved_version_id == "2.0.0"
+        assert response.candidates == [
+            allie.DataProductVersionSummary(
+                version_id="2.0.0",
+                name=None,
+                status=1,
+                ts_created=datetime(2026, 11, 30, 10, tzinfo=timezone.utc),
+                ts_updated=datetime(2026, 12, 1, 10, tzinfo=timezone.utc),
+                is_peer_minted=True,
+                marketplace_associations=[
+                    allie.DataProductMarketplaceAssociation(
+                        marketplace=allie.DataProductMarketplaceAssociationMarketplace(external_id="finance:internal", name="Finance Internal"),
+                        state=allie.DataProductMarketplaceAssociationState(
+                            status="listed", ts_created=None, ts_updated=datetime(2026, 12, 2, 10, tzinfo=timezone.utc)
+                        ),
+                    )
+                ],
+            )
+        ]
+
+    @pytest.mark.parametrize(
+        ("field_name", "invalid_value", "error_field"),
+        [
+            ("marketplace_id", None, "marketplace_id"),
+            ("resolved_version_id", 2, "resolved_version_id"),
+            ("candidates", None, "candidates"),
+            ("candidates", [{}], "version_id"),
+        ],
+    )
+    def test_active_drafts_response_rejects_invalid_fields(self, field_name: str, invalid_value: object, error_field: str) -> None:
+        """Reject invalid resolution fields instead of returning incomplete data.
+
+        Args:
+            field_name: Response field to replace.
+            invalid_value: Invalid value to use for the field.
+            error_field: Field name expected in the validation error.
+
+        Returns:
+            None. Checks the validation error identifies the field.
+        """
+        response: dict[str, Any] = {"marketplace_id": "finance:public", "resolved_version_id": None, "candidates": []}
+        response[field_name] = invalid_value
+
+        with pytest.raises(ValueError, match=error_field):
+            allie.DataProductActiveDraftsResponse.from_api_response(response)
+
     def test_bookmark_parameters_serialize_explicit_values(self) -> None:
         """Send documented parameter names and preserve False and zero values.
 

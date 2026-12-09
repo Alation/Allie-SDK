@@ -4,7 +4,7 @@ Configure ``config.ini`` before running this file from the examples directory:
 
 - ``[api]``: ALATION_BASE_URL and either refresh-token or OAuth credentials.
 - ``[data_product]``: schema and example item types, product/version/marketplace IDs, JSON spec definitions,
-  update values, report values, search text, pagination, bookmark, review and workflow filters,
+  update values, report values, search text, pagination, active-draft scope, bookmark, review and workflow filters,
   marketplace listing filters, approval request ID and comment, and permission subject.
 - ``[data_product_examples]``: switches selecting the examples to run.
 
@@ -215,6 +215,21 @@ if example_switches.getboolean("LIST_DATA_PRODUCT_REVIEWS", fallback=False):
                 logging.info(f"Version {review.external_version_id} has {review.count} open contract issue(s).")
             else:
                 logging.info(f"Version {review.external_version_id} has a pending {review.type} peer revision ({review.target_id}).")
+
+# ================================
+# LIST ACTIVE-DRAFT CANDIDATES
+# ================================
+
+if example_switches.getboolean("LIST_DATA_PRODUCT_ACTIVE_DRAFTS", fallback=False):
+    active_drafts = alation.data_product.get_data_product_active_drafts(
+        product_id=DATA_PRODUCT_ID,
+        marketplace_id=data_product_settings.get("ACTIVE_DRAFTS_MARKETPLACE_ID", fallback="") or None,
+    )
+    logging.info(f"Found {len(active_drafts.candidates)} active-draft candidate(s) in {active_drafts.marketplace_id}.")
+    if active_drafts.resolved_version_id is not None:
+        logging.info(f"Alation would select version {active_drafts.resolved_version_id}.")
+    for candidate in active_drafts.candidates:
+        logging.info(f"Candidate version {candidate.version_id} has status {candidate.status}.")
 
 # ================================
 # FETCH A DATA PRODUCT VERSION

@@ -2,6 +2,7 @@
 import json
 import logging
 from typing import Any, Literal, overload
+from urllib.parse import quote
 from uuid import UUID
 
 import requests
@@ -22,6 +23,7 @@ from ..models.data_product_model import (
     DataMarketplaceParams,
     DataMarketplaceSpec,
     DataProduct,
+    DataProductActiveDraftsResponse,
     DataProductCheck,
     DataProductCheckResultItem,
     DataProductParams,
@@ -460,6 +462,55 @@ class AlationDataProduct(RequestHandler):
             LOGGER.error("Invalid bookmarked data products response: %s", error)
             raise ValueError(f"Invalid bookmarked data products response: {error}") from error
         return bookmarks
+
+    def get_data_product_active_drafts(
+        self,
+        product_id: str,
+        marketplace_id: str | None = None,
+    ) -> DataProductActiveDraftsResponse:
+        """List unlisted product versions eligible to become the next marketplace listing.
+
+        Args:
+            product_id: External identifier of the data product.
+            marketplace_id: External identifier of the marketplace to resolve against.
+                If omitted, Alation uses the tenant's marketplace when there is exactly one.
+
+        Returns:
+            DataProductActiveDraftsResponse: The marketplace, the version Alation would
+            select, and eligible candidates in resolver priority order. If no version
+            is eligible, the resolved version ID is None and the candidate list is empty.
+
+        Raises:
+            InvalidPostBody: If product_id is invalid.
+            ValueError: If marketplace_id has the wrong type or the response is malformed.
+            requests.HTTPError: If Alation rejects the request, including a 422 when
+                marketplace_id is omitted for a tenant with multiple marketplaces.
+
+        Official documentation: https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/data-products/list_active_drafts.md
+        """
+        if not isinstance(product_id, str) or not product_id.strip() or product_id in (".", ".."):
+            message = "'product_id' must be a valid non-empty data product identifier."
+            LOGGER.error(message)
+            raise InvalidPostBody(message)
+        if marketplace_id is not None and not isinstance(marketplace_id, str):
+            message = "'marketplace_id' must be a string or None."
+            LOGGER.error(message)
+            raise ValueError(message)
+
+        LOGGER.info(f"Fetching active-draft candidates for data product '{product_id}'.")
+        encoded_product_id = quote(product_id, safe="")
+        response = self.get(
+            url=f"/dps/integration/data-products/v1/data-product/{encoded_product_id}/active-drafts/",
+            query_params={"marketplace_id": marketplace_id} if marketplace_id is not None else None,
+            pagination=False,
+        )
+        try:
+            if not isinstance(response, dict):
+                raise ValueError("Expected a JSON object.")
+            return DataProductActiveDraftsResponse.from_api_response(response)
+        except (TypeError, ValueError) as error:
+            LOGGER.error(f"Invalid active-drafts response for data product '{product_id}': {error}")
+            raise ValueError(f"Invalid active-drafts response: {error}") from error
 
     def get_data_product_reviews(
         self,

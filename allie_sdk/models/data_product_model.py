@@ -823,6 +823,45 @@ class DataProductVersionSummary(BaseClass):
 
 
 @dataclass(kw_only=True)
+class DataProductActiveDraftsResponse(BaseClass):
+    """Active-draft resolution for a data product in a marketplace.
+
+    Attributes:
+        marketplace_id: External identifier of the marketplace used by the resolver.
+        resolved_version_id: External identifier of the version the resolver would
+            select, or None when no version is eligible.
+        candidates: Eligible versions in the priority order returned by Alation.
+    """
+
+    marketplace_id: str
+    resolved_version_id: str | None
+    candidates: list[DataProductVersionSummary]
+
+    def __post_init__(self) -> None:
+        """Validate the response and map candidate dictionaries to version summaries.
+
+        Args:
+            self: Active-drafts response to normalize.
+
+        Returns:
+            None. Converts candidates in place and preserves their order.
+
+        Raises:
+            ValueError: If the marketplace, resolved version, or candidate fields are invalid.
+        """
+        if not isinstance(self.marketplace_id, str):
+            raise ValueError("Active-drafts response 'marketplace_id' must be a string.")
+        if self.resolved_version_id is not None and not isinstance(self.resolved_version_id, str):
+            raise ValueError("Active-drafts response 'resolved_version_id' must be a string or null.")
+        if not isinstance(self.candidates, list) or any(not isinstance(candidate, (dict, DataProductVersionSummary)) for candidate in self.candidates):
+            raise ValueError("Active-drafts response 'candidates' must be a list of version objects.")
+
+        self.candidates = _map_list(self.candidates, DataProductVersionSummary)
+        if any(not isinstance(candidate.version_id, str) or not candidate.version_id for candidate in self.candidates):
+            raise ValueError("Each active-draft candidate must have a non-empty 'version_id' string.")
+
+
+@dataclass(kw_only=True)
 class DataProduct(BaseClass):
     """Data product returned by the Data Products API."""
 
