@@ -14,7 +14,7 @@ The Data Products methods use the `/dps/integration/data-products/v1/` API names
 - Data product CRUD
 - JSON Schemas for products, marketplaces, and UI page templates
 - Example YAML definitions for products and marketplaces
-- Bookmarked data product listing
+- Data product bookmark listing and removal
 - Data product version management
 - Marketplace CRUD
 - Publishing
@@ -245,6 +245,25 @@ page = alation.data_product.get_bookmarked_data_products(
 )
 for product in page.results:
     print(product.product_id, product.version_id, product.bookmarked_at, product.bookmark_count)
+```
+
+#### Remove a Bookmark
+
+```python
+unbookmark_data_product(product_id: str) -> JobDetails
+```
+
+Pass the external product ID to remove the authenticated user's bookmark. The
+SDK sends `DELETE /dps/integration/data-products/v1/data-product/{external_product_id}/bookmark/`.
+The operation is idempotent and also succeeds when the bookmark is already absent.
+The API confirmation is available in `JobDetails.msg` and in the response
+dictionary at `JobDetails.result["message"]`. An unknown product raises a
+`requests.HTTPError` with status 404.
+[Official Alation endpoint documentation](https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/data-products/unbookmark_data_product.md)
+
+```python
+job = alation.data_product.unbookmark_data_product(product_id="finance:last_quarter_sales")
+print(job.msg)
 ```
 
 ### Pending Product Reviews
@@ -658,6 +677,10 @@ Enable `LIST_BOOKMARKED_DATA_PRODUCTS` in `[data_product_examples]` of
 Use `BOOKMARKS_MARKETPLACE_ID` and `BOOKMARKS_SHOW_PENDING_REVIEWS` in
 `[data_product]` to request marketplace context and pending review counts.
 
+Enable `UNBOOKMARK_DATA_PRODUCT` in `[data_product_examples]` to remove the
+authenticated user's bookmark for the product specified by `DATA_PRODUCT_ID`
+in `[data_product]`.
+
 Enable `LIST_DATA_PRODUCT_REVIEWS` in `[data_product_examples]` of
 `examples/config.ini` to list pending reviews for the authenticated user's
 products. Set `REVIEWS_ITEMS_LIMIT` and `REVIEWS_INCLUDE_CONTRACT_ALERTS` in
@@ -683,6 +706,8 @@ To demonstrate validation of the example item type, see
 For invalid bookmark page size validation, see
 `/example_errors/data_product/get_bookmarked_data_products_invalid_limit.py`
 and enable `LIST_BOOKMARKED_DATA_PRODUCTS_INVALID_LIMIT` in `example_errors/config.ini`.
+For a missing product ID, see `/example_errors/data_product/unbookmark_data_product_missing_id.py`
+and enable `UNBOOKMARK_DATA_PRODUCT_MISSING_ID` in `example_errors/config.ini`.
 For invalid review item limit validation, see
 `/example_errors/data_product/get_data_product_reviews_invalid_items_limit.py`
 and enable `LIST_DATA_PRODUCT_REVIEWS_INVALID_ITEMS_LIMIT` in `example_errors/config.ini`.

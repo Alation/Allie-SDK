@@ -592,6 +592,86 @@ class TestDataProductMethods:
 
         assert requests_mock.call_count == 0
 
+    @pytest.mark.parametrize("product_id, path_id", [("finance:sales", "finance:sales"), ("finance:sales#daily", "finance:sales%23daily")])
+    def test_unbookmark_data_product(self, requests_mock: Mocker, product_id: str, path_id: str) -> None:
+        """Send an authenticated DELETE and preserve the API acknowledgement.
+
+        Args:
+            requests_mock: Fixture intercepting requests to Alation.
+            product_id: External product identifier passed to the method.
+            path_id: Expected URL representation of the product identifier.
+
+        Returns:
+            None. Checks the wire request and returned job.
+        """
+        response = {"message": "Bookmark removed successfully."}
+        endpoint = f"https://test.com/dps/integration/data-products/v1/data-product/{path_id}/bookmark/"
+        request_matcher = requests_mock.delete(endpoint, json=response, status_code=200, complete_qs=True)
+
+        job = self.mock_data_product.unbookmark_data_product(product_id=product_id)
+
+        assert job == JobDetails(status="successful", msg=response["message"], result=response)
+        assert request_matcher.call_count == 1
+        assert request_matcher.last_request.headers["TOKEN"] == "test-token"
+        assert request_matcher.last_request.body is None
+
+    @pytest.mark.parametrize("product_id", [None, ""])
+    def test_unbookmark_data_product_requires_id(self, requests_mock: Mocker, product_id: str | None) -> None:
+        """Reject a missing product ID before sending a request.
+
+        Args:
+            requests_mock: Fixture intercepting requests to Alation.
+            product_id: Missing identifier to validate.
+
+        Returns:
+            None. Checks the validation error and request count.
+        """
+        with pytest.raises(InvalidPostBody, match="'product_id' must be provided"):
+            self.mock_data_product.unbookmark_data_product(product_id=product_id)
+
+        assert requests_mock.call_count == 0
+
+    @pytest.mark.parametrize("status_code", [401, 403, 404, 429, 500])
+    def test_unbookmark_data_product_propagates_http_error(self, requests_mock: Mocker, status_code: int) -> None:
+        """Propagate failures from the bookmark removal endpoint.
+
+        Args:
+            requests_mock: Fixture intercepting requests to Alation.
+            status_code: Simulated HTTP error status from the endpoint.
+
+        Returns:
+            None. Checks the status on the propagated error.
+        """
+        requests_mock.delete(
+            "https://test.com/dps/integration/data-products/v1/data-product/finance:sales/bookmark/",
+            status_code=status_code,
+            json={"detail": "Bookmark removal failed."},
+        )
+
+        with pytest.raises(requests.HTTPError) as error:
+            self.mock_data_product.unbookmark_data_product(product_id="finance:sales")
+
+        assert error.value.response.status_code == status_code
+
+    @pytest.mark.parametrize("response_body", [[], {}, {"message": None}])
+    def test_unbookmark_data_product_requires_message(self, requests_mock: Mocker, response_body: object) -> None:
+        """Reject a successful HTTP response without a string confirmation.
+
+        Args:
+            requests_mock: Fixture intercepting requests to Alation.
+            response_body: Response body with a missing or invalid message.
+
+        Returns:
+            None. Checks the validation error for the response body.
+        """
+        requests_mock.delete(
+            "https://test.com/dps/integration/data-products/v1/data-product/finance:sales/bookmark/",
+            json=response_body,
+        )
+
+        with pytest.raises(ValueError, match="Expected a string 'message'"):
+            self.mock_data_product.unbookmark_data_product(product_id="finance:sales")
+
     @pytest.mark.parametrize("bound", [{"limit": 1}, {"offset": 0}])
     def test_get_data_product_reviews_returns_one_page(self, requests_mock: Mocker, bound: dict[str, int]) -> None:
         """Preserve the page envelope and send explicit bounds and review filters.

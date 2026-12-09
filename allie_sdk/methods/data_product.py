@@ -2,6 +2,7 @@
 import json
 import logging
 from typing import Any, Literal, overload
+from urllib.parse import quote
 from uuid import UUID
 
 import requests
@@ -460,6 +461,45 @@ class AlationDataProduct(RequestHandler):
             LOGGER.error("Invalid bookmarked data products response: %s", error)
             raise ValueError(f"Invalid bookmarked data products response: {error}") from error
         return bookmarks
+
+    def unbookmark_data_product(self, product_id: str) -> JobDetails:
+        """Remove the authenticated user's bookmark for a data product.
+
+        This operation also succeeds if the product is already unbookmarked.
+
+        Args:
+            product_id: Non-empty external identifier of the data product.
+
+        Returns:
+            JobDetails: Successful status with the confirmation in msg and the
+            API response dictionary in result.
+
+        Raises:
+            InvalidPostBody: If the product identifier is missing.
+            TypeError: If the request handler returns an invalid job dictionary.
+            ValueError: If the successful response lacks a string message.
+            requests.HTTPError: If the API rejects the request.
+
+        Official documentation: https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/data-products/unbookmark_data_product.md
+        """
+        self._validate_identifier(product_id, "product_id")
+
+        LOGGER.info("Removing the authenticated user's bookmark for data product '%s'.", product_id)
+        encoded_product_id = quote(product_id, safe=":")
+        response = self.delete(
+            url=f"/dps/integration/data-products/v1/data-product/{encoded_product_id}/bookmark/",
+        )
+        if not isinstance(response, dict):
+            raise TypeError(f"Expected a dictionary, got {type(response).__name__}")
+
+        job = JobDetails.from_api_response(response)
+        message = job.result.get("message") if isinstance(job.result, dict) else None
+        if not isinstance(message, str):
+            error_message = "Invalid data product bookmark removal response. Expected a string 'message'."
+            LOGGER.error(error_message)
+            raise ValueError(error_message)
+        job.msg = message
+        return job
 
     def get_data_product_reviews(
         self,
