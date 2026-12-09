@@ -2,7 +2,7 @@
 
 import json
 from datetime import datetime, timezone
-from typing import Any, Literal
+from typing import Any, Literal, cast
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
@@ -43,6 +43,7 @@ from allie_sdk.models.job_model import JobDetails
 
 PRODUCT_REVIEWS_PATH = "/dps/integration/data-products/v1/data-product/review"
 BOOKMARKS_PATH = "/dps/integration/data-products/v1/data-product/bookmarks/"
+ACTIVE_DRAFTS_PATH = "/dps/integration/data-products/v1/data-product/last-quarter-sales/active-drafts/"
 SPEC_PATH = "/dps/integration/data-products/v1/specs/"
 EXAMPLE_PATH = "/dps/integration/data-products/v1/tools/examples/"
 
@@ -589,6 +590,140 @@ class TestDataProductMethods:
         """
         with pytest.raises(UnsupportedQueryParams, match="BookmarkedDataProductParams"):
             self.mock_data_product.get_bookmarked_data_products(DataProductParams(limit=1))
+
+        assert requests_mock.call_count == 0
+
+    def test_get_data_product_active_drafts_with_marketplace(self, requests_mock: Mocker) -> None:
+        """Send the marketplace scope and preserve the API's candidate order.
+
+        Args:
+            requests_mock: Fixture intercepting requests to Alation.
+
+        Returns:
+            None. Checks the encoded request, authentication, and resolved candidates.
+        """
+        encoded_path = ACTIVE_DRAFTS_PATH.replace("last-quarter-sales", "finance%3Alast-quarter-sales")
+        version_ids = ["10.0.0", "2.0.0", "nightly"]
+        requests_mock.get(
+            f"https://test.com{encoded_path}",
+            json={
+                "marketplace_id": "finance:research & development",
+                "resolved_version_id": "10.0.0",
+                "candidates": [
+                    {
+                        "version_id": version_id,
+                        "name": "Last Quarter Sales",
+                        "status": 0,
+                        "ts_created": "2026-11-30T10:00:00Z",
+                        "ts_updated": "2026-11-30T10:00:00Z",
+                        "is_peer_minted": False,
+                        "marketplace_associations": [],
+                    }
+                    for version_id in version_ids
+                ],
+            },
+        )
+
+        response = self.mock_data_product.get_data_product_active_drafts(
+            product_id="finance:last-quarter-sales",
+            marketplace_id="finance:research & development",
+        )
+
+        assert isinstance(response, allie.DataProductActiveDraftsResponse)
+        assert response.marketplace_id == "finance:research & development"
+        assert response.resolved_version_id == "10.0.0"
+        assert [candidate.version_id for candidate in response.candidates] == version_ids
+        assert requests_mock.call_count == 1
+        request = requests_mock.last_request
+        assert request.headers["TOKEN"] == "test-token"
+        assert parse_qs(urlsplit(request.url).query) == {"marketplace_id": ["finance:research & development"]}
+
+    def test_get_data_product_active_drafts_without_marketplace(self, requests_mock: Mocker) -> None:
+        """Let Alation pick the marketplace and keep its empty resolution.
+
+        Args:
+            requests_mock: Fixture intercepting requests to Alation.
+
+        Returns:
+            None. Checks the default request and the empty typed response.
+        """
+        requests_mock.get(
+            f"https://test.com{ACTIVE_DRAFTS_PATH}",
+            json={"marketplace_id": "finance:public", "resolved_version_id": None, "candidates": []},
+        )
+
+        response = self.mock_data_product.get_data_product_active_drafts(product_id="last-quarter-sales")
+
+        assert response == allie.DataProductActiveDraftsResponse(marketplace_id="finance:public", resolved_version_id=None, candidates=[])
+        assert requests_mock.call_count == 1
+        assert requests_mock.last_request.url == f"https://test.com{ACTIVE_DRAFTS_PATH}"
+
+    @pytest.mark.parametrize("status_code", [403, 404, 422])
+    def test_get_data_product_active_drafts_propagates_http_errors(self, requests_mock: Mocker, status_code: int) -> None:
+        """Keep Alation's HTTP error and response available to callers.
+
+        Args:
+            requests_mock: Fixture intercepting requests to Alation.
+            status_code: Error status returned by the active-drafts endpoint.
+
+        Returns:
+            None. Checks the HTTP error carries the original status and body.
+        """
+        error_body = {"detail": "Active-draft resolution failed."}
+        requests_mock.get(f"https://test.com{ACTIVE_DRAFTS_PATH}", status_code=status_code, json=error_body)
+
+        with pytest.raises(requests.HTTPError) as error:
+            self.mock_data_product.get_data_product_active_drafts(product_id="last-quarter-sales")
+
+        assert error.value.response is not None
+        assert error.value.response.status_code == status_code
+        assert error.value.response.json() == error_body
+
+    @pytest.mark.parametrize("response_body", [[], {}, {"marketplace_id": "finance:public", "resolved_version_id": None, "candidates": [None]}])
+    def test_get_data_product_active_drafts_rejects_invalid_response(self, requests_mock: Mocker, response_body: object) -> None:
+        """Report malformed draft resolution responses as ValueError.
+
+        Args:
+            requests_mock: Fixture intercepting requests to Alation.
+            response_body: Malformed JSON returned by the endpoint.
+
+        Returns:
+            None. Checks that the exception identifies the active-drafts response.
+        """
+        matcher = requests_mock.get(f"https://test.com{ACTIVE_DRAFTS_PATH}", json=response_body)
+
+        with pytest.raises(ValueError, match="Invalid active-drafts response"):
+            self.mock_data_product.get_data_product_active_drafts(product_id="last-quarter-sales")
+
+        assert matcher.called_once
+
+    @pytest.mark.parametrize("product_id", ["", " ", "..", None, 123])
+    def test_get_data_product_active_drafts_rejects_invalid_product_id(self, requests_mock: Mocker, product_id: object) -> None:
+        """Check that invalid identifiers fail before a request is made.
+
+        Args:
+            requests_mock: Fixture intercepting requests to Alation.
+            product_id: Invalid product identifier supplied by the caller.
+
+        Returns:
+            None. Checks the validation error and absence of HTTP requests.
+        """
+        with pytest.raises(InvalidPostBody, match="product_id"):
+            self.mock_data_product.get_data_product_active_drafts(product_id=cast(str, product_id))
+
+        assert requests_mock.call_count == 0
+
+    def test_get_data_product_active_drafts_rejects_invalid_marketplace_id(self, requests_mock: Mocker) -> None:
+        """Check that an invalid marketplace identifier type fails locally.
+
+        Args:
+            requests_mock: Fixture intercepting requests to Alation.
+
+        Returns:
+            None. Checks the validation error and absence of HTTP requests.
+        """
+        with pytest.raises(ValueError, match="marketplace_id"):
+            self.mock_data_product.get_data_product_active_drafts(product_id="last-quarter-sales", marketplace_id=cast(str, 123))
 
         assert requests_mock.call_count == 0
 
