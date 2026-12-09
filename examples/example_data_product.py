@@ -12,8 +12,9 @@ All switches in config.ini.sample are disabled initially. Enable create switches
 for new objects, or supply existing IDs for individual get/update examples.
 Publishing and bulk updating require a ready product version. Permission
 examples require an existing test user or group with the configured subject ID.
-Cleanup runs last: unpublish, delete permission, delete version, delete product,
-and delete marketplace. Enable cleanup switches only for disposable objects.
+Cleanup runs last and includes removing bookmarks, unpublishing, and deleting
+permissions, versions, products, and marketplaces. Enable deletion switches
+only for disposable objects.
 """
 
 import configparser
@@ -511,6 +512,10 @@ if example_switches.getboolean("VIEW_EFFECTIVE_PERMISSIONS"):
 # ================================
 # CLEANUP AFTER ALL CREATE, GET, AND UPDATE EXAMPLES
 # ================================
+
+if example_switches.getboolean("UNBOOKMARK_DATA_PRODUCT", fallback=False):
+    unbookmark_job = alation.data_product.unbookmark_data_product(product_id=DATA_PRODUCT_ID)
+    logging.info("Remove bookmark result for %s (%s) %s", DATA_PRODUCT_ID, unbookmark_job.status, unbookmark_job.msg)
 
 if example_switches.getboolean("UNPUBLISH_PRODUCT_FROM_MARKETPLACE"):
     unpublication_job = alation.data_product.unpublish_data_product(
