@@ -14,7 +14,7 @@ The Data Products methods use the `/dps/integration/data-products/v1/` API names
 - Data product CRUD
 - JSON Schemas for products, marketplaces, and UI page templates
 - Example YAML definitions for products and marketplaces
-- Bookmarked data product listing
+- Bookmarking and listing bookmarked data products
 - Data product version management
 - Marketplace CRUD
 - Publishing
@@ -204,6 +204,24 @@ print(data_product_json["product"]["productId"])
 ```
 
 ### Bookmarked Data Products
+
+```python
+bookmark_data_product(product_id: str) -> JobDetails
+```
+
+Bookmark a data product for the authenticated user by passing its external
+product ID. The SDK sends a bodyless
+`POST /dps/integration/data-products/v1/data-product/{external_product_id}/bookmark/`.
+The operation is idempotent, so repeating it leaves the product bookmarked.
+The API confirmation is available in `JobDetails.result["message"]`.
+An invalid identifier raises `InvalidPostBody`, a malformed success response
+raises `ValueError`, and a failed HTTP request raises `requests.HTTPError`.
+[Official Alation endpoint documentation](https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/data-products/bookmark_data_product.md)
+
+```python
+job = alation.data_product.bookmark_data_product(product_id="finance:last_quarter_sales")
+print(job.result["message"])
+```
 
 ```python
 get_bookmarked_data_products(
@@ -653,6 +671,11 @@ Enable `DOWNLOAD_SPEC` in the same section to save the selected schema to
 Enable `FETCH_EXAMPLE` in `[data_product_examples]` of `examples/config.ini` and set
 `EXAMPLE_ITEM_TYPE` in `[data_product]` to print a product or marketplace example.
 
+Enable `BOOKMARK_DATA_PRODUCT` in `[data_product_examples]` of
+`examples/config.ini` and set `DATA_PRODUCT_ID` in `[data_product]` to bookmark
+a product. Enable `LIST_BOOKMARKED_DATA_PRODUCTS` in the same run to see the
+current user's bookmarks after the POST.
+
 Enable `LIST_BOOKMARKED_DATA_PRODUCTS` in `[data_product_examples]` of
 `examples/config.ini` to list the authenticated user's bookmarked products.
 Use `BOOKMARKS_MARKETPLACE_ID` and `BOOKMARKS_SHOW_PENDING_REVIEWS` in
@@ -680,6 +703,9 @@ For the corresponding download error example, see
 To demonstrate validation of the example item type, see
 `/example_errors/data_product/get_example_invalid_item_type.py` and enable
 `FETCH_EXAMPLE_INVALID_ITEM_TYPE` in `example_errors/config.ini`.
+For invalid bookmark identifier validation, see
+`/example_errors/data_product/bookmark_data_product_invalid_id.py` and enable
+`BOOKMARK_DATA_PRODUCT_INVALID_ID` in `example_errors/config.ini`.
 For invalid bookmark page size validation, see
 `/example_errors/data_product/get_bookmarked_data_products_invalid_limit.py`
 and enable `LIST_BOOKMARKED_DATA_PRODUCTS_INVALID_LIMIT` in `example_errors/config.ini`.

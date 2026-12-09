@@ -178,6 +178,14 @@ if example_switches.getboolean("LIST_DATA_PRODUCTS"):
     logging.info(f"Fetched {len(data_products)} data product row(s).")
 
 # ================================
+# BOOKMARK A DATA PRODUCT
+# ================================
+
+if example_switches.getboolean("BOOKMARK_DATA_PRODUCT", fallback=False):
+    bookmark_job = alation.data_product.bookmark_data_product(product_id=DATA_PRODUCT_ID)
+    logging.info(f"{DATA_PRODUCT_ID}: {bookmark_job.result['message']}")
+
+# ================================
 # LIST BOOKMARKED DATA PRODUCTS
 # ================================
 
