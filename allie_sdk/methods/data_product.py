@@ -2,6 +2,7 @@
 import json
 import logging
 from typing import Any, Literal, overload
+from urllib.parse import quote
 from uuid import UUID
 
 import requests
@@ -411,6 +412,43 @@ class AlationDataProduct(RequestHandler):
         if response:
             return [DataProduct.from_api_response(item) for item in response]
         return []
+
+    def bookmark_data_product(self, product_id: str) -> JobDetails:
+        """Bookmark a data product for the authenticated user.
+
+        Repeating the request for the same product leaves it bookmarked.
+
+        Args:
+            product_id: External identifier of the data product to bookmark.
+
+        Returns:
+            JobDetails: A successful operation with the API response in result.
+            Read the confirmation message from result["message"].
+
+        Raises:
+            InvalidPostBody: If the product identifier is invalid.
+            ValueError: If the response does not contain a string message.
+            requests.HTTPError: If the request fails.
+
+        Official documentation: https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/data-products/bookmark_data_product.md
+        """
+        if not isinstance(product_id, str) or not product_id.strip() or product_id in (".", ".."):
+            message = "'product_id' must be a non-blank external data product identifier."
+            LOGGER.error(message)
+            raise InvalidPostBody(message)
+
+        encoded_product_id = quote(product_id, safe=":")
+        LOGGER.info("Bookmarking data product '%s' for the authenticated user.", product_id)
+        response = self.post(
+            url=f"/dps/integration/data-products/v1/data-product/{encoded_product_id}/bookmark/",
+            body=None,
+        )
+        if not isinstance(response, dict) or not isinstance(response.get("message"), str):
+            message = "Invalid bookmark data product response. Expected an object with a string 'message'."
+            LOGGER.error(message)
+            raise ValueError(message)
+
+        return JobDetails.from_api_response(self._map_request_success_to_job_details(response_data=response))
 
     def get_bookmarked_data_products(
         self,

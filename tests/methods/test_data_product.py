@@ -436,6 +436,94 @@ class TestDataProductMethods:
         assert error.value.response.status_code == status_code
         assert error.value.response.json() == {"detail": "Rejected"}
 
+    @pytest.mark.parametrize(
+        ("product_id", "encoded_product_id", "message"),
+        [
+            ("finance:sales", "finance:sales", "Data product bookmarked."),
+            ("sales?region#uk", "sales%3Fregion%23uk", "Data product already bookmarked."),
+        ],
+    )
+    def test_bookmark_data_product(self, requests_mock: Mocker, product_id: str, encoded_product_id: str, message: str) -> None:
+        """Send an authenticated, bodyless POST and preserve Alation's confirmation.
+
+        Args:
+            requests_mock: Fixture intercepting HTTP requests.
+            product_id: External identifier passed to the SDK.
+            encoded_product_id: Identifier as it should appear in the request path.
+            message: Confirmation for a new or existing bookmark.
+
+        Returns:
+            None.
+        """
+        url = f"https://test.com/dps/integration/data-products/v1/data-product/{encoded_product_id}/bookmark/"
+        response = {"message": message}
+        requests_mock.post(url, json=response)
+
+        job = self.mock_data_product.bookmark_data_product(product_id=product_id)
+
+        assert isinstance(job, JobDetails)
+        assert job.status == "successful"
+        assert job.result == response
+        assert requests_mock.call_count == 1
+        request = requests_mock.last_request
+        assert request.url == url
+        assert request.qs == {}
+        assert request.body is None
+        assert request.headers["Token"] == "test-token"
+
+    @pytest.mark.parametrize("product_id", [None, "", " ", ".", "..", 42])
+    def test_bookmark_data_product_rejects_invalid_id(self, requests_mock: Mocker, product_id: object) -> None:
+        """Reject invalid identifiers before calling Alation.
+
+        Args:
+            requests_mock: Fixture intercepting HTTP requests.
+            product_id: Invalid external identifier.
+
+        Returns:
+            None.
+        """
+        with pytest.raises(InvalidPostBody, match="product_id"):
+            self.mock_data_product.bookmark_data_product(product_id=product_id)  # type: ignore[arg-type]
+
+        assert requests_mock.call_count == 0
+
+    @pytest.mark.parametrize("response", [None, [], {}, {"message": 42}])
+    def test_bookmark_data_product_rejects_invalid_response(self, requests_mock: Mocker, response: object) -> None:
+        """Reject successful responses that lack the documented message.
+
+        Args:
+            requests_mock: Fixture intercepting HTTP requests.
+            response: Malformed response body.
+
+        Returns:
+            None.
+        """
+        requests_mock.post("/dps/integration/data-products/v1/data-product/finance:sales/bookmark/", json=response)
+
+        with pytest.raises(ValueError, match="Invalid bookmark data product response"):
+            self.mock_data_product.bookmark_data_product(product_id="finance:sales")
+
+    @pytest.mark.parametrize("status_code", [401, 403, 404, 422, 429, 500])
+    def test_bookmark_data_product_propagates_http_errors(self, requests_mock: Mocker, status_code: int) -> None:
+        """Preserve the HTTP status and response details when bookmarking fails.
+
+        Args:
+            requests_mock: Fixture intercepting HTTP requests.
+            status_code: Error status returned by Alation.
+
+        Returns:
+            None.
+        """
+        response = {"detail": "Bookmark request failed."}
+        requests_mock.post("/dps/integration/data-products/v1/data-product/finance:sales/bookmark/", status_code=status_code, json=response)
+
+        with pytest.raises(requests.HTTPError) as error:
+            self.mock_data_product.bookmark_data_product(product_id="finance:sales")
+
+        assert error.value.response.status_code == status_code
+        assert error.value.response.json() == response
+        assert requests_mock.call_count == 1
+
     @pytest.mark.parametrize("bound", [{"limit": 1}, {"offset": 0}])
     def test_get_bookmarked_data_products_returns_one_page(self, requests_mock: Mocker, bound: dict[str, int]) -> None:
         """Keep page links when a bound is set and send all explicit parameters.
