@@ -45,6 +45,7 @@ PRODUCT_REVIEWS_PATH = "/dps/integration/data-products/v1/data-product/review"
 BOOKMARKS_PATH = "/dps/integration/data-products/v1/data-product/bookmarks/"
 SPEC_PATH = "/dps/integration/data-products/v1/specs/"
 EXAMPLE_PATH = "/dps/integration/data-products/v1/tools/examples/"
+DRIFT_CHECK_PATH = "/dps/integration/data-products/v1/data-product/finance:last_quarter_sales/version/1.0.0/drift-check"
 
 
 def build_product_review_summary(external_product_id: str) -> dict[str, Any]:
@@ -1668,6 +1669,98 @@ product:
             )
 
         assert error.value.response.status_code == 403
+
+    @pytest.mark.parametrize(
+        ("version_id", "path", "peer_created"),
+        [("1.0.0", DRIFT_CHECK_PATH, True), ("1.0.0+metadata", DRIFT_CHECK_PATH.replace("1.0.0", "1.0.0%2Bmetadata"), False)],
+    )
+    def test_trigger_drift_check(self, requests_mock: Mocker, version_id: str, path: str, peer_created: bool) -> None:
+        """Send a bodyless POST and map both possible drift check outcomes.
+
+        Args:
+            requests_mock: Fixture intercepting HTTP requests.
+            version_id: External version identifier to check.
+            path: Expected path with the version identifier encoded.
+            peer_created: Boolean returned by Alation.
+
+        Returns:
+            None. Assertions verify the request and typed result.
+        """
+        url = f"https://test.com{path}"
+        request = requests_mock.post(url, json={"peer_created": peer_created})
+
+        job = self.mock_data_product.trigger_drift_check(product_id="finance:last_quarter_sales", version_id=version_id)
+
+        assert isinstance(job, JobDetails)
+        assert job.status == "successful"
+        assert isinstance(job.result, allie.DataProductDriftCheckResponse)
+        assert job.result.peer_created is peer_created
+        assert request.call_count == 1
+        assert request.last_request.url == url
+        assert request.last_request.headers["TOKEN"] == "test-token"
+        assert request.last_request.body is None
+
+    @pytest.mark.parametrize(
+        ("product_id", "version_id", "missing_field"),
+        [(None, "1.0.0", "product_id"), ("", "1.0.0", "product_id"), ("sales", None, "version_id"), ("sales", "", "version_id")],
+    )
+    def test_trigger_drift_check_requires_identifiers(
+        self, requests_mock: Mocker, product_id: str | None, version_id: str | None, missing_field: str
+    ) -> None:
+        """Reject missing external identifiers before sending the POST.
+
+        Args:
+            requests_mock: Fixture intercepting HTTP requests.
+            product_id: External product identifier or a missing value.
+            version_id: External version identifier or a missing value.
+            missing_field: Identifier expected in the validation error.
+
+        Returns:
+            None. Assertions verify the validation error and absence of HTTP requests.
+        """
+        with pytest.raises(InvalidPostBody, match=f"'{missing_field}' must be provided"):
+            self.mock_data_product.trigger_drift_check(product_id, version_id)
+
+        assert not requests_mock.called
+
+    @pytest.mark.parametrize(
+        ("status_code", "detail"),
+        [(403, "Update permission required"), (404, "Version not found"), (422, "The version is archived")],
+    )
+    def test_trigger_drift_check_propagates_http_errors(self, requests_mock: Mocker, status_code: int, detail: str) -> None:
+        """Preserve the HTTP status and details when Alation rejects the check.
+
+        Args:
+            requests_mock: Fixture intercepting HTTP requests.
+            status_code: Failed API response status.
+            detail: Error message sent by Alation.
+
+        Returns:
+            None. Assertions verify the original response is available on the error.
+        """
+        requests_mock.post(DRIFT_CHECK_PATH, json={"detail": detail}, status_code=status_code)
+
+        with pytest.raises(requests.HTTPError) as error:
+            self.mock_data_product.trigger_drift_check("finance:last_quarter_sales", "1.0.0")
+
+        assert error.value.response.status_code == status_code
+        assert error.value.response.json() == {"detail": detail}
+
+    @pytest.mark.parametrize("response", [[], {}, {"peer_created": "false"}, {"peer_created": 0}, {"peer_created": None}])
+    def test_trigger_drift_check_rejects_invalid_outcome(self, requests_mock: Mocker, response: object) -> None:
+        """Reject a success response with a missing or invalid drift outcome.
+
+        Args:
+            requests_mock: Fixture intercepting HTTP requests.
+            response: Malformed JSON response body.
+
+        Returns:
+            None. An assertion verifies the malformed response raises ValueError.
+        """
+        requests_mock.post(DRIFT_CHECK_PATH, json=response)
+
+        with pytest.raises(ValueError, match="boolean 'peer_created'"):
+            self.mock_data_product.trigger_drift_check("finance:last_quarter_sales", "1.0.0")
 
     def test_get_and_delete_marketplace(self, requests_mock: Mocker) -> None:
         """Verify marketplace listing and deletion.

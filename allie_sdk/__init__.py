@@ -91,6 +91,7 @@ from .models import (
     DataProductDataAccess,
     DataProductDeliverySystem,
     DataProductDescription,
+    DataProductDriftCheckResponse as DataProductDriftCheckResponse,
     DataProductMarketplaceAssociation,
     DataProductMarketplaceAssociationMarketplace,
     DataProductMarketplaceAssociationState,

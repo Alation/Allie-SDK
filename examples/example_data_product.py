@@ -245,7 +245,7 @@ if example_switches.getboolean("FETCH_DATA_PRODUCT_VERSION"):
 # UPDATE DATA PRODUCT VERSION STATUS
 # ================================
 
-if example_switches.getboolean("UPDATE_DATA_PRODUCT_VERSION_STATUS"):
+if example_switches.getboolean("UPDATE_DATA_PRODUCT_VERSION_STATUS", fallback=False):
     update_result = alation.data_product.update_data_product_version_status(
         product_id=DATA_PRODUCT_ID,
         version_id=DATA_PRODUCT_VERSION,
@@ -254,6 +254,17 @@ if example_switches.getboolean("UPDATE_DATA_PRODUCT_VERSION_STATUS"):
     updated_version = update_result.result
     logging.info(f"Version status update: {update_result.status}.")
     logging.info(f"Updated version {updated_version.version_id} to status {updated_version.status}.")
+
+# ================================
+# TRIGGER A DATA PRODUCT VERSION DRIFT CHECK
+# ================================
+
+if example_switches.getboolean("TRIGGER_DRIFT_CHECK", fallback=False):
+    drift_check_job = alation.data_product.trigger_drift_check(
+        product_id=DATA_PRODUCT_ID,
+        version_id=DATA_PRODUCT_VERSION,
+    )
+    logging.info(f"Drift check completed with status {drift_check_job.status}, peer_created={drift_check_job.result.peer_created}.")
 
 # ================================
 # CREATE DATA MARKETPLACE

@@ -1130,6 +1130,19 @@ class DataProductSearchResponse(BaseClass):
 
 
 @dataclass(kw_only=True)
+class DataProductDriftCheckResponse(BaseClass):
+    """Outcome of a synchronous drift check stored in ``JobDetails.result``.
+
+    Attributes:
+        peer_created (bool): Alation's flag indicating whether the check created a peer revision.
+
+    Official documentation: https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/data-products/trigger_drift_check.md
+    """
+
+    peer_created: bool
+
+
+@dataclass(kw_only=True)
 class DataProductPublicationResponse(BaseClass):
     """Approval response stored in a data product publication job's result.
 
