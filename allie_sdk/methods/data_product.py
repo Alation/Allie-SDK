@@ -2,6 +2,7 @@
 import json
 import logging
 from typing import Any, Literal, overload
+from urllib.parse import quote
 from uuid import UUID
 
 import requests
@@ -24,6 +25,7 @@ from ..models.data_product_model import (
     DataProduct,
     DataProductCheck,
     DataProductCheckResultItem,
+    DataProductDriftCheckResponse,
     DataProductParams,
     DataProductPermission,
     DataProductPermissionParams,
@@ -924,6 +926,46 @@ class AlationDataProduct(RequestHandler):
             updated_product = DataProduct.from_api_response(response)
         mapped_response = self._map_request_success_to_job_details(response_data=updated_product)
         return JobDetails.from_api_response(mapped_response)
+
+    def trigger_drift_check(self, product_id: str, version_id: str) -> JobDetails:
+        """Run a full drift check for a ready or draft data product version.
+
+        This synchronous check detects structural and logical metadata changes.
+        When it finds drift, Alation creates or updates a ``drift_heal`` peer revision.
+
+        Args:
+            product_id (str): External identifier of the data product.
+            version_id (str): External identifier of the version to check.
+
+        Returns:
+            JobDetails: Successful operation with a DataProductDriftCheckResponse
+            in result. Its peer_created field is the flag returned by Alation.
+
+        Raises:
+            InvalidPostBody: If the product or version identifier is missing.
+            ValueError: If the response does not contain a boolean peer_created field.
+            requests.HTTPError: If the API rejects the request, including HTTP 422
+                for archived or cancelled versions.
+
+        Official documentation: https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/data-products/trigger_drift_check.md
+        """
+        self._validate_identifier(product_id, "product_id")
+        self._validate_identifier(version_id, "version_id")
+
+        LOGGER.info(f"Running a drift check for data product '{product_id}' version '{version_id}'.")
+        product_path = quote(product_id, safe=":")
+        version_path = quote(version_id, safe=":")
+        response = self.post(
+            url=f"/dps/integration/data-products/v1/data-product/{product_path}/version/{version_path}/drift-check",
+            body=None,
+        )
+        if not isinstance(response, dict) or not isinstance(response.get("peer_created"), bool):
+            message = "Drift check responses must include a boolean 'peer_created' field."
+            LOGGER.error(message)
+            raise ValueError(message)
+
+        result = DataProductDriftCheckResponse.from_api_response(response)
+        return JobDetails.from_api_response(self._map_request_success_to_job_details(response_data=result))
 
     def delete_data_product_version(self, product_id: str, version_id: str) -> JobDetails:
         """Delete a particular version of a data product.

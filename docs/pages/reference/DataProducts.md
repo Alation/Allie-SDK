@@ -16,6 +16,7 @@ The Data Products methods use the `/dps/integration/data-products/v1/` API names
 - Example YAML definitions for products and marketplaces
 - Bookmarked data product listing
 - Data product version management
+- On-demand drift checks for data product versions
 - Marketplace CRUD
 - Publishing
 - Pending reviews for owned products
@@ -77,6 +78,7 @@ Use `DataMarketplaceSpec` when creating or updating a marketplace.
 | `DataProductReviews` | A product's pending review items and counts. |
 | `DataProductPeerReviewItem` | Pending peer revision with its target UUID and source version. |
 | `DataProductContractReviewItem` | Open contract issue count for a product version. |
+| `DataProductDriftCheckResponse` | Boolean `peer_created` outcome stored in `JobDetails.result` by `trigger_drift_check`. |
 | `DataProductPublicationResponse` | API `message` and `workflow_request_id` stored in `JobDetails.result` by publish, update-published, and unpublish methods. |
 | `DataProductWorkflowRequest` | Approval request with status, approval counts, action payload, timestamps, and nested target/initiator details. Returned by listing and stored in `JobDetails.result` by approval. |
 | `DataProductWorkflowProductInfo` | External product ID, version, name, contact details, and chat flag on a workflow request. |
@@ -314,6 +316,7 @@ update_data_product_version_status(
     version_id: str,
     data_product_version: DataProductVersionStatusUpdate,
 ) -> JobDetails
+trigger_drift_check(product_id: str, version_id: str) -> JobDetails
 delete_data_product_version(product_id: str, version_id: str) -> JobDetails
 ```
 
@@ -351,6 +354,27 @@ print(update_result.status)  # successful
 print(update_result.result.version_id)  # 1.0.0
 print(update_result.result.status)  # ready
 ```
+
+#### Trigger an On-Demand Drift Check
+
+Pass the external product and version identifiers to check a `ready` or `draft`
+version. The check runs synchronously and looks for structural and logical
+metadata changes. If it finds drift, Alation creates or updates a `drift_heal`
+peer revision in the peer review queue. The returned `JobDetails` contains a
+`DataProductDriftCheckResponse` in `result`, with Alation's `peer_created`
+boolean. [Alation API reference](https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/data-products/trigger_drift_check.md)
+
+```python
+drift_check_job = alation.data_product.trigger_drift_check(
+    product_id="finance:last_quarter_sales",
+    version_id="1.0.0",
+)
+print(drift_check_job.result.peer_created)
+```
+
+The caller needs update permission on the data product. The SDK raises
+`requests.HTTPError` if Alation rejects the check, including HTTP 422 for
+archived or cancelled versions.
 
 ### Marketplaces
 
@@ -662,6 +686,17 @@ Enable `LIST_DATA_PRODUCT_REVIEWS` in `[data_product_examples]` of
 `examples/config.ini` to list pending reviews for the authenticated user's
 products. Set `REVIEWS_ITEMS_LIMIT` and `REVIEWS_INCLUDE_CONTRACT_ALERTS` in
 `[data_product]` to configure the review item limit and contract alert filter.
+
+Enable `TRIGGER_DRIFT_CHECK` in `[data_product_examples]` of `examples/config.ini`
+and set `DATA_PRODUCT_ID` and `DATA_PRODUCT_VERSION` in `[data_product]` to run
+a drift check.
+
+To reproduce the HTTP 422 error, run
+`example_errors/data_product/trigger_drift_check_immutable_version.py` with
+`TRIGGER_DRIFT_CHECK_IMMUTABLE_VERSION` enabled in `[data_product_examples]` of
+`example_errors/config.ini`. Set `DATA_PRODUCT_ID` and
+`IMMUTABLE_DATA_PRODUCT_VERSION` in `[data_product]` to the external IDs of an
+existing product and its archived or cancelled version.
 
 Enable `LIST_WORKFLOW_REQUESTS` in `[data_product_examples]` of `examples/config.ini`
 and configure the `WORKFLOW_*` filters in `[data_product]`. Defaults and available
