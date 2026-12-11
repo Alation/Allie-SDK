@@ -3,6 +3,7 @@
 import logging
 from dataclasses import dataclass, field, fields
 from datetime import datetime
+from enum import Enum, IntEnum
 from typing import Any, Literal
 
 from ..core.custom_exceptions import InvalidPostBody, validate_rest_payload
@@ -972,8 +973,8 @@ class DataProductSourceInfo(BaseClass):
 
 
 @dataclass(kw_only=True)
-class BookmarkedDataProduct(DataProduct):
-    """Latest product version with the current user's bookmark details.
+class DataProductVersion(DataProduct):
+    """A single data product version with its settings and related metadata.
 
     Attributes:
         id: Internal UUID of the product version.
@@ -989,7 +990,7 @@ class BookmarkedDataProduct(DataProduct):
         pending_review_count: Pending peer revisions if requested and visible.
         ds_ids: Data source IDs referenced by the version's record sets.
         privacy_mode: Privacy mode derived from product permissions.
-        owner: Owner information, which Alation leaves null on this endpoint.
+        owner: Owner information when populated by Alation.
         release_notes: Release notes for the version.
         auto_improvements_enabled: Whether automatic improvements are enabled.
         auto_sync_on_mde: Whether to sync from the source on metadata extraction.
@@ -997,8 +998,6 @@ class BookmarkedDataProduct(DataProduct):
         has_unresolved_drift: Whether the product has open drift.
         latest_drift_summary: Summary of the most recent drift.
         sources: Sources linked to the product version.
-
-    Official documentation: https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/data-products/list_bookmarked_data_products.md
     """
 
     id: str | None = None
@@ -1024,13 +1023,13 @@ class BookmarkedDataProduct(DataProduct):
     sources: list[DataProductSourceInfo] = field(default_factory=list)
 
     def __post_init__(self) -> None:
-        """Normalize the product version and its bookmark details.
+        """Normalize product version timestamps and source information.
 
         Args:
-            self: Bookmarked product version to normalize.
+            self: Product version to normalize.
 
         Returns:
-            None. Updates the timestamp and nested models in place.
+            None. Updates timestamps and nested models in place.
 
         Raises:
             ValueError: If a timestamp is invalid.
@@ -1040,6 +1039,14 @@ class BookmarkedDataProduct(DataProduct):
         if self.bookmarked_at is not None and not isinstance(self.bookmarked_at, datetime):
             raise ValueError("'bookmarked_at' must be a timestamp or null.")
         self.sources = _map_list(self.sources, DataProductSourceInfo)
+
+
+@dataclass(kw_only=True)
+class BookmarkedDataProduct(DataProductVersion):
+    """Latest product version returned by the bookmarked data products endpoint.
+
+    Official documentation: https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/data-products/list_bookmarked_data_products.md
+    """
 
 
 @dataclass(kw_only=True)
@@ -1767,6 +1774,62 @@ class DataProductPublishParams(BaseParams):
         if self.version is not None:
             params["version"] = self.version
         return params
+
+
+class DataProductVersionStatus(IntEnum):
+    """Numeric lifecycle status values in the Data Products API."""
+
+    DRAFT = 0
+    READY = 1
+    ARCHIVED = 2
+    CANCELLED = 3
+
+
+class _Omitted(Enum):
+    """Distinguish an omitted PATCH field from an explicit null."""
+
+    VALUE = "omitted"
+
+
+@dataclass(kw_only=True)
+class DataProductVersionPartialUpdate(BaseClass):
+    """Fields accepted when partially updating a product's latest version.
+
+    Unspecified fields are omitted from the payload. Pass None to send JSON null.
+    """
+
+    status: DataProductVersionStatus | Literal[0, 1, 2, 3] | None | _Omitted = _Omitted.VALUE
+    chat_enabled: bool | None | _Omitted = _Omitted.VALUE
+    related_assets_enabled: bool | None | _Omitted = _Omitted.VALUE
+    delivery_systems_enabled: bool | None | _Omitted = _Omitted.VALUE
+    release_notes: str | None | _Omitted = _Omitted.VALUE
+
+    def generate_api_payload(self) -> dict[str, str | int | bool | None]:
+        """Serialize the fields provided for the partial update.
+
+        Returns:
+            A JSON object containing only fields supplied by the caller.
+
+        Raises:
+            InvalidPostBody: If a field does not match the endpoint's schema.
+        """
+        payload: dict[str, str | int | bool | None] = {}
+        for item in fields(self):
+            value = getattr(self, item.name)
+            if value is _Omitted.VALUE:
+                continue
+            if value is not None:
+                if item.name == "status":
+                    if not isinstance(value, int) or isinstance(value, bool) or value not in DataProductVersionStatus:
+                        raise InvalidPostBody("'status' must be a DataProductVersionStatus value (0, 1, 2, or 3).")
+                    value = int(value)
+                elif item.name == "release_notes":
+                    if not isinstance(value, str):
+                        raise InvalidPostBody("'release_notes' must be a string or null.")
+                elif not isinstance(value, bool):
+                    raise InvalidPostBody(f"'{item.name}' must be a boolean or null.")
+            payload[item.name] = value
+        return payload
 
 
 @dataclass(kw_only=True)

@@ -825,6 +825,53 @@ class TestDataProductModels:
         with pytest.raises(InvalidPostBody):
             DataProductSearchQuery(user_query=None).generate_api_payload()
 
+    @pytest.mark.parametrize(
+        ("values", "expected"),
+        [
+            ({}, {}),
+            ({"status": 0, "release_notes": ""}, {"status": 0, "release_notes": ""}),
+            ({"status": 2, "related_assets_enabled": False}, {"status": 2, "related_assets_enabled": False}),
+            ({"status": 3, "chat_enabled": True}, {"status": 3, "chat_enabled": True}),
+            ({"status": None, "delivery_systems_enabled": None}, {"status": None, "delivery_systems_enabled": None}),
+        ],
+    )
+    def test_partial_product_version_update_serializes_supplied_fields(self, values: dict[str, Any], expected: dict[str, Any]) -> None:
+        """Preserve values supplied for a version update, including explicit nulls.
+
+        Args:
+            values: Fields passed to the update model.
+            expected: Expected JSON payload.
+
+        Returns:
+            None. The assertion compares the serialized payload.
+        """
+        assert allie.DataProductVersionPartialUpdate(**values).generate_api_payload() == expected
+
+    @pytest.mark.parametrize(
+        ("field_name", "value"),
+        [
+            ("status", 4),
+            ("status", True),
+            ("status", "ready"),
+            ("chat_enabled", 0),
+            ("related_assets_enabled", "false"),
+            ("delivery_systems_enabled", 1),
+            ("release_notes", {}),
+        ],
+    )
+    def test_partial_product_version_update_rejects_invalid_fields(self, field_name: str, value: Any) -> None:
+        """Reject values outside the PATCH schema.
+
+        Args:
+            field_name: Field to test.
+            value: Invalid value for that field.
+
+        Returns:
+            None. The assertion verifies the field named by the error.
+        """
+        with pytest.raises(InvalidPostBody, match=field_name):
+            allie.DataProductVersionPartialUpdate(**{field_name: value}).generate_api_payload()
+
     def test_version_update_and_permission_validate_allowed_values(self):
         with pytest.raises(InvalidPostBody):
             DataProductVersionStatusUpdate(status="archived").generate_api_payload()

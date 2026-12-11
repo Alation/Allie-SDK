@@ -428,6 +428,11 @@ if example_switches.getboolean("UPDATE_DATA_PRODUCT"):
     updated_data_product = alation.data_product.update_data_product(data_product_spec=data_product_spec)
     logging.info(f"Update data product result: {updated_data_product}")
 
+if example_switches.getboolean("PARTIAL_UPDATE_DATA_PRODUCT", fallback=False):
+    partial_update = allie.DataProductVersionPartialUpdate(**json.loads(data_product_settings["DATA_PRODUCT_PARTIAL_UPDATE"]))
+    partial_update_job = alation.data_product.partial_update_data_product(product_id=DATA_PRODUCT_ID, update=partial_update)
+    logging.info(f"Partial update of data product '{DATA_PRODUCT_ID}' version '{partial_update_job.result.version_id}': {partial_update_job.status}")
+
 
 # ================================
 # UPDATE A PUBLISHED DATA PRODUCT

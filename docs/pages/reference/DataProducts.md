@@ -86,6 +86,7 @@ Use `DataMarketplaceSpec` when creating or updating a marketplace.
 | `DataMarketplace` | Marketplace returned by list and get endpoints, and stored in `JobDetails.result` by marketplace updates. |
 | `JobDetails` | Operation status returned by version status updates, marketplace creation and updates, publication, workflow approval, deletion, and permission methods. Version status updates store a `DataProduct` in `result`; marketplace updates store a `DataMarketplace`; workflow approval stores a `DataProductWorkflowRequest`. Marketplace creation stores the API's success message in `msg`. |
 | `DataProductMarketplaceAssociation` | Marketplace association entry attached to a `DataProduct`. |
+| `DataProductVersion` | Updated version returned in `JobDetails.result` by `partial_update_data_product`. Includes display settings and release notes. |
 | `DataProductVersionSummary` | Version summary returned when `group_by_product=True`. |
 
 ### Helper Models
@@ -101,6 +102,8 @@ Use `DataMarketplaceSpec` when creating or updating a marketplace.
 | `DataProductWorkflowRequestParams` | Optional product, marketplace, target, status, creator, and pagination filters for `get_workflow_requests`. |
 | `DataProductWorkflowActionRequest` | Optional approval body with a nullable `comment` string. |
 | `DataProductVersionStatusUpdate` | Request body for `update_data_product_version_status`. |
+| `DataProductVersionPartialUpdate` | Optional fields to send to `partial_update_data_product`. |
+| `DataProductVersionStatus` | Numeric lifecycle status enum used by `DataProductVersionPartialUpdate`. |
 | `DataProductCheck` | Request body for `check_data_product_against_standards`. |
 | `DataProductCheckStandard` | Standard entry used inside `DataProductCheck`. |
 | `DataProductCheckResultItem` | Result row returned by `check_data_product_against_standards`. |
@@ -172,6 +175,7 @@ print(example_yaml)
 get_data_products(query_params: DataProductParams = None) -> list[DataProduct]
 create_data_product(data_product_spec: DataProductSpec | dict | str) -> DataProduct
 update_data_product(data_product_spec: DataProductSpec | dict | str) -> DataProduct
+partial_update_data_product(product_id: str, update: DataProductVersionPartialUpdate) -> JobDetails
 get_data_product(
     data_product_id: str,
     output_format: Literal["dataproduct", "yaml", "json"] = "dataproduct",
@@ -202,6 +206,36 @@ data_product_json = alation.data_product.get_data_product(
 )
 print(data_product_json["product"]["productId"])
 ```
+
+#### Partially update the latest version
+
+Pass the external product ID and the settings you want to send. The SDK omits
+unspecified fields and preserves `False`, empty strings, and explicit `None`
+values. `None` is sent as JSON `null`.
+
+| Fields | Scope |
+|------|------|
+| `status`, `release_notes`, `related_assets_enabled` | The latest version, which can differ from the version listed in a marketplace. |
+| `chat_enabled`, `delivery_systems_enabled` | Every version, including the listed version. `delivery_systems_enabled` controls the visibility of the Get Data button. |
+
+Pass a `DataProductVersionStatus` member when setting `status`. For example,
+`DataProductVersionStatus.READY` sends `1` and `DataProductVersionStatus.DRAFT`
+sends `0`. The API returns the updated `DataProductVersion` in `JobDetails.result`.
+
+```python
+from allie_sdk import DataProductVersionPartialUpdate
+
+job = alation.data_product.partial_update_data_product(
+    product_id="finance:last_quarter_sales",
+    update=DataProductVersionPartialUpdate(
+        related_assets_enabled=False,
+        release_notes="Updated sample queries.",
+    ),
+)
+print(job.result.version_id, job.result.release_notes)
+```
+
+[Alation API reference](https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/data-products/partial_update_data_product.md)
 
 ### Bookmarked Data Products
 

@@ -2,6 +2,7 @@
 import json
 import logging
 from typing import Any, Literal, overload
+from urllib.parse import quote
 from uuid import UUID
 
 import requests
@@ -34,6 +35,8 @@ from ..models.data_product_model import (
     DataProductSearchQuery,
     DataProductSearchResponse,
     DataProductSpec,
+    DataProductVersion,
+    DataProductVersionPartialUpdate,
     DataProductVersionStatusUpdate,
     DataProductWithMarketplaceInfo,
     DataProductWorkflowActionRequest,
@@ -707,6 +710,47 @@ class AlationDataProduct(RequestHandler):
             return JobDetails.from_api_response(mapped_response)
         else:
             return None
+
+    def partial_update_data_product(self, product_id: str, update: DataProductVersionPartialUpdate) -> JobDetails:
+        """Apply specific settings to a data product's latest version.
+
+        Status, release notes, and related asset visibility apply to the latest
+        version. Chat and Get Data button visibility are synced across all versions.
+
+        Args:
+            product_id: External identifier of the data product.
+            update: Fields to include in the PATCH request.
+
+        Returns:
+            JobDetails with the updated DataProductVersion in result.
+
+        Raises:
+            InvalidPostBody: If the identifier or update is missing or a field is invalid.
+            UnsupportedPostBody: If update is not a DataProductVersionPartialUpdate.
+            requests.HTTPError: If the API rejects the request.
+            TypeError: If the API does not return a JSON object.
+
+        Official documentation: https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/data-products/partial_update_data_product.md
+        """
+        self._validate_identifier(product_id, "product_id")
+        if update is None:
+            raise InvalidPostBody("'update' is required for the Data Products request.")
+        validate_rest_payload(payload=[update], expected_types=(DataProductVersionPartialUpdate,))
+        payload = update.generate_api_payload()
+
+        LOGGER.info(f"Partially updating the latest version of data product '{product_id}'.")
+        encoded_product_id = quote(product_id, safe=":")
+        response = self.patch(
+            url=f"/dps/integration/data-products/v1/data-product/{encoded_product_id}/",
+            body=payload,
+        )
+        if not isinstance(response, dict):
+            message = f"Expected a data product version as a JSON object, got {type(response).__name__}."
+            LOGGER.error(message)
+            raise TypeError(message)
+
+        updated_version = DataProductVersion.from_api_response(response)
+        return JobDetails.from_api_response(self._map_request_success_to_job_details(response_data=updated_version))
 
     @overload
     def get_data_product(self, data_product_id: str, output_format: Literal["dataproduct"] = "dataproduct") -> DataProduct:

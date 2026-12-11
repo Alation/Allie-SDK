@@ -23,7 +23,9 @@ fields, samples, access instructions, and metrics.
 Run `python example_data_product.py` from the `examples` directory after selecting
 switches. Every switch is initially `False`. Enable the create, get, and update
 switches together for a lifecycle demonstration, or supply existing object IDs
-when running selected examples. Set `VERSION_STATUS=ready` and enable
+when running selected examples. Enable `PARTIAL_UPDATE_DATA_PRODUCT` and set
+`DATA_PRODUCT_PARTIAL_UPDATE` to a JSON object with the fields you want to send
+to the latest version. Set `VERSION_STATUS=ready` and enable
 `UPDATE_DATA_PRODUCT_VERSION` before publishing a draft version. The bulk example
 uses the `update` list, so it needs an existing publication or the preceding
 `PUBLISH_PRODUCT_TO_MARKETPLACE` example. `BulkPublishInfo` also supports `publish`

@@ -1604,6 +1604,125 @@ product:
         assert request.headers["Content-Type"] == "application/x-yaml; charset=utf-8"
         assert request.text == yaml_payload
 
+    def test_partial_update_data_product(self, requests_mock: Mocker) -> None:
+        """Verify the latest-version PATCH sends only supplied fields and maps the response.
+
+        Args:
+            requests_mock: Fixture intercepting HTTP requests.
+
+        Returns:
+            None. Assertions check the PATCH request and the returned version.
+        """
+        endpoint = requests_mock.patch(
+            "/dps/integration/data-products/v1/data-product/finance:last_quarter_sales/",
+            json={
+                "id": "87738a62-e0c6-4968-85f8-ee51a69bb4ca",
+                "product_id": "finance:last_quarter_sales",
+                "version_id": "2.0.0",
+                "status": 1,
+                "chat_enabled": False,
+                "related_assets_enabled": True,
+                "delivery_systems_enabled": False,
+                "release_notes": None,
+                "spec_json": build_data_product_spec().generate_api_payload(),
+            },
+        )
+
+        job = self.mock_data_product.partial_update_data_product(
+            product_id="finance:last_quarter_sales",
+            update=allie.DataProductVersionPartialUpdate(
+                status=allie.DataProductVersionStatus.READY,
+                chat_enabled=False,
+                delivery_systems_enabled=False,
+                release_notes=None,
+            ),
+        )
+
+        assert endpoint.call_count == 1
+        assert endpoint.last_request.headers["Content-Type"].startswith("application/json")
+        assert endpoint.last_request.json() == {
+            "status": 1,
+            "chat_enabled": False,
+            "delivery_systems_enabled": False,
+            "release_notes": None,
+        }
+        assert job.status == "successful"
+        assert isinstance(job.result, allie.DataProductVersion)
+        assert job.result.product_id == "finance:last_quarter_sales"
+        assert job.result.version_id == "2.0.0"
+        assert job.result.status == 1
+        assert job.result.chat_enabled is False
+        assert job.result.related_assets_enabled is True
+        assert job.result.delivery_systems_enabled is False
+        assert job.result.release_notes is None
+        assert isinstance(job.result.spec_json, DataProductSpec)
+
+    @pytest.mark.parametrize(
+        ("product_id", "update", "error", "message"),
+        [
+            ("", allie.DataProductVersionPartialUpdate(), InvalidPostBody, "'product_id' must be provided"),
+            ("sales", None, InvalidPostBody, "'update' is required"),
+            ("sales", {"chat_enabled": False}, UnsupportedPostBody, "DataProductVersionPartialUpdate"),
+        ],
+    )
+    def test_partial_update_data_product_validates_arguments(
+        self, requests_mock: Mocker, product_id: str, update: Any, error: type[Exception], message: str
+    ) -> None:
+        """Reject missing or unsupported arguments before making a request.
+
+        Args:
+            requests_mock: Fixture intercepting HTTP requests.
+            product_id: Product identifier supplied by the caller.
+            update: Payload supplied by the caller.
+            error: Expected exception class.
+            message: Expected pattern in the error message.
+
+        Returns:
+            None. Assertions check the local error and absence of a request.
+        """
+        with pytest.raises(error, match=message):
+            self.mock_data_product.partial_update_data_product(product_id, update)
+
+        assert not requests_mock.called
+
+    @pytest.mark.parametrize("status_code", [403, 404, 422])
+    def test_partial_update_data_product_raises_http_error(self, requests_mock: Mocker, status_code: int) -> None:
+        """Propagate a PATCH error for an external ID requiring URL encoding.
+
+        Args:
+            requests_mock: Fixture intercepting HTTP requests.
+            status_code: Error status returned by Alation.
+
+        Returns:
+            None. The assertion checks the error status seen by the caller.
+        """
+        requests_mock.patch(
+            "/dps/integration/data-products/v1/data-product/finance:sales%2Fnorth%3Fdraft/",
+            json={"detail": "Update rejected."},
+            status_code=status_code,
+        )
+
+        with pytest.raises(requests.HTTPError) as error:
+            self.mock_data_product.partial_update_data_product(
+                "finance:sales/north?draft", allie.DataProductVersionPartialUpdate(related_assets_enabled=False)
+            )
+
+        assert error.value.response.status_code == status_code
+
+    def test_partial_update_data_product_rejects_non_object_response(self, requests_mock: Mocker) -> None:
+        """Reject a successful HTTP response with a body that is not a product version object.
+
+        Args:
+            requests_mock: Fixture intercepting HTTP requests.
+
+        Returns:
+            None. The assertion checks the response shape error.
+        """
+        requests_mock.patch("/dps/integration/data-products/v1/data-product/sales/", json=[])
+
+        with pytest.raises(TypeError, match="Expected a data product version as a JSON object"):
+            self.mock_data_product.partial_update_data_product("sales", allie.DataProductVersionPartialUpdate(release_notes="Updated notes"))
+
     @pytest.mark.parametrize(("product_status", "status_code"), [("ready", 201), ("draft", 200)])
     def test_update_data_product_version_status(self, requests_mock: Mocker, product_status: str, status_code: int) -> None:
         """Verify version status updates return a job containing the typed product.
