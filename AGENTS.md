@@ -33,7 +33,7 @@ uv sync
 - use f-strings not old-fashioned string variable substitutions
 - The result of a POST, PUT or PATCH method should be of type `JobDetails` (or inherit from it). Any content from the response should be mapped to `JobDetails.result`.
 - When creating the examples:
-  - add switches for each example which can be configured in `config.ini` (and mirror this in `config.ini.sample`).  Existing example that you can use as a reference: `example_data_product.py`.
+  - Add switches for each example in `examples/config.sample.ini` and mirror them in `examples/config.ini`. Keep credentials in the Git-ignored `examples/config.ini`. See `example_data_product.py` for an example.
   - if possible, create the examples in such a way that tehy go through the whole life cycle: So you utilise first the post method, then get, then put and finally delete.
 
 # Code Standards

@@ -1,6 +1,7 @@
 # Initial Setup
 
-Rename config.ini.sample to config.ini and adjust the settings.
+Copy `config.sample.ini` to `config.ini` and enter credentials in `config.ini`.
+Git ignores `config.ini`.
 
 Adjust the config settings in each example file. Each file will list any prerequisites that are required for running the code - these are listed at the beginning of the file.
 
@@ -12,7 +13,7 @@ individual and bulk publishing, search, standards checks, product-specific and
 cross-product reports, and permissions.
 
 Copy the `[data_product]` and `[data_product_examples]` sections from
-`config.ini.sample` into your `config.ini`, alongside your existing `[api]`
+`config.sample.ini` into your `config.ini`, alongside your existing `[api]`
 credentials. All inputs and switches for this example are configured there.
 `PRODUCT_DEFINITION`, `MARKETPLACE_DEFINITION`, and `CHECK_STANDARDS` contain JSON;
 keep continuation lines indented. Product/version/marketplace IDs come from the

@@ -8,7 +8,7 @@ Configure ``config.ini`` before running this file from the examples directory:
   marketplace listing filters, approval request ID and comment, and permission subject.
 - ``[data_product_examples]``: switches selecting the examples to run.
 
-All switches in config.ini.sample are disabled initially. Enable create switches
+All switches in config.sample.ini are disabled initially. Enable create switches
 for new objects, or supply existing IDs for individual get/update examples.
 Publishing and bulk updating require a ready product version. Permission
 examples require an existing test user or group with the configured subject ID.

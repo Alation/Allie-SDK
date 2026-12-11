@@ -699,7 +699,7 @@ products. Set `REVIEWS_ITEMS_LIMIT` and `REVIEWS_INCLUDE_CONTRACT_ALERTS` in
 
 Enable `LIST_WORKFLOW_REQUESTS` in `[data_product_examples]` of `examples/config.ini`
 and configure the `WORKFLOW_*` filters in `[data_product]`. Defaults and available
-switches are listed in `examples/config.ini.sample`.
+switches are listed in `examples/config.sample.ini`.
 
 Enable `APPROVE_WORKFLOW_REQUEST` and set `WORKFLOW_REQUEST_ID` in `[data_product]`
 to run the approval example. Set `WORKFLOW_APPROVAL_COMMENT` to attach a comment,
