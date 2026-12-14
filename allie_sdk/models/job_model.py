@@ -14,6 +14,8 @@ from .alation_ai_data_product_model import (
 from .data_product_model import (
     DataMarketplace,
     DataProduct,
+    DataProductNotification,
+    DataProductNotificationSettings,
     DataProductDriftCheckResponse,
     DataProductPublicationResponse,
     DataProductSyncConfigResponse,
@@ -49,7 +51,9 @@ class JobDetails(BaseClass):
     status: Literal["successful", "partially_successful", "failed"]
     msg: str = field(default = None)
     result: (
-        str | dict | list | DataMarketplace | DataProduct | DataProductDriftCheckResponse | DataProductPublicationResponse | DataProductSyncConfigResponse | DataProductWorkflowRequest
+        str | dict | list | DataMarketplace | DataProduct | DataProductDriftCheckResponse | DataProductPublicationResponse 
+        | DataProductNotification | DataProductNotificationSettings
+        | DataProductSyncConfigResponse | DataProductWorkflowRequest
         | AlationAIDataProductTask | AlationAIGenerateRelationshipsResponse | AlationAIReviseDataProductResponse
     ) = field(default = None)
 

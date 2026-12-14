@@ -26,6 +26,12 @@ from ..models.data_product_model import (
     DataProductActiveDraftsResponse,
     DataProductCheck,
     DataProductCheckResultItem,
+    DataProductNotification,
+    DataProductNotificationCreate,
+    DataProductNotificationParams,
+    DataProductNotificationSettings,
+    DataProductNotificationSettingsUpdate,
+    DataProductNotificationsResponse,
     DataProductDriftCheckResponse,
     DataProductParams,
     DataProductPermission,
@@ -226,8 +232,9 @@ class AlationDataProduct(RequestHandler):
             | DataProductParams
             | DataMarketplaceParams
             | PublishedDataProductParams
-            | DataProductRelatedFeedsParams
             | DataProductReviewsParams
+            | DataProductNotificationParams
+            | DataProductRelatedFeedsParams
             | None
         ),
     ) -> bool:
@@ -647,6 +654,251 @@ class AlationDataProduct(RequestHandler):
             raise ValueError(f"Invalid product reviews response: {error}") from error
         return reviews
 
+    @staticmethod
+    def _notification_path(product_id: str, resource: Literal["notifications", "notification-settings"]) -> str:
+        """Build the path for a data product notification resource.
+
+        Args:
+            product_id: External identifier of the data product.
+            resource: Notification resource to request.
+
+        Returns:
+            Resource path with the product ID encoded as one path segment.
+
+        Raises:
+            InvalidPostBody: If the product identifier is missing or invalid.
+        """
+        if not isinstance(product_id, str) or not product_id.strip():
+            message = "'product_id' must be a non-empty external data product identifier."
+            LOGGER.error(message)
+            raise InvalidPostBody(message)
+        encoded_product_id = quote(product_id, safe=":")
+        return f"/dps/integration/data-products/v1/data-product/{encoded_product_id}/{resource}"
+
+    def create_data_product_notification(
+        self,
+        product_id: str,
+        notification: DataProductNotificationCreate,
+    ) -> JobDetails:
+        """Create a manual notification for a data product.
+
+        Args:
+            product_id: External identifier of the data product.
+            notification: Title, optional body, visibility, urgency, email
+                override, and lifecycle status of the notification.
+
+        Returns:
+            Successful JobDetails with a DataProductNotification in result.
+
+        Raises:
+            InvalidPostBody: If the product identifier or notification fields are invalid.
+            UnsupportedPostBody: If notification is not a DataProductNotificationCreate.
+            ValueError: If Alation returns a malformed notification.
+            requests.HTTPError: If the creation request fails.
+
+        Official documentation: https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/data-products/create_notification.md
+        """
+        url = self._notification_path(product_id, "notifications")
+        validate_rest_payload(payload=[notification], expected_types=(DataProductNotificationCreate,))
+        body = notification.generate_api_payload()
+
+        LOGGER.info(f"Creating a manual notification for data product {product_id!r}.")
+        response = self.post(url=url, body=body)
+        try:
+            if not isinstance(response, dict):
+                raise ValueError("Expected a JSON object.")
+            created_notification = DataProductNotification.from_api_response(response)
+        except (TypeError, ValueError) as error:
+            LOGGER.error(f"Invalid created data product notification response: {error}")
+            raise ValueError(f"Invalid created data product notification response: {error}") from error
+
+        return JobDetails.from_api_response(self._map_request_success_to_job_details(response_data=created_notification))
+
+    def get_data_product_notifications(
+        self,
+        product_id: str,
+        query_params: DataProductNotificationParams | None = None,
+    ) -> DataProductNotificationsResponse:
+        """List notifications for a data product with optional consumer read state.
+
+        Fetch all matching pages by offset unless limit or offset is explicitly set.
+
+        Args:
+            product_id: External identifier of the data product.
+            query_params: Optional visibility, entry type, status, read state, and
+                pagination bounds.
+
+        Returns:
+            Notifications and the API's total and unread counts. Automatic
+            pagination retains the counts from the first page.
+
+        Raises:
+            InvalidPostBody: If the product identifier is missing or invalid.
+            UnsupportedQueryParams: If query_params has the wrong model type.
+            ValueError: If parameters or a response are invalid, or pagination
+                returns an empty page before reaching the total.
+            requests.HTTPError: If any page request fails.
+
+        Official documentation: https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/data-products/list_notifications.md
+        """
+        url = self._notification_path(product_id, "notifications")
+        if query_params is not None and not isinstance(query_params, DataProductNotificationParams):
+            message = "'query_params' must be a DataProductNotificationParams instance or None."
+            LOGGER.error(message)
+            raise UnsupportedQueryParams(message)
+
+        params = query_params.generate_params_dict() if query_params is not None else {}
+        paginate = self._paginate_when_unbounded(query_params)
+        if paginate:
+            params["limit"] = min(self.page_size, 500)
+
+        LOGGER.info("Fetching notifications for data product %r.", product_id)
+        notifications: DataProductNotificationsResponse | None = None
+        while True:
+            response = self.get(url=url, query_params=params, pagination=False)
+            try:
+                if not isinstance(response, dict):
+                    raise ValueError("Expected a JSON object.")
+                page = DataProductNotificationsResponse.from_api_response(response)
+            except (TypeError, ValueError) as error:
+                LOGGER.error("Invalid data product notifications response: %s", error)
+                raise ValueError(f"Invalid data product notifications response: {error}") from error
+
+            if notifications is None:
+                notifications = page
+            else:
+                notifications.data.extend(page.data)
+            if not paginate or len(notifications.data) >= notifications.total:
+                return notifications
+            if not page.data:
+                message = "Notification pagination returned an empty page before reaching 'total'."
+                LOGGER.error(message)
+                raise ValueError(message)
+
+            params["offset"] = len(notifications.data)
+            LOGGER.debug("Fetching more data product notifications at offset %s.", params["offset"])
+
+    def delete_data_product_notification(
+        self,
+        product_id: str,
+        notification_id: str,
+        permanent: bool = False,
+    ) -> JobDetails:
+        """Mark a data product notification as removed or permanently delete it.
+
+        Args:
+            product_id: External identifier of the data product.
+            notification_id: Notification UUID returned as DataProductNotification.id.
+            permanent: Permanently delete an already-removed notification when True.
+                Defaults to False, which sets the notification status to removed.
+
+        Returns:
+            Successful JobDetails with result set to None for the empty response.
+
+        Raises:
+            InvalidPostBody: If the product identifier or notification UUID is invalid.
+            ValueError: If permanent is not a boolean.
+            requests.HTTPError: If the deletion request fails.
+
+        Official documentation: https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/data-products/delete_notification.md
+        """
+        url = self._notification_path(product_id, "notifications")
+        try:
+            notification_uuid = UUID(notification_id)
+        except (AttributeError, TypeError, ValueError) as error:
+            message = "'notification_id' must be a valid notification UUID string."
+            LOGGER.error(message)
+            raise InvalidPostBody(message) from error
+
+        if not isinstance(permanent, bool):
+            message = "'permanent' must be a boolean."
+            LOGGER.error(message)
+            raise ValueError(message)
+
+        LOGGER.info(f"Deleting notification {notification_uuid} for data product {product_id!r} (permanent={permanent}).")
+        response = self.delete(url=f"{url}/{notification_uuid}", query_params={"permanent": "true"} if permanent else None)
+        if not isinstance(response, dict):
+            message = "Expected a job details dictionary from the delete request handler."
+            LOGGER.error(message)
+            raise TypeError(message)
+        if response.get("result") == "":
+            response["result"] = None
+        return JobDetails.from_api_response(response)
+
+    @staticmethod
+    def _parse_notification_settings_response(response: object) -> DataProductNotificationSettings:
+        """Parse the response shared by the get and update notification settings endpoints.
+
+        Args:
+            response: Decoded response from Alation.
+
+        Returns:
+            Notification settings with all four boolean fields.
+
+        Raises:
+            ValueError: If the response does not contain valid notification settings.
+        """
+        try:
+            if not isinstance(response, dict):
+                raise ValueError("Expected a JSON object.")
+            return DataProductNotificationSettings.from_api_response(response)
+        except (TypeError, ValueError) as error:
+            message = f"Invalid data product notification settings response: {error}"
+            LOGGER.error(message)
+            raise ValueError(message) from error
+
+    def get_data_product_notification_settings(self, product_id: str) -> DataProductNotificationSettings:
+        """Get notification and email settings for a data product you can view.
+
+        Args:
+            product_id: External identifier of the data product.
+
+        Returns:
+            DataProductNotificationSettings: Automatic email and event-specific settings.
+
+        Raises:
+            InvalidPostBody: If the product identifier is missing or invalid.
+            ValueError: If Alation returns malformed notification settings.
+            requests.HTTPError: If the request fails.
+
+        Official documentation: https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/data-products/get_notification_settings.md
+        """
+        url = self._notification_path(product_id, "notification-settings")
+        LOGGER.info(f"Fetching notification settings for data product {product_id!r}.")
+        return self._parse_notification_settings_response(self.get(url=url, pagination=False))
+
+    def update_data_product_notification_settings(
+        self,
+        product_id: str,
+        settings: DataProductNotificationSettingsUpdate,
+    ) -> JobDetails:
+        """Update selected notification and email settings for a data product.
+
+        Requires update permission on the data product.
+
+        Args:
+            product_id: External identifier of the data product.
+            settings: Boolean settings to change. Fields set to None are omitted.
+
+        Returns:
+            Successful JobDetails with the complete DataProductNotificationSettings in result.
+
+        Raises:
+            InvalidPostBody: If the product identifier or a setting is invalid.
+            UnsupportedPostBody: If settings is not a DataProductNotificationSettingsUpdate.
+            ValueError: If Alation returns malformed notification settings.
+            requests.HTTPError: If the update request fails.
+
+        Official documentation: https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/data-products/update_notification_settings.md
+        """
+        url = self._notification_path(product_id, "notification-settings")
+        validate_rest_payload(payload=[settings], expected_types=(DataProductNotificationSettingsUpdate,))
+        body = settings.generate_api_payload()
+
+        LOGGER.info(f"Updating notification settings for data product {product_id!r}.")
+        response = self.patch(url=url, body=body)
+        updated_settings = self._parse_notification_settings_response(response)
+        return JobDetails.from_api_response(self._map_request_success_to_job_details(response_data=updated_settings))
     def get_related_feeds(
         self,
         external_product_id: str,

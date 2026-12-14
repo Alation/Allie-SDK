@@ -17,6 +17,7 @@ The Data Products methods use the `/dps/integration/data-products/v1/` API names
 - Data product bookmark listing and removal
 - Bookmarking and listing bookmarked data products
 - Bookmarked data product listing
+- Manual notification creation, notification listing and deletion, and notification settings
 - Active-draft candidates for a data product
 - Feeds linked to a data product
 - Data product version management
@@ -75,6 +76,9 @@ Use `DataMarketplaceSpec` when creating or updating a marketplace.
 | `DataProductActiveDraftsResponse` | Marketplace scope, resolved version ID, and ordered list of active-draft candidates. |
 | `BookmarkedDataProductsResponse` | Bookmarked product versions, total count, and page links. |
 | `BookmarkedDataProduct` | A `DataProduct` with the current user's bookmark details, tenant-wide bookmark count, and optional pending review count. |
+| `DataProductNotificationsResponse` | Data product notifications, total matching count, and optional unread count. |
+| `DataProductNotification` | Notification entry returned in list results and in `JobDetails.result` after creation. It includes content, visibility, read state, email delivery fields, and timestamps. |
+| `DataProductNotificationSettings` | Complete notification and email settings returned by the get method and in `JobDetails.result` after an update. |
 | `DataProductRelatedFeedsResponse` | Linked feeds, total match count, and page links. |
 | `DataProductRelatedFeed` | Feed metadata, visibility, schedule, creator, pages, latest chart, linked objects, and caller permissions. |
 | `DataProductFeedScheduleOwner` | User whose data-source credentials are used by a feed's schedule, with the schedule's start time. |
@@ -110,6 +114,9 @@ Use `DataMarketplaceSpec` when creating or updating a marketplace.
 |------|------|
 | `DataProductParams` | Optional query parameters for `get_data_products`. |
 | `BookmarkedDataProductParams` | Optional marketplace context, pagination, and pending review flag for `get_bookmarked_data_products`. |
+| `DataProductNotificationCreate` | Request body for `create_data_product_notification`. |
+| `DataProductNotificationParams` | Optional visibility, entry type, status, read state, and pagination for `get_data_product_notifications`. |
+| `DataProductNotificationSettingsUpdate` | Optional boolean settings for `update_data_product_notification_settings`. |
 | `DataProductRelatedFeedsParams` | Optional page bounds for `get_related_feeds`. |
 | `DataProductReviewsParams` | Optional product pagination, per-product item limit, and contract alert filter for `get_data_product_reviews`. |
 | `DataMarketplaceParams` | Optional query parameters for `get_data_marketplaces` and `get_data_marketplace`. |
@@ -318,6 +325,170 @@ for product in page.results:
     print(product.product_id, product.version_id, product.bookmarked_at, product.bookmark_count)
 ```
 
+### Data Product Notifications
+
+#### Create a Manual Notification
+
+```python
+create_data_product_notification(
+    product_id: str,
+    notification: DataProductNotificationCreate,
+) -> JobDetails
+```
+
+Creates a manual notification for an external data product ID using
+`POST /dps/integration/data-products/v1/data-product/{external_product_id}/notifications`.
+[Official Alation endpoint documentation](https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/data-products/create_notification.md)
+
+| Request field | Meaning |
+|---------------|---------|
+| `title` | Required string of at most 200 characters. |
+| `body` | Optional notification text. |
+| `visibility` | `consumer`, `internal`, or `all` (default). |
+| `urgent` | Marks the notification as urgent. Defaults to `False`. Urgent notifications trigger email subject to visibility and admin settings. |
+| `send_email` | `True` or `False` overrides automatic email delivery. `None` (default) uses Alation's automatic behavior. |
+| `status` | `draft` or `active` (default). |
+
+On HTTP `201`, `JobDetails.status` is `"successful"` and `JobDetails.result`
+contains the created `DataProductNotification`, including its ID, status, and
+timestamps. Invalid request fields raise `InvalidPostBody`, and Alation HTTP
+errors propagate as `requests.HTTPError`.
+
+```python
+from allie_sdk import DataProductNotificationCreate
+
+job = alation.data_product.create_data_product_notification(
+    product_id="finance:last-quarter-sales",
+    notification=DataProductNotificationCreate(
+        title="Upcoming sales data maintenance",
+        body="Sales refreshes will pause during the maintenance window.",
+        visibility="internal",
+        send_email=False,
+        status="draft",
+    ),
+)
+print(job.result.id, job.result.status)
+```
+
+#### List Notifications
+
+```python
+get_data_product_notifications(
+    product_id: str,
+    query_params: DataProductNotificationParams | None = None,
+) -> DataProductNotificationsResponse
+```
+
+Lists notifications for an external data product ID using
+`GET /dps/integration/data-products/v1/data-product/{external_product_id}/notifications`.
+[Official Alation endpoint documentation](https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/data-products/list_notifications.md)
+
+| Parameter | Meaning |
+|-----------|---------|
+| `visibility` | `consumer`, `internal`, or `all`. Omitting it or passing `internal` selects the editor view for callers with product update permission. Other callers get the consumer view. |
+| `entry_type` | Notification event type, such as `version_published`, `manual`, or `listing_resumed`. The official endpoint documentation lists all supported values. |
+| `status` | `draft`, `active`, `removed`, or `all`. |
+| `read` | `True` for read notifications or `False` for unread notifications. Applies in the consumer view. |
+| `limit` | Notifications per page, from 1 to 500. The API default for a single page is 50. |
+| `offset` | Number of notifications to skip, starting at 0. |
+
+Omit both `limit` and `offset` to fetch all matching pages. The SDK advances
+`offset` by the number of notifications returned and retains the first page's
+counts. Set either bound to fetch a single page.
+
+`data` contains typed notifications in API order. `total` counts matching
+notifications before pagination. `unread_count` is `None` when Alation does not
+report an unread count. Notification timestamps are returned as `datetime`
+values, and `email_sent_at` can be `None`.
+
+```python
+from allie_sdk import DataProductNotificationParams
+
+page = alation.data_product.get_data_product_notifications(
+    product_id="finance:last-quarter-sales",
+    query_params=DataProductNotificationParams(visibility="consumer", read=False, limit=25, offset=0),
+)
+for notification in page.data:
+    print(notification.ts_created, notification.title)
+```
+
+#### Delete a Notification
+
+```python
+delete_data_product_notification(
+    product_id: str,
+    notification_id: str,
+    permanent: bool = False,
+) -> JobDetails
+```
+
+Deletes a notification using
+`DELETE /dps/integration/data-products/v1/data-product/{product_id}/notifications/{notification_id}`.
+Pass the external product ID and the UUID from `DataProductNotification.id`.
+The default sets the notification status to `removed`. Set `permanent=True`
+to permanently delete an already-removed notification.
+
+Both modes return HTTP 204 on success. The SDK returns a successful `JobDetails`
+with `result` set to `None`. [Official Alation endpoint documentation](https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/data-products/delete_notification.md)
+
+```python
+product_id = "finance:last-quarter-sales"
+notification_id = "4459bebd-7f92-443d-b216-289148606301"
+
+alation.data_product.delete_data_product_notification(product_id, notification_id)
+
+# Optional permanent deletion after the notification is removed.
+alation.data_product.delete_data_product_notification(product_id, notification_id, permanent=True)
+```
+
+#### Get Notification Settings
+
+```python
+get_data_product_notification_settings(product_id: str) -> DataProductNotificationSettings
+```
+
+Retrieves notification and email settings for an external data product ID using
+`GET /dps/integration/data-products/v1/data-product/{product_id}/notification-settings`.
+The caller needs `view` permission on the data product.
+[Official Alation endpoint documentation](https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/data-products/get_notification_settings.md)
+
+| Boolean field | Meaning |
+|---------------|---------|
+| `auto_email_enabled` | Enables automatic notification emails for the product. |
+| `email_on_drift` | Enables email notifications for drift events. |
+| `email_on_version` | Enables email notifications for version events. |
+| `email_on_status_change` | Enables email notifications for status changes. |
+
+```python
+settings = alation.data_product.get_data_product_notification_settings(product_id="finance:last-quarter-sales")
+print(settings.auto_email_enabled, settings.email_on_drift)
+```
+
+#### Update Notification Settings
+
+```python
+update_data_product_notification_settings(
+    product_id: str,
+    settings: DataProductNotificationSettingsUpdate,
+) -> JobDetails
+```
+
+Updates notification and email settings for an external data product ID using
+`PATCH /dps/integration/data-products/v1/data-product/{product_id}/notification-settings`.
+The caller needs `update` permission on the data product. Each of the four fields
+in the settings table above accepts `True` or `False`. Fields set to `None` are
+omitted from the request. `JobDetails.result` contains all four settings as a
+`DataProductNotificationSettings` instance.
+[Official Alation endpoint documentation](https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/data-products/update_notification_settings.md)
+
+```python
+from allie_sdk import DataProductNotificationSettingsUpdate
+
+job = alation.data_product.update_data_product_notification_settings(
+    product_id="finance:last-quarter-sales",
+    settings=DataProductNotificationSettingsUpdate(email_on_version=False),
+)
+print(job.status, job.result)
 #### Remove a Bookmark
 
 ```python
@@ -849,6 +1020,33 @@ Enable `LIST_BOOKMARKED_DATA_PRODUCTS` in `[data_product_examples]` of
 Use `BOOKMARKS_MARKETPLACE_ID` and `BOOKMARKS_SHOW_PENDING_REVIEWS` in
 `[data_product]` to request marketplace context and pending review counts.
 
+Enable `LIST_DATA_PRODUCT_NOTIFICATIONS` in `[data_product_examples]` of
+`examples/config.ini` to list notifications for `DATA_PRODUCT_ID`. Use the
+`NOTIFICATIONS_*` settings in `[data_product]` to choose filters and page bounds.
+
+Enable `CREATE_DATA_PRODUCT_NOTIFICATION` in `[data_product_examples]` of
+`examples/config.ini` to create a manual notification for `DATA_PRODUCT_ID`.
+Use the `NOTIFICATION_*` settings in `[data_product]` to configure the request.
+The sample creates an internal draft with email disabled. To list that draft
+after creation, also enable `LIST_DATA_PRODUCT_NOTIFICATIONS` and set
+`NOTIFICATIONS_VISIBILITY=internal`, `NOTIFICATIONS_ENTRY_TYPE=manual`, and
+`NOTIFICATIONS_STATUS=draft`.
+
+Enable `DELETE_DATA_PRODUCT_NOTIFICATION` in `[data_product_examples]` of
+`examples/config.ini` to mark a notification as removed. Enable
+`PERMANENTLY_DELETE_DATA_PRODUCT_NOTIFICATION` to permanently delete a removed
+notification. Both switches use `NOTIFICATION_ID` from `[data_product]` unless
+the same run creates a notification, in which case they use its ID. When both
+switches are enabled, the example marks the notification as removed first.
+
+Enable `FETCH_DATA_PRODUCT_NOTIFICATION_SETTINGS` in `[data_product_examples]` of
+`examples/config.ini` to fetch the email settings for `DATA_PRODUCT_ID`.
+
+Enable `UPDATE_DATA_PRODUCT_NOTIFICATION_SETTINGS` in the same section to update
+the settings for `DATA_PRODUCT_ID`. Set the desired `NOTIFICATION_SETTINGS_*`
+values in `[data_product]` and leave unused fields blank. The sample disables version
+emails. When both switches are enabled, the example fetches the current settings
+before applying the update.
 Enable `UNBOOKMARK_DATA_PRODUCT` in `[data_product_examples]` to remove the
 authenticated user's bookmark for the product specified by `DATA_PRODUCT_ID`
 in `[data_product]`.
@@ -898,6 +1096,21 @@ For invalid bookmark identifier validation, see
 For invalid bookmark page size validation, see
 `/example_errors/data_product/get_bookmarked_data_products_invalid_limit.py`
 and enable `LIST_BOOKMARKED_DATA_PRODUCTS_INVALID_LIMIT` in `example_errors/config.ini`.
+For invalid notification page size validation, see
+`/example_errors/data_product/get_data_product_notifications_invalid_limit.py`
+and enable `LIST_DATA_PRODUCT_NOTIFICATIONS_INVALID_LIMIT` in `example_errors/config.ini`.
+For manual notification title validation, see
+`/example_errors/data_product/create_data_product_notification_invalid_title.py`
+and enable `CREATE_DATA_PRODUCT_NOTIFICATION_INVALID_TITLE` in `example_errors/config.ini`.
+For notification UUID validation before deletion, see
+`/example_errors/data_product/delete_data_product_notification_invalid_id.py`
+and enable `DELETE_DATA_PRODUCT_NOTIFICATION_INVALID_ID` in `example_errors/config.ini`.
+For blank product ID validation when fetching notification settings, see
+`/example_errors/data_product/get_data_product_notification_settings_invalid_id.py`
+and enable `FETCH_DATA_PRODUCT_NOTIFICATION_SETTINGS_INVALID_ID` in `example_errors/config.ini`.
+For invalid notification setting value validation, see
+`/example_errors/data_product/update_data_product_notification_settings_invalid_value.py`
+and enable `UPDATE_DATA_PRODUCT_NOTIFICATION_SETTINGS_INVALID_VALUE` in `example_errors/config.ini`.
 For a missing product ID, see `/example_errors/data_product/unbookmark_data_product_missing_id.py`
 and enable `UNBOOKMARK_DATA_PRODUCT_MISSING_ID` in `example_errors/config.ini`.
 For an empty active-draft product ID, see
