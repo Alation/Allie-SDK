@@ -20,6 +20,7 @@ The Data Products methods use the `/dps/integration/data-products/v1/` API names
 - Active-draft candidates for a data product
 - Feeds linked to a data product
 - Data product version management
+- Data product sync configuration
 - On-demand drift checks for data product versions
 - Marketplace CRUD
 - Publishing
@@ -70,6 +71,7 @@ Use `DataMarketplaceSpec` when creating or updating a marketplace.
 | Model | Purpose |
 |------|------|
 | `DataProduct` | Data product returned by list, get, create, update, and version endpoints. |
+| `DataProductSyncConfigResponse` | Current sync and export settings returned in `JobDetails.result` after a sync configuration update. |
 | `DataProductActiveDraftsResponse` | Marketplace scope, resolved version ID, and ordered list of active-draft candidates. |
 | `BookmarkedDataProductsResponse` | Bookmarked product versions, total count, and page links. |
 | `BookmarkedDataProduct` | A `DataProduct` with the current user's bookmark details, tenant-wide bookmark count, and optional pending review count. |
@@ -115,6 +117,7 @@ Use `DataMarketplaceSpec` when creating or updating a marketplace.
 | `DataProductPublishParams` | Optional `version` query parameter for publish/update-published calls. |
 | `DataProductWorkflowRequestParams` | Optional product, marketplace, target, status, creator, and pagination filters for `get_workflow_requests`. |
 | `DataProductWorkflowActionRequest` | Optional approval body with a nullable `comment` string. |
+| `DataProductSyncConfigUpdate` | Request body for updating automatic sync and export settings. |
 | `DataProductVersionStatusUpdate` | Request body for `update_data_product_version_status`. |
 | `DataProductCheck` | Request body for `check_data_product_against_standards`. |
 | `DataProductCheckStandard` | Standard entry used inside `DataProductCheck`. |
@@ -216,6 +219,41 @@ data_product_json = alation.data_product.get_data_product(
     output_format="json",
 )
 print(data_product_json["product"]["productId"])
+```
+
+### Update Data Product Sync Configuration
+
+```python
+update_data_product_sync_config(
+    product_id: str,
+    sync_config: DataProductSyncConfigUpdate,
+) -> JobDetails
+```
+
+Pass the product's external ID to update its settings using
+`PATCH /dps/integration/data-products/v1/data-product/{external_product_id}/sync-config`.
+[Official Alation endpoint documentation](https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/data-products/update_sync_config.md)
+
+| Setting | Meaning |
+|---------|---------|
+| `auto_sync_on_mde` | Sync from the source system when metadata extraction (MDE) runs. |
+| `auto_export_on_publish` | Export to the target system when a listing is approved. |
+
+Pass `True` to enable a setting or `False` to disable it. Leave a setting out
+to omit it from the PATCH body. An explicit `None` sends JSON `null`.
+
+The returned `JobDetails.result` is a `DataProductSyncConfigResponse` with
+the current boolean values for both settings. A malformed success response
+raises `ValueError`. API errors raise `requests.HTTPError`.
+
+```python
+from allie_sdk import DataProductSyncConfigUpdate
+
+job = alation.data_product.update_data_product_sync_config(
+    product_id="finance:last_quarter_sales",
+    sync_config=DataProductSyncConfigUpdate(auto_sync_on_mde=False),
+)
+print(job.result)
 ```
 
 ### Bookmarked Data Products
@@ -798,6 +836,9 @@ Enable `DOWNLOAD_SPEC` in the same section to save the selected schema to
 Enable `FETCH_EXAMPLE` in `[data_product_examples]` of `examples/config.ini` and set
 `EXAMPLE_ITEM_TYPE` in `[data_product]` to print a product or marketplace example.
 
+Enable `UPDATE_DATA_PRODUCT_SYNC_CONFIG` in `[data_product_examples]` of
+`examples/config.ini`. Set `DATA_PRODUCT_ID`, `AUTO_SYNC_ON_MDE`, and
+`AUTO_EXPORT_ON_PUBLISH` in `[data_product]` to choose the product and settings.
 Enable `BOOKMARK_DATA_PRODUCT` in `[data_product_examples]` of
 `examples/config.ini` and set `DATA_PRODUCT_ID` in `[data_product]` to bookmark
 a product. Enable `LIST_BOOKMARKED_DATA_PRODUCTS` in the same run to see the
@@ -873,3 +914,6 @@ and enable `LIST_WORKFLOW_REQUESTS_INVALID_STATUS` in `example_errors/config.ini
 For invalid approval comment validation, see
 `/example_errors/data_product/approve_workflow_request_invalid_comment.py`
 and enable `APPROVE_WORKFLOW_REQUEST_INVALID_COMMENT` in `example_errors/config.ini`.
+For invalid sync setting validation, see
+`/example_errors/data_product/update_data_product_sync_config_invalid_value.py`
+and enable `UPDATE_DATA_PRODUCT_SYNC_CONFIG_INVALID_VALUE` in `example_errors/config.ini`.

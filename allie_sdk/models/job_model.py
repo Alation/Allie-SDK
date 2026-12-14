@@ -11,8 +11,14 @@ from .alation_ai_data_product_model import (
     AlationAIGenerateRelationshipsResponse,
     AlationAIReviseDataProductResponse,
 )
-from .data_product_model import DataMarketplace, DataProduct, DataProductDriftCheckResponse, DataProductPublicationResponse, DataProductWorkflowRequest
-
+from .data_product_model import (
+    DataMarketplace,
+    DataProduct,
+    DataProductDriftCheckResponse,
+    DataProductPublicationResponse,
+    DataProductSyncConfigResponse,
+    DataProductWorkflowRequest,
+)
 
 @dataclass
 class AsyncJobDetails(BaseClass):
@@ -43,7 +49,7 @@ class JobDetails(BaseClass):
     status: Literal["successful", "partially_successful", "failed"]
     msg: str = field(default = None)
     result: (
-        str | dict | list | DataMarketplace | DataProduct | DataProductDriftCheckResponse | DataProductPublicationResponse | DataProductWorkflowRequest
+        str | dict | list | DataMarketplace | DataProduct | DataProductDriftCheckResponse | DataProductPublicationResponse | DataProductSyncConfigResponse | DataProductWorkflowRequest
         | AlationAIDataProductTask | AlationAIGenerateRelationshipsResponse | AlationAIReviseDataProductResponse
     ) = field(default = None)
 

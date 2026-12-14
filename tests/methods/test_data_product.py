@@ -32,6 +32,7 @@ from allie_sdk.models.data_product_model import (
     DataProductSearchQuery,
     DataProductSpec,
     DataProductSpecDefinition,
+    DataProductSyncConfigUpdate,
     DataProductVersionStatusUpdate,
     DataProductWorkflowActionRequest,
     DataProductWorkflowFeedSummary,
@@ -41,6 +42,7 @@ from allie_sdk.models.data_product_model import (
 )
 from allie_sdk.models.job_model import JobDetails
 
+DATA_PRODUCT_PATH = "/dps/integration/data-products/v1/data-product"
 PRODUCT_REVIEWS_PATH = "/dps/integration/data-products/v1/data-product/review"
 BOOKMARKS_PATH = "/dps/integration/data-products/v1/data-product/bookmarks/"
 ACTIVE_DRAFTS_PATH = "/dps/integration/data-products/v1/data-product/last-quarter-sales/active-drafts/"
@@ -136,6 +138,116 @@ class TestDataProductMethods:
             session=requests.session(),
             host="https://test.com",
         )
+
+    @pytest.mark.parametrize(
+        ("product_id", "path_id", "settings"),
+        [
+            ("finance:sales", "finance:sales", {"auto_sync_on_mde": False}),
+            ("finance:sales #1?", "finance:sales%20%231%3F", {"auto_export_on_publish": None}),
+        ],
+    )
+    def test_update_data_product_sync_config(self, requests_mock: Mocker, product_id: str, path_id: str, settings: dict[str, Any]) -> None:
+        """PATCH the exact endpoint and return both updated settings in the job.
+
+        Args:
+            requests_mock (Mocker): Fixture intercepting HTTP requests.
+            product_id (str): External product identifier.
+            path_id (str): Expected identifier in the request path.
+            settings (dict[str, Any]): Settings to send in the update.
+
+        Returns:
+            None: Assertions verify the request and mapped result.
+        """
+        url = f"https://test.com{DATA_PRODUCT_PATH}/{path_id}/sync-config"
+        response = {"auto_sync_on_mde": False, "auto_export_on_publish": True}
+        requests_mock.patch(url, json=response)
+
+        job = self.mock_data_product.update_data_product_sync_config(product_id, DataProductSyncConfigUpdate(**settings))
+
+        assert isinstance(job, JobDetails)
+        assert job.status == "successful"
+        assert job.result == allie.DataProductSyncConfigResponse(**response)
+        assert requests_mock.call_count == 1
+        request = requests_mock.last_request
+        assert request.method == "PATCH"
+        assert request.url == url
+        assert request.headers["Token"] == "test-token"
+        assert request.headers["Content-Type"].split(";")[0] == "application/json"
+        assert request.json() == settings
+
+    @pytest.mark.parametrize("product_id", [None, "", " ", 123])
+    def test_update_data_product_sync_config_rejects_invalid_id(self, requests_mock: Mocker, product_id: object) -> None:
+        """Reject invalid external product IDs before sending a request.
+
+        Args:
+            requests_mock (Mocker): Fixture intercepting HTTP requests.
+            product_id (object): Invalid external product identifier.
+
+        Returns:
+            None: Assertions verify the exception and absence of HTTP calls.
+        """
+        with pytest.raises(InvalidPostBody, match="product_id"):
+            self.mock_data_product.update_data_product_sync_config(cast(str, product_id), DataProductSyncConfigUpdate(auto_sync_on_mde=True))
+        assert not requests_mock.called
+
+    def test_update_data_product_sync_config_rejects_unsupported_body(self, requests_mock: Mocker) -> None:
+        """Require the sync configuration request model before sending a request.
+
+        Args:
+            requests_mock (Mocker): Fixture intercepting HTTP requests.
+
+        Returns:
+            None: Assertions verify the exception and absence of HTTP calls.
+        """
+        unsupported_body: Any = {"auto_sync_on_mde": True}
+        with pytest.raises(UnsupportedPostBody, match="DataProductSyncConfigUpdate"):
+            self.mock_data_product.update_data_product_sync_config("finance:sales", unsupported_body)
+        assert not requests_mock.called
+
+    @pytest.mark.parametrize("status_code", [401, 403, 404, 422, 429, 500])
+    def test_update_data_product_sync_config_propagates_http_errors(self, requests_mock: Mocker, status_code: int) -> None:
+        """Preserve Alation's status code and error body on a failed PATCH.
+
+        Args:
+            requests_mock (Mocker): Fixture intercepting HTTP requests.
+            status_code (int): HTTP error status to simulate.
+
+        Returns:
+            None: Assertions verify the original error response is still available.
+        """
+        error_detail = {"detail": "Rejected"}
+        requests_mock.patch(f"{DATA_PRODUCT_PATH}/finance:sales/sync-config", status_code=status_code, json=error_detail)
+
+        with pytest.raises(requests.HTTPError) as error:
+            self.mock_data_product.update_data_product_sync_config("finance:sales", DataProductSyncConfigUpdate(auto_sync_on_mde=True))
+
+        assert error.value.response.status_code == status_code
+        assert error.value.response.json() == error_detail
+
+    @pytest.mark.parametrize(
+        "response",
+        [
+            [],
+            "",
+            {},
+            {"auto_sync_on_mde": True},
+            {"auto_sync_on_mde": None, "auto_export_on_publish": False},
+            {"auto_sync_on_mde": True, "auto_export_on_publish": 0},
+        ],
+    )
+    def test_update_data_product_sync_config_rejects_malformed_response(self, requests_mock: Mocker, response: object) -> None:
+        """Reject successful responses missing either required boolean setting.
+
+        Args:
+            requests_mock (Mocker): Fixture intercepting HTTP requests.
+            response (object): Malformed successful response body.
+
+        Returns:
+            None: An assertion verifies that invalid responses raise ValueError.
+        """
+        requests_mock.patch(f"{DATA_PRODUCT_PATH}/finance:sales/sync-config", json=response)
+        with pytest.raises(ValueError, match="Data product sync configuration responses"):
+            self.mock_data_product.update_data_product_sync_config("finance:sales", DataProductSyncConfigUpdate(auto_sync_on_mde=True))
 
     @pytest.mark.parametrize("item_type", ["product", "marketplace", "template"])
     def test_get_spec_preserves_yaml(self, requests_mock: Mocker, item_type: Literal["product", "marketplace", "template"]) -> None:
