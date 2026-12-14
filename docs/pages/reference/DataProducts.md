@@ -16,6 +16,7 @@ The Data Products methods use the `/dps/integration/data-products/v1/` API names
 - Example YAML definitions for products and marketplaces
 - Bookmarked data product listing
 - Active-draft candidates for a data product
+- Feeds linked to a data product
 - Data product version management
 - Marketplace CRUD
 - Publishing
@@ -69,6 +70,13 @@ Use `DataMarketplaceSpec` when creating or updating a marketplace.
 | `DataProductActiveDraftsResponse` | Marketplace scope, resolved version ID, and ordered list of active-draft candidates. |
 | `BookmarkedDataProductsResponse` | Bookmarked product versions, total count, and page links. |
 | `BookmarkedDataProduct` | A `DataProduct` with the current user's bookmark details, tenant-wide bookmark count, and optional pending review count. |
+| `DataProductRelatedFeedsResponse` | Linked feeds, total match count, and page links. |
+| `DataProductRelatedFeed` | Feed metadata, visibility, schedule, creator, pages, latest chart, linked objects, and caller permissions. |
+| `DataProductFeedScheduleOwner` | User whose data-source credentials are used by a feed's schedule, with the schedule's start time. |
+| `DataProductFeedComponentCounts` | Counts of charts, individual metric cards, insights, and tables across a feed. |
+| `DataProductFeedPageSummary` | Feed tab label, position, latest run status, and component counts. |
+| `DataProductFeedRunChart` | Latest run metadata and the main component's rendering payload. |
+| `DataProductFeedLinkedObject` | Linked object's type, external ID, display name, and optional metadata. |
 | `DataProductSourceInfo` | Catalog object or semantic source linked to a product version. |
 | `DataProductWithMarketplaceInfo` | Data product response with `marketplace_context` and an optional marketplace page-visit `count`. |
 | `MarketplaceFilterOptions` | Ordered enabled filter groups and the deprecated `badges` and `owners` lists. |
@@ -82,7 +90,7 @@ Use `DataMarketplaceSpec` when creating or updating a marketplace.
 | `DataProductPublicationResponse` | API `message` and `workflow_request_id` stored in `JobDetails.result` by publish, update-published, and unpublish methods. |
 | `DataProductWorkflowRequest` | Approval request with status, approval counts, action payload, timestamps, and nested target/initiator details. Returned by listing and stored in `JobDetails.result` by approval. |
 | `DataProductWorkflowProductInfo` | External product ID, version, name, contact details, and chat flag on a workflow request. |
-| `DataProductWorkflowUserInfo` | Hydrated user identity used for the workflow initiator and feed creator (API `CreatorRef`). |
+| `DataProductWorkflowUserInfo` | Hydrated user identity used for workflow initiators, feed creators, and schedule owners (API `CreatorRef`). |
 | `DataProductWorkflowAgentSummary` | Agent identity, prompt, tags, owner, and timestamps for agent targets. |
 | `DataProductWorkflowFeedSummary` | Feed identity, page count, creator details, and timestamps for feed targets. |
 | `DataMarketplace` | Marketplace returned by list and get endpoints, and stored in `JobDetails.result` by marketplace updates. |
@@ -96,6 +104,7 @@ Use `DataMarketplaceSpec` when creating or updating a marketplace.
 |------|------|
 | `DataProductParams` | Optional query parameters for `get_data_products`. |
 | `BookmarkedDataProductParams` | Optional marketplace context, pagination, and pending review flag for `get_bookmarked_data_products`. |
+| `DataProductRelatedFeedsParams` | Optional page bounds for `get_related_feeds`. |
 | `DataProductReviewsParams` | Optional product pagination, per-product item limit, and contract alert filter for `get_data_product_reviews`. |
 | `DataMarketplaceParams` | Optional query parameters for `get_data_marketplaces` and `get_data_marketplace`. |
 | `PublishedDataProductParams` | Pagination, badge, owner, pick-list custom field, and visit count options for `get_published_data_products`. |
@@ -247,6 +256,47 @@ page = alation.data_product.get_bookmarked_data_products(
 )
 for product in page.results:
     print(product.product_id, product.version_id, product.bookmarked_at, product.bookmark_count)
+```
+
+### Feeds Linked to a Data Product
+
+```python
+get_related_feeds(
+    external_product_id: str,
+    query_params: DataProductRelatedFeedsParams | None = None,
+) -> DataProductRelatedFeedsResponse
+```
+
+Lists active feeds linked to a product using
+`GET /dps/integration/data-products/v1/data-product/{external_product_id}/related-feeds/`.
+The API returns public feeds and feeds for which the caller has at least viewer access.
+[Official Alation endpoint documentation](https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/data-products/get_related_feeds.md)
+
+| Parameter | Meaning |
+|-----------|---------|
+| `external_product_id` | Required external data product ID, such as the `productId` in the product spec. |
+| `limit` | Maximum feeds per page, from 1 to 200. The API defaults to 50. |
+| `offset` | Number of feeds to skip, starting at 0. The API defaults to 0. |
+
+Setting either bound returns one page with its `next` and `previous` links. When
+both are omitted, the SDK follows `next` links on the same endpoint and advances
+the offset if the API omits `next` while more results remain. With automatic pagination,
+`count` and `previous` come from the first page and `next` is `None`.
+
+`results` contains `DataProductRelatedFeed` instances in API order. Feed, schedule,
+and run timestamps are `datetime` values when present. A run's
+`latest_main_component` retains the API JSON, including chart specs and rendered
+HTML when available. If there are no visible linked feeds, `results` is empty.
+
+```python
+from allie_sdk import DataProductRelatedFeedsParams
+
+page = alation.data_product.get_related_feeds(
+    external_product_id="last-quarter-sales",
+    query_params=DataProductRelatedFeedsParams(limit=25, offset=0),
+)
+for feed in page.results:
+    print(feed.external_feed_id, feed.first_page_title, feed.page_count)
 ```
 
 ### Pending Product Reviews
@@ -695,6 +745,9 @@ Use `BOOKMARKS_MARKETPLACE_ID` and `BOOKMARKS_SHOW_PENDING_REVIEWS` in
 Enable `LIST_DATA_PRODUCT_ACTIVE_DRAFTS` in `[data_product_examples]` of
 `examples/config.ini` and set `DATA_PRODUCT_ID` in `[data_product]`. Set
 `ACTIVE_DRAFTS_MARKETPLACE_ID` when the tenant has multiple marketplaces.
+Enable `LIST_RELATED_FEEDS` in `[data_product_examples]` of `examples/config.ini`
+and set `DATA_PRODUCT_ID` in `[data_product]` to list that product's linked feeds.
+Set `RELATED_FEEDS_LIMIT` or `RELATED_FEEDS_OFFSET` to request a single page.
 
 Enable `LIST_DATA_PRODUCT_REVIEWS` in `[data_product_examples]` of
 `examples/config.ini` to list pending reviews for the authenticated user's
@@ -724,6 +777,9 @@ and enable `LIST_BOOKMARKED_DATA_PRODUCTS_INVALID_LIMIT` in `example_errors/conf
 For an empty active-draft product ID, see
 `/example_errors/data_product/get_data_product_active_drafts_invalid_product_id.py`
 and enable `LIST_DATA_PRODUCT_ACTIVE_DRAFTS_INVALID_PRODUCT_ID` in `example_errors/config.ini`.
+For invalid related feed page size validation, see
+`/example_errors/data_product/get_related_feeds_invalid_limit.py`
+and enable `LIST_RELATED_FEEDS_INVALID_LIMIT` in `example_errors/config.ini`.
 For invalid review item limit validation, see
 `/example_errors/data_product/get_data_product_reviews_invalid_items_limit.py`
 and enable `LIST_DATA_PRODUCT_REVIEWS_INVALID_ITEMS_LIMIT` in `example_errors/config.ini`.
