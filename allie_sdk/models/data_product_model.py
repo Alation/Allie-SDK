@@ -3,7 +3,8 @@
 import logging
 from dataclasses import dataclass, field, fields
 from datetime import datetime
-from typing import Any, Literal
+from enum import Enum
+from typing import Any, Literal, Self
 
 from ..core.custom_exceptions import InvalidPostBody, validate_rest_payload
 from ..core.data_structures import BaseClass, BaseParams
@@ -823,6 +824,45 @@ class DataProductVersionSummary(BaseClass):
 
 
 @dataclass(kw_only=True)
+class DataProductActiveDraftsResponse(BaseClass):
+    """Active-draft resolution for a data product in a marketplace.
+
+    Attributes:
+        marketplace_id: External identifier of the marketplace used by the resolver.
+        resolved_version_id: External identifier of the version the resolver would
+            select, or None when no version is eligible.
+        candidates: Eligible versions in the priority order returned by Alation.
+    """
+
+    marketplace_id: str
+    resolved_version_id: str | None
+    candidates: list[DataProductVersionSummary]
+
+    def __post_init__(self) -> None:
+        """Validate the response and map candidate dictionaries to version summaries.
+
+        Args:
+            self: Active-drafts response to normalize.
+
+        Returns:
+            None. Converts candidates in place and preserves their order.
+
+        Raises:
+            ValueError: If the marketplace, resolved version, or candidate fields are invalid.
+        """
+        if not isinstance(self.marketplace_id, str):
+            raise ValueError("Active-drafts response 'marketplace_id' must be a string.")
+        if self.resolved_version_id is not None and not isinstance(self.resolved_version_id, str):
+            raise ValueError("Active-drafts response 'resolved_version_id' must be a string or null.")
+        if not isinstance(self.candidates, list) or any(not isinstance(candidate, (dict, DataProductVersionSummary)) for candidate in self.candidates):
+            raise ValueError("Active-drafts response 'candidates' must be a list of version objects.")
+
+        self.candidates = _map_list(self.candidates, DataProductVersionSummary)
+        if any(not isinstance(candidate.version_id, str) or not candidate.version_id for candidate in self.candidates):
+            raise ValueError("Each active-draft candidate must have a non-empty 'version_id' string.")
+
+
+@dataclass(kw_only=True)
 class DataProduct(BaseClass):
     """Data product returned by the Data Products API."""
 
@@ -1241,6 +1281,19 @@ class DataProductSearchResponse(BaseClass):
 
 
 @dataclass(kw_only=True)
+class DataProductDriftCheckResponse(BaseClass):
+    """Outcome of a synchronous drift check stored in ``JobDetails.result``.
+
+    Attributes:
+        peer_created (bool): Alation's flag indicating whether the check created a peer revision.
+
+    Official documentation: https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/data-products/trigger_drift_check.md
+    """
+
+    peer_created: bool
+
+
+@dataclass(kw_only=True)
 class DataProductPublicationResponse(BaseClass):
     """Approval response stored in a data product publication job's result.
 
@@ -1272,6 +1325,328 @@ def _convert_data_product_timestamp(value: str | datetime | None) -> datetime | 
             LOGGER.error("Invalid Data Products timestamp: %r.", value)
             raise
     return value
+
+
+@dataclass(kw_only=True)
+class DataProductNotificationParams(BaseParams):
+    """Optional filters and pagination bounds for data product notifications.
+
+    Attributes:
+        visibility: Consumer, internal, or all. Alation uses the editor view
+            for an omitted value or internal when the caller can update the product.
+        entry_type: Notification event type, such as version_published or manual.
+        status: Draft, active, removed, or all.
+        read: Read-state filter for the consumer view.
+        limit: Notifications per page, from 1 to 500. The API defaults to 50.
+        offset: Number of notifications to skip. The API defaults to 0.
+
+    Official documentation: https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/data-products/list_notifications.md
+    """
+
+    visibility: str | None = None
+    entry_type: str | None = None
+    status: str | None = None
+    read: bool | None = None
+    limit: int | None = None
+    offset: int | None = None
+
+    def generate_params_dict(self) -> dict[str, str | int | bool]:
+        """Validate and serialize the notification filters and page bounds.
+
+        Args:
+            self: Notification query parameters to serialize.
+
+        Returns:
+            Explicit query parameters, including False and zero values.
+
+        Raises:
+            ValueError: If a parameter falls outside the documented options.
+        """
+        message = None
+        if self.visibility is not None and self.visibility not in ("consumer", "internal", "all"):
+            message = "Notification 'visibility' must be 'consumer', 'internal', or 'all'."
+        elif self.entry_type is not None and self.entry_type not in (
+            "version_published",
+            "drift_detected",
+            "drift_approved",
+            "drift_dismissed",
+            "dq_stale",
+            "manual",
+            "feed_approval_needed",
+            "feed_published",
+            "feed_subscribed",
+            "peer_accepted",
+            "peer_dismissed",
+            "dp_export_failed",
+            "enrichment_completed",
+            "enrichment_failed",
+            "listing_suspended",
+            "listing_resumed",
+        ):
+            message = f"Unsupported notification 'entry_type': {self.entry_type!r}."
+        elif self.status is not None and self.status not in ("draft", "active", "removed", "all"):
+            message = "Notification 'status' must be 'draft', 'active', 'removed', or 'all'."
+        elif self.read is not None and not isinstance(self.read, bool):
+            message = "Notification 'read' must be a boolean."
+        elif self.limit is not None and (type(self.limit) is not int or not 1 <= self.limit <= 500):
+            message = "Notification 'limit' must be an integer between 1 and 500."
+        elif self.offset is not None and (type(self.offset) is not int or self.offset < 0):
+            message = "Notification 'offset' must be a non-negative integer."
+        if message:
+            LOGGER.error(message)
+            raise ValueError(message)
+
+        return {item.name: getattr(self, item.name) for item in fields(self) if getattr(self, item.name) is not None}
+
+
+@dataclass(kw_only=True)
+class DataProductNotificationCreate(BaseClass):
+    """Request body for creating a manual data product notification.
+
+    Attributes:
+        title: Notification title of at most 200 characters.
+        body: Optional notification text.
+        visibility: Audience for the notification. Defaults to "all".
+        urgent: Whether to mark the notification as urgent. Defaults to False.
+        send_email: Email delivery override. None uses Alation's automatic behavior.
+        status: Lifecycle status, either "draft" or "active". Defaults to "active".
+
+    Official documentation: https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/data-products/create_notification.md
+    """
+
+    title: str
+    body: str | None = None
+    visibility: Literal["consumer", "internal", "all"] = "all"
+    urgent: bool = False
+    send_email: bool | None = None
+    status: Literal["draft", "active"] = "active"
+
+    def generate_api_payload(self) -> dict[str, Any]:
+        """Validate and serialize the manual notification request.
+
+        Args:
+            self: Notification request to serialize.
+
+        Returns:
+            Request fields with unset nullable values omitted.
+
+        Raises:
+            InvalidPostBody: If a field does not meet the API requirements.
+
+        Official documentation: https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/data-products/create_notification.md
+        """
+        message = None
+        if not isinstance(self.title, str) or len(self.title) > 200:
+            message = "Notification 'title' must be a string of at most 200 characters."
+        elif self.body is not None and not isinstance(self.body, str):
+            message = "Notification 'body' must be a string or None."
+        elif self.visibility not in ("consumer", "internal", "all"):
+            message = "Notification 'visibility' must be 'consumer', 'internal', or 'all'."
+        elif not isinstance(self.urgent, bool):
+            message = "Notification 'urgent' must be a boolean."
+        elif self.send_email is not None and not isinstance(self.send_email, bool):
+            message = "Notification 'send_email' must be a boolean or None."
+        elif self.status not in ("draft", "active"):
+            message = "Notification 'status' must be 'draft' or 'active'."
+        if message is not None:
+            LOGGER.error(message)
+            raise InvalidPostBody(message)
+
+        LOGGER.debug("Generating a manual data product notification payload.")
+        payload = {
+            "title": self.title,
+            "body": self.body,
+            "visibility": self.visibility,
+            "urgent": self.urgent,
+            "send_email": self.send_email,
+            "status": self.status,
+        }
+        return {name: value for name, value in payload.items() if value is not None}
+
+
+@dataclass(kw_only=True)
+class DataProductNotification(BaseClass):
+    """Notification entry returned for a data product.
+
+    Attributes:
+        id: Notification UUID.
+        external_version_id: External product version ID when present.
+        peer_id: Related peer revision UUID when present.
+        entry_type: Notification event type.
+        title: Notification title.
+        body: Notification body when present.
+        visibility: Audience for the notification.
+        source: Origin of the notification.
+        status: Notification lifecycle status.
+        send_email: Whether email delivery was requested, when specified.
+        urgent: Whether the notification is urgent.
+        email_sent: Whether the notification email was sent.
+        email_sent_at: Timestamp of email delivery when present.
+        is_read: Read state reported by Alation.
+        created_by: ID of the user who created the notification when present.
+        ts_created: Notification creation timestamp.
+        ts_updated: Notification update timestamp.
+
+    Official documentation: https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/data-products/list_notifications.md
+    """
+
+    id: str
+    external_version_id: str | None
+    peer_id: str | None
+    entry_type: str
+    title: str
+    body: str | None
+    visibility: str
+    source: str
+    status: str
+    send_email: bool | None
+    urgent: bool
+    email_sent: bool
+    email_sent_at: datetime | None
+    is_read: bool
+    created_by: int | None
+    ts_created: datetime
+    ts_updated: datetime
+
+    def __post_init__(self) -> None:
+        """Convert notification timestamps to datetime objects.
+
+        Args:
+            self: Notification to normalize.
+
+        Returns:
+            None. Updates the timestamp fields in place.
+
+        Raises:
+            ValueError: If a timestamp is invalid or a required timestamp is null.
+        """
+        created = _convert_data_product_timestamp(self.ts_created)
+        updated = _convert_data_product_timestamp(self.ts_updated)
+        email_sent = _convert_data_product_timestamp(self.email_sent_at)
+        if not isinstance(created, datetime) or not isinstance(updated, datetime):
+            raise ValueError("Notification 'ts_created' and 'ts_updated' must be timestamps.")
+        if email_sent is not None and not isinstance(email_sent, datetime):
+            raise ValueError("Notification 'email_sent_at' must be a timestamp or null.")
+        self.ts_created = created
+        self.ts_updated = updated
+        self.email_sent_at = email_sent
+
+
+@dataclass(kw_only=True)
+class DataProductNotificationsResponse(BaseClass):
+    """Data product notifications and counts returned by Alation.
+
+    Attributes:
+        data: Notifications in the order returned by Alation.
+        total: Number of matching notifications before pagination.
+        unread_count: Unread count reported by Alation, or None when unavailable.
+
+    Official documentation: https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/data-products/list_notifications.md
+    """
+
+    data: list[DataProductNotification]
+    total: int
+    unread_count: int | None
+
+    def __post_init__(self) -> None:
+        """Validate the response counts and convert nested notifications.
+
+        Args:
+            self: Notification response to normalize.
+
+        Returns:
+            None. Replaces notification dictionaries with typed models.
+
+        Raises:
+            ValueError: If data or counts are malformed.
+        """
+        if not isinstance(self.data, list) or any(not isinstance(notification, (dict, DataProductNotification)) for notification in self.data):
+            raise ValueError("Notification response 'data' must be a list of objects.")
+        if type(self.total) is not int or self.total < 0:
+            raise ValueError("Notification response 'total' must be a non-negative integer.")
+        if self.unread_count is not None and (type(self.unread_count) is not int or self.unread_count < 0):
+            raise ValueError("Notification response 'unread_count' must be a non-negative integer or null.")
+        self.data = _map_list(self.data, DataProductNotification)
+
+
+@dataclass(kw_only=True)
+class DataProductNotificationSettingsUpdate(BaseClass):
+    """Partial update to the notification and email settings for a data product.
+
+    Attributes:
+        auto_email_enabled: Enable or disable automatic notification emails.
+        email_on_drift: Enable or disable email notifications for drift events.
+        email_on_version: Enable or disable email notifications for version events.
+        email_on_status_change: Enable or disable email notifications for status changes.
+
+    Each field defaults to None and is omitted from the request when unset.
+
+    Official documentation: https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/data-products/update_notification_settings.md
+    """
+
+    auto_email_enabled: bool | None = None
+    email_on_drift: bool | None = None
+    email_on_version: bool | None = None
+    email_on_status_change: bool | None = None
+
+    def generate_api_payload(self) -> dict[str, bool]:
+        """Validate and serialize the settings included in the update.
+
+        Args:
+            self: Notification settings update to serialize.
+
+        Returns:
+            The supplied boolean settings, including explicit False values.
+
+        Raises:
+            InvalidPostBody: If a setting is neither a boolean nor None.
+
+        Official documentation: https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/data-products/update_notification_settings.md
+        """
+        LOGGER.debug("Generating a data product notification settings update payload.")
+        payload: dict[str, bool] = {}
+        for setting in fields(self):
+            value = getattr(self, setting.name)
+            if value is None:
+                continue
+            if not isinstance(value, bool):
+                message = f"Notification setting '{setting.name}' must be a boolean or None."
+                LOGGER.error(message)
+                raise InvalidPostBody(message)
+            payload[setting.name] = value
+        return payload
+
+
+@dataclass(kw_only=True)
+class DataProductNotificationSettings(BaseClass):
+    """Notification and email settings for a data product.
+
+    Attributes:
+        auto_email_enabled: Whether automatic notification emails are enabled.
+        email_on_drift: Whether drift events trigger email notifications.
+        email_on_version: Whether version events trigger email notifications.
+        email_on_status_change: Whether status changes trigger email notifications.
+
+    Official documentation: https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/data-products/get_notification_settings.md
+    """
+
+    auto_email_enabled: bool
+    email_on_drift: bool
+    email_on_version: bool
+    email_on_status_change: bool
+
+    def __post_init__(self) -> None:
+        """Validate the four notification setting values.
+
+        Returns:
+            None. Returns normally when every setting is a boolean.
+
+        Raises:
+            ValueError: If a setting is not a boolean.
+        """
+        for setting in fields(self):
+            if not isinstance(getattr(self, setting.name), bool):
+                raise ValueError(f"Notification setting '{setting.name}' must be a boolean.")
 
 
 @dataclass(kw_only=True)
@@ -1514,13 +1889,226 @@ class DataProductWorkflowActionRequest(BaseClass):
 
 @dataclass(kw_only=True)
 class DataProductWorkflowUserInfo(BaseClass):
-    """Hydrated workflow initiator or feed creator (API CreatorRef schema)."""
+    """Hydrated user details for a workflow or feed (API CreatorRef schema)."""
 
     id: int | None = None
     name: str | None = None
     display_name: str | None = None
     photo_url: str | None = None
     url: str | None = None
+
+
+@dataclass(kw_only=True)
+class DataProductRelatedFeedsParams(BaseParams):
+    """Page bounds for listing feeds linked to a data product.
+
+    Attributes:
+        limit: Maximum feeds per page, from 1 to 200. The API defaults to 50.
+        offset: Number of feeds to skip. The API defaults to 0.
+
+    Official documentation: https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/data-products/get_related_feeds.md
+    """
+
+    limit: int | None = None
+    offset: int | None = None
+
+    def generate_params_dict(self) -> dict[str, int]:
+        """Validate and serialize the explicitly set page bounds.
+
+        Args:
+            self: Page bounds to serialize.
+
+        Returns:
+            Query parameters, including an explicitly set zero offset.
+
+        Raises:
+            ValueError: If a bound is out of range or has an invalid type.
+        """
+        params: dict[str, int] = {}
+        if self.limit is not None:
+            if type(self.limit) is not int or not 1 <= self.limit <= 200:
+                message = "Related feeds 'limit' must be an integer between 1 and 200."
+                LOGGER.error(message)
+                raise ValueError(message)
+            params["limit"] = self.limit
+        if self.offset is not None:
+            if type(self.offset) is not int or self.offset < 0:
+                message = "Related feeds 'offset' must be a non-negative integer."
+                LOGGER.error(message)
+                raise ValueError(message)
+            params["offset"] = self.offset
+        return params
+
+
+@dataclass(kw_only=True)
+class DataProductFeedScheduleOwner(BaseClass):
+    """User whose data-source credentials are used by a feed's live schedule."""
+
+    id: int
+    user: DataProductWorkflowUserInfo
+    since: datetime | None = None
+
+    def __post_init__(self) -> None:
+        """Normalize the schedule owner's user details and start time.
+
+        Args:
+            self: Schedule owner to normalize.
+
+        Returns:
+            None. Updates the user and timestamp in place.
+        """
+        if isinstance(self.user, dict):
+            self.user = DataProductWorkflowUserInfo.from_api_response(self.user)
+        self.since = _convert_data_product_timestamp(self.since)
+
+
+@dataclass(kw_only=True)
+class DataProductFeedComponentCounts(BaseClass):
+    """Counts of charts, individual metric cards, insights, and tables across a feed's pages."""
+
+    charts: int = 0
+    metric_cards: int = 0
+    insights: int = 0
+    tables: int = 0
+
+
+@dataclass(kw_only=True)
+class DataProductFeedPageSummary(BaseClass):
+    """Feed tab label, position, latest run status, and component counts."""
+
+    id: str
+    position: int
+    title: str
+    latest_run_status: str | None = None
+    chart_count: int = 0
+    metric_cards_count: int = 0
+    insights_count: int = 0
+    table_count: int = 0
+
+
+@dataclass(kw_only=True)
+class DataProductFeedRunChart(BaseClass):
+    """Latest feed run with its main component's rendering payload as API JSON."""
+
+    id: str
+    status: str
+    triggered_at: datetime | None = None
+    completed_at: datetime | None = None
+    approved_at: datetime | None = None
+    latest_main_component: dict[str, Any] | None = None
+
+    def __post_init__(self) -> None:
+        """Convert run timestamps to datetime values.
+
+        Args:
+            self: Feed run to normalize.
+
+        Returns:
+            None. Updates the run timestamps in place.
+        """
+        self.triggered_at = _convert_data_product_timestamp(self.triggered_at)
+        self.completed_at = _convert_data_product_timestamp(self.completed_at)
+        self.approved_at = _convert_data_product_timestamp(self.approved_at)
+
+
+@dataclass(kw_only=True)
+class DataProductFeedLinkedObject(BaseClass):
+    """Catalog object linked to a feed, with an external ID and optional link metadata."""
+
+    object_type: str
+    object_id: str
+    name: str
+    description: str | None = None
+    link_metadata: dict[str, Any] | None = None
+    type_specific_data: dict[str, Any] | None = None
+
+
+@dataclass(kw_only=True)
+class DataProductRelatedFeed(BaseClass):
+    """Feed returned by the related feeds endpoint (API FeedListItemResponse schema)."""
+
+    id: str
+    external_feed_id: str
+    privacy_mode: str = "private_restricted"
+    auto_publish_enabled: bool | None = None
+    schedule_enabled: bool = True
+    agent_config_id: str | None = None
+    schedule_cron: str | None = None
+    timezone: str = "UTC"
+    status: str | None = None
+    created_by: int | None = None
+    created_by_info: DataProductWorkflowUserInfo = field(default_factory=DataProductWorkflowUserInfo)
+    schedule_owner: DataProductFeedScheduleOwner | None = None
+    search_context: str | None = None
+    page_count: int = 0
+    first_page_title: str | None = None
+    first_page_description: str | None = None
+    component_counts: DataProductFeedComponentCounts = field(default_factory=DataProductFeedComponentCounts)
+    pages: list[DataProductFeedPageSummary] = field(default_factory=list)
+    latest_chart: DataProductFeedRunChart | None = None
+    linked_objects: list[DataProductFeedLinkedObject] = field(default_factory=list)
+    subscriber_count: int = 0
+    bookmark_count: int = 0
+    is_bookmarked: bool = False
+    bookmarked_at: datetime | None = None
+    is_subscribed: bool = False
+    permissions: list[str] = field(default_factory=list)
+    ts_created: datetime | None = None
+    ts_updated: datetime | None = None
+
+    def __post_init__(self) -> None:
+        """Convert nested feed details and ISO 8601 timestamps to SDK values.
+
+        Args:
+            self: Linked feed to normalize.
+
+        Returns:
+            None. Updates nested fields and timestamps in place.
+        """
+        if isinstance(self.created_by_info, dict):
+            self.created_by_info = DataProductWorkflowUserInfo.from_api_response(self.created_by_info)
+        if isinstance(self.schedule_owner, dict):
+            self.schedule_owner = DataProductFeedScheduleOwner.from_api_response(self.schedule_owner)
+        if isinstance(self.component_counts, dict):
+            self.component_counts = DataProductFeedComponentCounts.from_api_response(self.component_counts)
+        if isinstance(self.latest_chart, dict):
+            self.latest_chart = DataProductFeedRunChart.from_api_response(self.latest_chart)
+        self.pages = _map_list(self.pages, DataProductFeedPageSummary)
+        self.linked_objects = _map_list(self.linked_objects, DataProductFeedLinkedObject)
+        self.bookmarked_at = _convert_data_product_timestamp(self.bookmarked_at)
+        self.ts_created = _convert_data_product_timestamp(self.ts_created)
+        self.ts_updated = _convert_data_product_timestamp(self.ts_updated)
+
+
+@dataclass(kw_only=True)
+class DataProductRelatedFeedsResponse(BaseClass):
+    """Visible linked feeds with the total match count and page links."""
+
+    count: int
+    next: str | None
+    previous: str | None
+    results: list[DataProductRelatedFeed]
+
+    def __post_init__(self) -> None:
+        """Validate pagination metadata and convert feed results to SDK models.
+
+        Args:
+            self: Linked feeds response to normalize.
+
+        Returns:
+            None. Replaces result dictionaries with typed feeds.
+
+        Raises:
+            ValueError: If the count, page links, or results collection are malformed.
+        """
+        if type(self.count) is not int or self.count < 0:
+            raise ValueError("Related feeds response 'count' must be a non-negative integer.")
+        for link in (self.next, self.previous):
+            if link is not None and (not isinstance(link, str) or not link.strip()):
+                raise ValueError("Related feeds page links must be non-empty strings or null.")
+        if not isinstance(self.results, list) or any(not isinstance(feed, (dict, DataProductRelatedFeed)) for feed in self.results):
+            raise ValueError("Related feeds response 'results' must be a list of objects.")
+        self.results = _map_list(self.results, DataProductRelatedFeed)
 
 
 @dataclass(kw_only=True)
@@ -1878,6 +2466,93 @@ class DataProductPublishParams(BaseParams):
         if self.version is not None:
             params["version"] = self.version
         return params
+
+
+class _SyncConfigFieldState(Enum):
+    """Represent a setting omitted from the sync configuration update."""
+
+    OMITTED = "omitted"
+
+
+@dataclass(kw_only=True)
+class DataProductSyncConfigUpdate(BaseClass):
+    """Partial update to a data product's sync configuration.
+
+    Attributes:
+        auto_sync_on_mde: Enable or disable sync when metadata extraction runs.
+        auto_export_on_publish: Enable or disable export when a listing is approved.
+
+    Omitted settings are left out of the request. Explicit None values are
+    serialized as JSON null.
+
+    Official documentation: https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/data-products/update_sync_config.md
+    """
+
+    auto_sync_on_mde: bool | _SyncConfigFieldState | None = _SyncConfigFieldState.OMITTED
+    auto_export_on_publish: bool | _SyncConfigFieldState | None = _SyncConfigFieldState.OMITTED
+
+    def generate_api_payload(self) -> dict[str, bool | None]:
+        """Build the JSON payload from the provided sync settings.
+
+        Returns:
+            dict[str, bool | None]: Sync settings supplied by the caller.
+
+        Raises:
+            InvalidPostBody: If a provided setting is neither a boolean nor None.
+        """
+        payload: dict[str, bool | None] = {}
+        for name, value in (
+            ("auto_sync_on_mde", self.auto_sync_on_mde),
+            ("auto_export_on_publish", self.auto_export_on_publish),
+        ):
+            if value is _SyncConfigFieldState.OMITTED:
+                continue
+            if value is not None and not isinstance(value, bool):
+                message = f"'{name}' must be a boolean or None."
+                LOGGER.error(message)
+                raise InvalidPostBody(message)
+            payload[name] = value
+        LOGGER.debug("Generated data product sync configuration payload.")
+        return payload
+
+
+@dataclass(kw_only=True)
+class DataProductSyncConfigResponse(BaseClass):
+    """Current sync configuration returned after an update.
+
+    Attributes:
+        auto_sync_on_mde: Whether metadata extraction triggers sync from the source.
+        auto_export_on_publish: Whether listing approval triggers export to the target.
+
+    Official documentation: https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/data-products/update_sync_config.md
+    """
+
+    auto_sync_on_mde: bool
+    auto_export_on_publish: bool
+
+    @classmethod
+    def from_api_response(cls, body_params: dict[str, Any]) -> Self:
+        """Validate the two sync settings returned by Alation before mapping them.
+
+        Args:
+            body_params (dict[str, Any]): JSON response object from Alation.
+
+        Returns:
+            DataProductSyncConfigResponse: The current sync settings.
+
+        Raises:
+            ValueError: If the response is not an object or either boolean is invalid or absent.
+        """
+        if not isinstance(body_params, dict):
+            message = "Data product sync configuration responses must be objects."
+            LOGGER.error(message)
+            raise ValueError(message)
+        for name in ("auto_sync_on_mde", "auto_export_on_publish"):
+            if not isinstance(body_params.get(name), bool):
+                message = f"Data product sync configuration responses must contain a boolean '{name}'."
+                LOGGER.error(message)
+                raise ValueError(message)
+        return super().from_api_response(body_params)
 
 
 @dataclass(kw_only=True)

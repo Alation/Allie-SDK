@@ -29,6 +29,7 @@ from allie_sdk.models.data_product_model import (
     DataProductSpecDefinition,
     DataProductStandard,
     DataProductStandardDisplayName,
+    DataProductSyncConfigUpdate,
     DataProductVersionStatusUpdate,
     DataProductWithMarketplaceInfo,
     DataProductWorkflowActionRequest,
@@ -88,6 +89,383 @@ class TestDataProductModels:
 
         with pytest.raises(InvalidPostBody, match=field_name):
             source.generate_api_payload()
+    def test_notification_create_serializes_defaults_and_explicit_values(self) -> None:
+        """Apply the documented defaults and preserve explicit falsy values.
+
+        Returns:
+            None. Checks the required title, defaults, and optional field serialization.
+        """
+        title = "é" * 200
+        assert allie.DataProductNotificationCreate(title=title).generate_api_payload() == {
+            "title": title,
+            "visibility": "all",
+            "urgent": False,
+            "status": "active",
+        }
+        assert allie.DataProductNotificationCreate(
+            title="Maintenance", body="", visibility="consumer", urgent=True, send_email=False, status="draft"
+        ).generate_api_payload() == {
+            "title": "Maintenance",
+            "body": "",
+            "visibility": "consumer",
+            "urgent": True,
+            "send_email": False,
+            "status": "draft",
+        }
+
+    @pytest.mark.parametrize(
+        ("field", "value"),
+        [
+            ("title", None),
+            ("title", "a" * 201),
+            ("body", 1),
+            ("visibility", "public"),
+            ("urgent", 1),
+            ("send_email", "false"),
+            ("status", "removed"),
+        ],
+    )
+    def test_notification_create_rejects_invalid_fields(self, field: str, value: object) -> None:
+        """Validate the type and constraints of each manual notification field.
+
+        Args:
+            field: Name of the request field being tested.
+            value: Invalid field value.
+
+        Returns:
+            None. Checks that serialization raises InvalidPostBody.
+        """
+        notification = allie.DataProductNotificationCreate(title="Maintenance")
+        setattr(notification, field, value)
+
+        with pytest.raises(InvalidPostBody, match=field):
+            notification.generate_api_payload()
+
+    def test_notification_parameters_serialize_explicit_values(self) -> None:
+        """Check omitted defaults and preserve explicit zero and false values.
+
+        Returns:
+            None. Checks the generated notification query parameters.
+        """
+        assert allie.DataProductNotificationParams().generate_params_dict() == {}
+        params = allie.DataProductNotificationParams(visibility="all", entry_type="listing_resumed", status="all", read=False, limit=500, offset=0)
+        assert params.generate_params_dict() == {
+            "visibility": "all",
+            "entry_type": "listing_resumed",
+            "status": "all",
+            "read": False,
+            "limit": 500,
+            "offset": 0,
+        }
+
+    @pytest.mark.parametrize(
+        ("parameter", "value"),
+        [
+            ("visibility", "public"),
+            ("entry_type", "unknown"),
+            ("status", "published"),
+            ("read", "false"),
+            ("limit", 0),
+            ("limit", 501),
+            ("limit", True),
+            ("offset", -1),
+            ("offset", 1.5),
+            ("offset", False),
+        ],
+    )
+    def test_notification_parameters_reject_invalid_values(self, parameter: str, value: object) -> None:
+        """Reject invalid notification filters and pagination bounds.
+
+        Args:
+            parameter: Name of the parameter being tested.
+            value: Invalid value to assign.
+
+        Returns:
+            None. Checks that serialization raises ValueError.
+        """
+        params = allie.DataProductNotificationParams()
+        setattr(params, parameter, value)
+
+        with pytest.raises(ValueError, match=parameter):
+            params.generate_params_dict()
+
+    @pytest.mark.parametrize(("field", "value"), [("data", [None]), ("total", True), ("unread_count", -1)])
+    def test_notifications_response_rejects_invalid_page_data(self, field: str, value: object) -> None:
+        """Validate the notification list and counters in a response.
+
+        Args:
+            field: Name of the response field being tested.
+            value: Invalid field value.
+
+        Returns:
+            None. Checks that mapping raises ValueError.
+        """
+        with pytest.raises(ValueError, match=field):
+            allie.DataProductNotificationsResponse.from_api_response({"data": [], "total": 0, "unread_count": None, field: value})
+
+    @pytest.mark.parametrize(
+        ("setting", "value"),
+        [("auto_email_enabled", 1), ("email_on_drift", "false"), ("email_on_version", None), ("email_on_status_change", 0)],
+    )
+    def test_notification_settings_reject_non_boolean_values(self, setting: str, value: object) -> None:
+        """Require an actual boolean for every notification setting.
+
+        Args:
+            setting: Name of the setting to validate.
+            value: Invalid response value for that setting.
+
+        Returns:
+            None. Checks that model validation identifies the invalid setting.
+        """
+        payload = {
+            "auto_email_enabled": True,
+            "email_on_drift": False,
+            "email_on_version": True,
+            "email_on_status_change": False,
+            setting: value,
+        }
+        with pytest.raises(ValueError, match=setting):
+            allie.DataProductNotificationSettings.from_api_response(payload)
+
+    def test_notification_settings_update_serializes_explicit_settings(self) -> None:
+        """Omit unset fields and include all supplied boolean settings.
+
+        Returns:
+            None. Checks empty, partial, and complete update payloads.
+        """
+        assert allie.DataProductNotificationSettingsUpdate().generate_api_payload() == {}
+        assert allie.DataProductNotificationSettingsUpdate(email_on_drift=False, email_on_version=None).generate_api_payload() == {"email_on_drift": False}
+        settings = {"auto_email_enabled": False, "email_on_drift": True, "email_on_version": False, "email_on_status_change": True}
+        assert allie.DataProductNotificationSettingsUpdate(**settings).generate_api_payload() == settings
+
+    @pytest.mark.parametrize(
+        ("setting", "value"),
+        [("auto_email_enabled", 1), ("email_on_drift", "false"), ("email_on_version", 0), ("email_on_status_change", [])],
+    )
+    def test_notification_settings_update_rejects_invalid_values(self, setting: str, value: object) -> None:
+        """Require true booleans for settings included in the request.
+
+        Args:
+            setting: Field to set on the update model.
+            value: Invalid value to assign to the field.
+
+        Returns:
+            None. Checks that the validation error identifies the field.
+        """
+        settings = allie.DataProductNotificationSettingsUpdate()
+        setattr(settings, setting, value)
+
+        with pytest.raises(InvalidPostBody, match=setting):
+            settings.generate_api_payload()
+    @pytest.mark.parametrize(
+        "settings",
+        [
+            {},
+            {"auto_sync_on_mde": False},
+            {"auto_export_on_publish": True},
+            {"auto_sync_on_mde": None, "auto_export_on_publish": False},
+            {"auto_export_on_publish": None},
+        ],
+    )
+    def test_sync_config_update_payload(self, settings: dict[str, Any]) -> None:
+        """Serialize the supplied settings and preserve False and explicit null.
+
+        Args:
+            settings (dict[str, Any]): Values to pass to the sync update model.
+
+        Returns:
+            None: Assertions verify the payload and public model export.
+        """
+        assert allie.DataProductSyncConfigUpdate is DataProductSyncConfigUpdate
+        assert DataProductSyncConfigUpdate(**settings).generate_api_payload() == settings
+
+    @pytest.mark.parametrize(
+        ("name", "value"),
+        [("auto_sync_on_mde", 0), ("auto_export_on_publish", "false")],
+    )
+    def test_sync_config_update_rejects_invalid_setting(self, name: str, value: object) -> None:
+        """Reject values that cannot be represented as a boolean or null.
+
+        Args:
+            name (str): Sync configuration field to validate.
+            value (object): Invalid value to assign to the field.
+
+        Returns:
+            None: An assertion verifies that validation names the invalid field.
+        """
+        sync_config = DataProductSyncConfigUpdate()
+        setattr(sync_config, name, value)
+        with pytest.raises(InvalidPostBody, match=name):
+            sync_config.generate_api_payload()
+    def test_active_drafts_response_maps_version_details(self) -> None:
+        """Map candidate versions, timestamps, and marketplace associations.
+
+        Returns:
+            None. Checks all candidate fields and nested models.
+        """
+        response = allie.DataProductActiveDraftsResponse.from_api_response(
+            {
+                "marketplace_id": "finance:public",
+                "resolved_version_id": "2.0.0",
+                "candidates": [
+                    {
+                        "version_id": "2.0.0",
+                        "name": None,
+                        "status": 1,
+                        "ts_created": "2026-11-30T10:00:00Z",
+                        "ts_updated": "2026-12-01T10:00:00+00:00",
+                        "is_peer_minted": True,
+                        "marketplace_associations": [
+                            {
+                                "marketplace": {"external_id": "finance:internal", "name": "Finance Internal"},
+                                "state": {"status": "listed", "ts_created": None, "ts_updated": "2026-12-02T10:00:00Z"},
+                            }
+                        ],
+                    }
+                ],
+            }
+        )
+
+        assert response.marketplace_id == "finance:public"
+        assert response.resolved_version_id == "2.0.0"
+        assert response.candidates == [
+            allie.DataProductVersionSummary(
+                version_id="2.0.0",
+                name=None,
+                status=1,
+                ts_created=datetime(2026, 11, 30, 10, tzinfo=timezone.utc),
+                ts_updated=datetime(2026, 12, 1, 10, tzinfo=timezone.utc),
+                is_peer_minted=True,
+                marketplace_associations=[
+                    allie.DataProductMarketplaceAssociation(
+                        marketplace=allie.DataProductMarketplaceAssociationMarketplace(external_id="finance:internal", name="Finance Internal"),
+                        state=allie.DataProductMarketplaceAssociationState(
+                            status="listed", ts_created=None, ts_updated=datetime(2026, 12, 2, 10, tzinfo=timezone.utc)
+                        ),
+                    )
+                ],
+            )
+        ]
+
+    @pytest.mark.parametrize(
+        ("field_name", "invalid_value", "error_field"),
+        [
+            ("marketplace_id", None, "marketplace_id"),
+            ("resolved_version_id", 2, "resolved_version_id"),
+            ("candidates", None, "candidates"),
+            ("candidates", [{}], "version_id"),
+        ],
+    )
+    def test_active_drafts_response_rejects_invalid_fields(self, field_name: str, invalid_value: object, error_field: str) -> None:
+        """Reject invalid resolution fields instead of returning incomplete data.
+
+        Args:
+            field_name: Response field to replace.
+            invalid_value: Invalid value to use for the field.
+            error_field: Field name expected in the validation error.
+
+        Returns:
+            None. Checks the validation error identifies the field.
+        """
+        response: dict[str, Any] = {"marketplace_id": "finance:public", "resolved_version_id": None, "candidates": []}
+        response[field_name] = invalid_value
+
+        with pytest.raises(ValueError, match=error_field):
+            allie.DataProductActiveDraftsResponse.from_api_response(response)
+    def test_related_feed_parameters_serialize_explicit_bounds(self) -> None:
+        """Preserve boundary values and omit unset query parameters.
+
+        Returns:
+            None. Checks omission and valid limit and offset values.
+        """
+        assert allie.DataProductRelatedFeedsParams().generate_params_dict() == {}
+        assert allie.DataProductRelatedFeedsParams(limit=1).generate_params_dict() == {"limit": 1}
+        assert allie.DataProductRelatedFeedsParams(limit=200, offset=0).generate_params_dict() == {"limit": 200, "offset": 0}
+
+    @pytest.mark.parametrize(("parameter", "value"), [("limit", 0), ("limit", 201), ("limit", True), ("offset", -1), ("offset", 1.5), ("offset", False)])
+    def test_related_feed_parameters_reject_invalid_bounds(self, parameter: str, value: object) -> None:
+        """Raise for page bounds outside the API contract.
+
+        Args:
+            parameter: Query parameter under test.
+            value: Invalid value for that parameter.
+
+        Returns:
+            None. Checks the named validation error.
+        """
+        with pytest.raises(ValueError, match=parameter):
+            allie.DataProductRelatedFeedsParams(**{parameter: value}).generate_params_dict()
+
+    def test_related_feed_maps_nested_models_and_timestamps(self) -> None:
+        """Map feed summaries and keep the latest chart renderer payload intact.
+
+        Returns:
+            None. Checks the SDK types, nulls, timestamps, and raw rendering data.
+        """
+        timestamp = "2026-10-02T09:00:00Z"
+        expected_time = datetime(2026, 10, 2, 9, tzinfo=timezone.utc)
+        creator = {"id": 5, "name": "feed-owner", "display_name": "Feed Owner", "photo_url": None, "url": None}
+        rendered_component = {"chart_spec": {"mark": "bar"}, "html": "<div>Sales chart</div>", "error": None, "query_errors": [], "insights": None, "metric_cards": None}
+        feed = allie.DataProductRelatedFeed.from_api_response(
+            {
+                "id": "feed-uuid",
+                "external_feed_id": "sales-feed",
+                "privacy_mode": "public",
+                "auto_publish_enabled": False,
+                "schedule_enabled": True,
+                "agent_config_id": None,
+                "schedule_cron": "0 9 * * 1",
+                "timezone": "UTC",
+                "status": "active",
+                "created_by": 5,
+                "created_by_info": creator,
+                "schedule_owner": {"id": 5, "user": creator, "since": timestamp},
+                "search_context": "Weekly sales by region.",
+                "page_count": 1,
+                "first_page_title": "Sales",
+                "first_page_description": None,
+                "component_counts": {"charts": 1, "metric_cards": 0, "insights": 0, "tables": 0},
+                "pages": [{"id": "page-uuid", "position": 0, "title": "Sales", "latest_run_status": "approved", "chart_count": 1}],
+                "latest_chart": {
+                    "id": "run-uuid",
+                    "status": "approved",
+                    "triggered_at": timestamp,
+                    "completed_at": None,
+                    "approved_at": timestamp,
+                    "latest_main_component": rendered_component,
+                },
+                "linked_objects": [
+                    {
+                        "object_type": "data_product",
+                        "object_id": "sales",
+                        "name": "Sales product",
+                        "description": None,
+                        "link_metadata": {"primary": True},
+                        "type_specific_data": None,
+                    }
+                ],
+                "subscriber_count": 0,
+                "bookmark_count": 1,
+                "is_bookmarked": True,
+                "bookmarked_at": timestamp,
+                "is_subscribed": False,
+                "permissions": ["view"],
+                "ts_created": timestamp,
+                "ts_updated": "2026-10-02T10:00:00+01:00",
+            }
+        )
+
+        assert feed.created_by_info == allie.DataProductWorkflowUserInfo(**creator)
+        assert feed.schedule_owner == allie.DataProductFeedScheduleOwner(id=5, user=feed.created_by_info, since=expected_time)
+        assert feed.component_counts == allie.DataProductFeedComponentCounts(charts=1)
+        assert feed.pages == [allie.DataProductFeedPageSummary(id="page-uuid", position=0, title="Sales", latest_run_status="approved", chart_count=1)]
+        assert feed.latest_chart == allie.DataProductFeedRunChart(
+            id="run-uuid", status="approved", triggered_at=expected_time, approved_at=expected_time, latest_main_component=rendered_component
+        )
+        assert feed.linked_objects == [allie.DataProductFeedLinkedObject(object_type="data_product", object_id="sales", name="Sales product", link_metadata={"primary": True})]
+        assert feed.bookmarked_at == feed.ts_created == feed.ts_updated == expected_time
+        assert feed.ts_updated.isoformat() == "2026-10-02T10:00:00+01:00"
+        assert feed.permissions == ["view"]
 
     def test_bookmark_parameters_serialize_explicit_values(self) -> None:
         """Send documented parameter names and preserve False and zero values.
