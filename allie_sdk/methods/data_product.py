@@ -23,6 +23,7 @@ from ..models.data_product_model import (
     DataMarketplaceParams,
     DataMarketplaceSpec,
     DataProduct,
+    DataProductActiveDraftsResponse,
     DataProductCheck,
     DataProductCheckResultItem,
     DataProductNotification,
@@ -31,16 +32,21 @@ from ..models.data_product_model import (
     DataProductNotificationSettings,
     DataProductNotificationSettingsUpdate,
     DataProductNotificationsResponse,
+    DataProductDriftCheckResponse,
     DataProductParams,
     DataProductPermission,
     DataProductPermissionParams,
     DataProductPublicationResponse,
     DataProductPublishParams,
+    DataProductRelatedFeedsParams,
+    DataProductRelatedFeedsResponse,
     DataProductReviewsParams,
     DataProductReviewsResponse,
     DataProductSearchQuery,
     DataProductSearchResponse,
     DataProductSpec,
+    DataProductSyncConfigResponse,
+    DataProductSyncConfigUpdate,
     DataProductVersionStatusUpdate,
     DataProductWithMarketplaceInfo,
     DataProductWorkflowActionRequest,
@@ -228,6 +234,7 @@ class AlationDataProduct(RequestHandler):
             | PublishedDataProductParams
             | DataProductReviewsParams
             | DataProductNotificationParams
+            | DataProductRelatedFeedsParams
             | None
         ),
     ) -> bool:
@@ -425,6 +432,43 @@ class AlationDataProduct(RequestHandler):
             return [DataProduct.from_api_response(item) for item in response]
         return []
 
+    def bookmark_data_product(self, product_id: str) -> JobDetails:
+        """Bookmark a data product for the authenticated user.
+
+        Repeating the request for the same product leaves it bookmarked.
+
+        Args:
+            product_id: External identifier of the data product to bookmark.
+
+        Returns:
+            JobDetails: A successful operation with the API response in result.
+            Read the confirmation message from result["message"].
+
+        Raises:
+            InvalidPostBody: If the product identifier is invalid.
+            ValueError: If the response does not contain a string message.
+            requests.HTTPError: If the request fails.
+
+        Official documentation: https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/data-products/bookmark_data_product.md
+        """
+        if not isinstance(product_id, str) or not product_id.strip() or product_id in (".", ".."):
+            message = "'product_id' must be a non-blank external data product identifier."
+            LOGGER.error(message)
+            raise InvalidPostBody(message)
+
+        encoded_product_id = quote(product_id, safe=":")
+        LOGGER.info("Bookmarking data product '%s' for the authenticated user.", product_id)
+        response = self.post(
+            url=f"/dps/integration/data-products/v1/data-product/{encoded_product_id}/bookmark/",
+            body=None,
+        )
+        if not isinstance(response, dict) or not isinstance(response.get("message"), str):
+            message = "Invalid bookmark data product response. Expected an object with a string 'message'."
+            LOGGER.error(message)
+            raise ValueError(message)
+
+        return JobDetails.from_api_response(self._map_request_success_to_job_details(response_data=response))
+
     def get_bookmarked_data_products(
         self,
         query_params: BookmarkedDataProductParams | None = None,
@@ -473,6 +517,93 @@ class AlationDataProduct(RequestHandler):
             LOGGER.error("Invalid bookmarked data products response: %s", error)
             raise ValueError(f"Invalid bookmarked data products response: {error}") from error
         return bookmarks
+
+    def unbookmark_data_product(self, product_id: str) -> JobDetails:
+        """Remove the authenticated user's bookmark for a data product.
+
+        This operation also succeeds if the product is already unbookmarked.
+
+        Args:
+            product_id: Non-empty external identifier of the data product.
+
+        Returns:
+            JobDetails: Successful status with the confirmation in msg and the
+            API response dictionary in result.
+
+        Raises:
+            InvalidPostBody: If the product identifier is missing.
+            TypeError: If the request handler returns an invalid job dictionary.
+            ValueError: If the successful response lacks a string message.
+            requests.HTTPError: If the API rejects the request.
+
+        Official documentation: https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/data-products/unbookmark_data_product.md
+        """
+        self._validate_identifier(product_id, "product_id")
+
+        LOGGER.info("Removing the authenticated user's bookmark for data product '%s'.", product_id)
+        encoded_product_id = quote(product_id, safe=":")
+        response = self.delete(
+            url=f"/dps/integration/data-products/v1/data-product/{encoded_product_id}/bookmark/",
+        )
+        if not isinstance(response, dict):
+            raise TypeError(f"Expected a dictionary, got {type(response).__name__}")
+
+        job = JobDetails.from_api_response(response)
+        message = job.result.get("message") if isinstance(job.result, dict) else None
+        if not isinstance(message, str):
+            error_message = "Invalid data product bookmark removal response. Expected a string 'message'."
+            LOGGER.error(error_message)
+            raise ValueError(error_message)
+        job.msg = message
+        return job
+    def get_data_product_active_drafts(
+        self,
+        product_id: str,
+        marketplace_id: str | None = None,
+    ) -> DataProductActiveDraftsResponse:
+        """List unlisted product versions eligible to become the next marketplace listing.
+
+        Args:
+            product_id: External identifier of the data product.
+            marketplace_id: External identifier of the marketplace to resolve against.
+                If omitted, Alation uses the tenant's marketplace when there is exactly one.
+
+        Returns:
+            DataProductActiveDraftsResponse: The marketplace, the version Alation would
+            select, and eligible candidates in resolver priority order. If no version
+            is eligible, the resolved version ID is None and the candidate list is empty.
+
+        Raises:
+            InvalidPostBody: If product_id is invalid.
+            ValueError: If marketplace_id has the wrong type or the response is malformed.
+            requests.HTTPError: If Alation rejects the request, including a 422 when
+                marketplace_id is omitted for a tenant with multiple marketplaces.
+
+        Official documentation: https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/data-products/list_active_drafts.md
+        """
+        if not isinstance(product_id, str) or not product_id.strip() or product_id in (".", ".."):
+            message = "'product_id' must be a valid non-empty data product identifier."
+            LOGGER.error(message)
+            raise InvalidPostBody(message)
+        if marketplace_id is not None and not isinstance(marketplace_id, str):
+            message = "'marketplace_id' must be a string or None."
+            LOGGER.error(message)
+            raise ValueError(message)
+
+        LOGGER.info(f"Fetching active-draft candidates for data product '{product_id}'.")
+        encoded_product_id = quote(product_id, safe="")
+        response = self.get(
+            url=f"/dps/integration/data-products/v1/data-product/{encoded_product_id}/active-drafts/",
+            query_params={"marketplace_id": marketplace_id} if marketplace_id is not None else None,
+            pagination=False,
+        )
+        try:
+            if not isinstance(response, dict):
+                raise ValueError("Expected a JSON object.")
+            return DataProductActiveDraftsResponse.from_api_response(response)
+        except (TypeError, ValueError) as error:
+            LOGGER.error(f"Invalid active-drafts response for data product '{product_id}': {error}")
+            raise ValueError(f"Invalid active-drafts response: {error}") from error
 
     def get_data_product_reviews(
         self,
@@ -768,6 +899,73 @@ class AlationDataProduct(RequestHandler):
         response = self.patch(url=url, body=body)
         updated_settings = self._parse_notification_settings_response(response)
         return JobDetails.from_api_response(self._map_request_success_to_job_details(response_data=updated_settings))
+    def get_related_feeds(
+        self,
+        external_product_id: str,
+        query_params: DataProductRelatedFeedsParams | None = None,
+    ) -> DataProductRelatedFeedsResponse:
+        """List active feeds linked to a data product and visible to the caller.
+
+        Fetch all pages unless limit or offset is explicitly set.
+
+        Args:
+            external_product_id: External identifier of the data product.
+            query_params: Optional feed page bounds.
+
+        Returns:
+            Typed feed results, the total count, and page links. When fetching
+            all pages, count and previous come from the first page and next is None.
+
+        Raises:
+            UnsupportedQueryParams: If query_params has the wrong model type.
+            ValueError: If the product identifier, bounds, or response are invalid.
+            requests.HTTPError: If any page request fails.
+
+        Official documentation: https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/data-products/get_related_feeds.md
+        """
+        if not isinstance(external_product_id, str) or not external_product_id.strip():
+            message = "'external_product_id' must be a non-empty string."
+            LOGGER.error(message)
+            raise ValueError(message)
+        if query_params is not None and not isinstance(query_params, DataProductRelatedFeedsParams):
+            message = "'query_params' must be a DataProductRelatedFeedsParams instance or None."
+            LOGGER.error(message)
+            raise UnsupportedQueryParams(message)
+
+        encoded_product_id = quote(external_product_id, safe=":")
+        path = f"/dps/integration/data-products/v1/data-product/{encoded_product_id}/related-feeds/"
+        params = query_params.generate_params_dict() if query_params is not None else None
+        paginate = self._paginate_when_unbounded(query_params)
+        LOGGER.info("Fetching feeds linked to data product %s.", external_product_id)
+
+        feeds = None
+        offset = 0
+        latest_count = 0
+        try:
+            while True:
+                for body in self._iter_nested_pages(url=path, query_params=params, pagination=paginate, require_same_path=True):
+                    page = DataProductRelatedFeedsResponse.from_api_response(body)
+                    latest_count = page.count
+                    if feeds is None:
+                        feeds = page
+                    else:
+                        feeds.results.extend(page.results)
+                        feeds.next = page.next
+
+                if feeds is None:
+                    raise ValueError("No feed page was returned.")
+                returned_count = len(feeds.results)
+                if not paginate or returned_count >= latest_count:
+                    return feeds
+                if returned_count == offset:
+                    raise ValueError("Feed pagination returned no results before reaching the reported count.")
+
+                # Some Data Products API responses leave next null and require an explicit offset.
+                offset = returned_count
+                params = {"offset": offset}
+        except (TypeError, ValueError) as error:
+            LOGGER.error("Invalid related feeds response: %s", error)
+            raise ValueError(f"Invalid related feeds response: {error}") from error
 
     def get_spec(self, item_type: Literal["product", "marketplace", "template"]) -> str:
         """Get the JSON Schema that describes an item type.
@@ -966,6 +1164,45 @@ class AlationDataProduct(RequestHandler):
             return JobDetails.from_api_response(mapped_response)
         else:
             return None
+
+    def update_data_product_sync_config(
+        self,
+        product_id: str,
+        sync_config: DataProductSyncConfigUpdate,
+    ) -> JobDetails:
+        """Update automatic sync and export settings for a data product.
+
+        Args:
+            product_id (str): External ID of the data product.
+            sync_config (DataProductSyncConfigUpdate): Settings to include in the update.
+
+        Returns:
+            JobDetails: Successful operation with a DataProductSyncConfigResponse
+            containing both current settings in result.
+
+        Raises:
+            InvalidPostBody: If the product ID is blank or invalid, or a setting has an invalid value.
+            UnsupportedPostBody: If sync_config is not a DataProductSyncConfigUpdate.
+            ValueError: If the response does not contain both required boolean settings.
+            requests.HTTPError: If the update request fails.
+
+        Official documentation: https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/data-products/update_sync_config.md
+        """
+        if not isinstance(product_id, str) or not product_id.strip():
+            message = "'product_id' must be a non-empty external data product ID string."
+            LOGGER.error(message)
+            raise InvalidPostBody(message)
+        validate_rest_payload(payload=[sync_config], expected_types=(DataProductSyncConfigUpdate,))
+        payload = sync_config.generate_api_payload()
+
+        LOGGER.info(f"Updating sync configuration for data product '{product_id}'.")
+        encoded_product_id = quote(product_id, safe=":")
+        response = self.patch(
+            url=f"/dps/integration/data-products/v1/data-product/{encoded_product_id}/sync-config",
+            body=payload,
+        )
+        updated_config = DataProductSyncConfigResponse.from_api_response(response)
+        return JobDetails.from_api_response(self._map_request_success_to_job_details(response_data=updated_config))
 
     @overload
     def get_data_product(self, data_product_id: str, output_format: Literal["dataproduct"] = "dataproduct") -> DataProduct:
@@ -1183,6 +1420,46 @@ class AlationDataProduct(RequestHandler):
             updated_product = DataProduct.from_api_response(response)
         mapped_response = self._map_request_success_to_job_details(response_data=updated_product)
         return JobDetails.from_api_response(mapped_response)
+
+    def trigger_drift_check(self, product_id: str, version_id: str) -> JobDetails:
+        """Run a full drift check for a ready or draft data product version.
+
+        This synchronous check detects structural and logical metadata changes.
+        When it finds drift, Alation creates or updates a ``drift_heal`` peer revision.
+
+        Args:
+            product_id (str): External identifier of the data product.
+            version_id (str): External identifier of the version to check.
+
+        Returns:
+            JobDetails: Successful operation with a DataProductDriftCheckResponse
+            in result. Its peer_created field is the flag returned by Alation.
+
+        Raises:
+            InvalidPostBody: If the product or version identifier is missing.
+            ValueError: If the response does not contain a boolean peer_created field.
+            requests.HTTPError: If the API rejects the request, including HTTP 422
+                for archived or cancelled versions.
+
+        Official documentation: https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/data-products/trigger_drift_check.md
+        """
+        self._validate_identifier(product_id, "product_id")
+        self._validate_identifier(version_id, "version_id")
+
+        LOGGER.info(f"Running a drift check for data product '{product_id}' version '{version_id}'.")
+        product_path = quote(product_id, safe=":")
+        version_path = quote(version_id, safe=":")
+        response = self.post(
+            url=f"/dps/integration/data-products/v1/data-product/{product_path}/version/{version_path}/drift-check",
+            body=None,
+        )
+        if not isinstance(response, dict) or not isinstance(response.get("peer_created"), bool):
+            message = "Drift check responses must include a boolean 'peer_created' field."
+            LOGGER.error(message)
+            raise ValueError(message)
+
+        result = DataProductDriftCheckResponse.from_api_response(response)
+        return JobDetails.from_api_response(self._map_request_success_to_job_details(response_data=result))
 
     def delete_data_product_version(self, product_id: str, version_id: str) -> JobDetails:
         """Delete a particular version of a data product.

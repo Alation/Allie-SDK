@@ -29,6 +29,7 @@ from allie_sdk.models.data_product_model import (
     DataProductSpecDefinition,
     DataProductStandard,
     DataProductStandardDisplayName,
+    DataProductSyncConfigUpdate,
     DataProductVersionStatusUpdate,
     DataProductWithMarketplaceInfo,
     DataProductWorkflowActionRequest,
@@ -210,6 +211,215 @@ class TestDataProductModels:
 
         with pytest.raises(InvalidPostBody, match=setting):
             settings.generate_api_payload()
+    @pytest.mark.parametrize(
+        "settings",
+        [
+            {},
+            {"auto_sync_on_mde": False},
+            {"auto_export_on_publish": True},
+            {"auto_sync_on_mde": None, "auto_export_on_publish": False},
+            {"auto_export_on_publish": None},
+        ],
+    )
+    def test_sync_config_update_payload(self, settings: dict[str, Any]) -> None:
+        """Serialize the supplied settings and preserve False and explicit null.
+
+        Args:
+            settings (dict[str, Any]): Values to pass to the sync update model.
+
+        Returns:
+            None: Assertions verify the payload and public model export.
+        """
+        assert allie.DataProductSyncConfigUpdate is DataProductSyncConfigUpdate
+        assert DataProductSyncConfigUpdate(**settings).generate_api_payload() == settings
+
+    @pytest.mark.parametrize(
+        ("name", "value"),
+        [("auto_sync_on_mde", 0), ("auto_export_on_publish", "false")],
+    )
+    def test_sync_config_update_rejects_invalid_setting(self, name: str, value: object) -> None:
+        """Reject values that cannot be represented as a boolean or null.
+
+        Args:
+            name (str): Sync configuration field to validate.
+            value (object): Invalid value to assign to the field.
+
+        Returns:
+            None: An assertion verifies that validation names the invalid field.
+        """
+        sync_config = DataProductSyncConfigUpdate()
+        setattr(sync_config, name, value)
+        with pytest.raises(InvalidPostBody, match=name):
+            sync_config.generate_api_payload()
+    def test_active_drafts_response_maps_version_details(self) -> None:
+        """Map candidate versions, timestamps, and marketplace associations.
+
+        Returns:
+            None. Checks all candidate fields and nested models.
+        """
+        response = allie.DataProductActiveDraftsResponse.from_api_response(
+            {
+                "marketplace_id": "finance:public",
+                "resolved_version_id": "2.0.0",
+                "candidates": [
+                    {
+                        "version_id": "2.0.0",
+                        "name": None,
+                        "status": 1,
+                        "ts_created": "2026-11-30T10:00:00Z",
+                        "ts_updated": "2026-12-01T10:00:00+00:00",
+                        "is_peer_minted": True,
+                        "marketplace_associations": [
+                            {
+                                "marketplace": {"external_id": "finance:internal", "name": "Finance Internal"},
+                                "state": {"status": "listed", "ts_created": None, "ts_updated": "2026-12-02T10:00:00Z"},
+                            }
+                        ],
+                    }
+                ],
+            }
+        )
+
+        assert response.marketplace_id == "finance:public"
+        assert response.resolved_version_id == "2.0.0"
+        assert response.candidates == [
+            allie.DataProductVersionSummary(
+                version_id="2.0.0",
+                name=None,
+                status=1,
+                ts_created=datetime(2026, 11, 30, 10, tzinfo=timezone.utc),
+                ts_updated=datetime(2026, 12, 1, 10, tzinfo=timezone.utc),
+                is_peer_minted=True,
+                marketplace_associations=[
+                    allie.DataProductMarketplaceAssociation(
+                        marketplace=allie.DataProductMarketplaceAssociationMarketplace(external_id="finance:internal", name="Finance Internal"),
+                        state=allie.DataProductMarketplaceAssociationState(
+                            status="listed", ts_created=None, ts_updated=datetime(2026, 12, 2, 10, tzinfo=timezone.utc)
+                        ),
+                    )
+                ],
+            )
+        ]
+
+    @pytest.mark.parametrize(
+        ("field_name", "invalid_value", "error_field"),
+        [
+            ("marketplace_id", None, "marketplace_id"),
+            ("resolved_version_id", 2, "resolved_version_id"),
+            ("candidates", None, "candidates"),
+            ("candidates", [{}], "version_id"),
+        ],
+    )
+    def test_active_drafts_response_rejects_invalid_fields(self, field_name: str, invalid_value: object, error_field: str) -> None:
+        """Reject invalid resolution fields instead of returning incomplete data.
+
+        Args:
+            field_name: Response field to replace.
+            invalid_value: Invalid value to use for the field.
+            error_field: Field name expected in the validation error.
+
+        Returns:
+            None. Checks the validation error identifies the field.
+        """
+        response: dict[str, Any] = {"marketplace_id": "finance:public", "resolved_version_id": None, "candidates": []}
+        response[field_name] = invalid_value
+
+        with pytest.raises(ValueError, match=error_field):
+            allie.DataProductActiveDraftsResponse.from_api_response(response)
+    def test_related_feed_parameters_serialize_explicit_bounds(self) -> None:
+        """Preserve boundary values and omit unset query parameters.
+
+        Returns:
+            None. Checks omission and valid limit and offset values.
+        """
+        assert allie.DataProductRelatedFeedsParams().generate_params_dict() == {}
+        assert allie.DataProductRelatedFeedsParams(limit=1).generate_params_dict() == {"limit": 1}
+        assert allie.DataProductRelatedFeedsParams(limit=200, offset=0).generate_params_dict() == {"limit": 200, "offset": 0}
+
+    @pytest.mark.parametrize(("parameter", "value"), [("limit", 0), ("limit", 201), ("limit", True), ("offset", -1), ("offset", 1.5), ("offset", False)])
+    def test_related_feed_parameters_reject_invalid_bounds(self, parameter: str, value: object) -> None:
+        """Raise for page bounds outside the API contract.
+
+        Args:
+            parameter: Query parameter under test.
+            value: Invalid value for that parameter.
+
+        Returns:
+            None. Checks the named validation error.
+        """
+        with pytest.raises(ValueError, match=parameter):
+            allie.DataProductRelatedFeedsParams(**{parameter: value}).generate_params_dict()
+
+    def test_related_feed_maps_nested_models_and_timestamps(self) -> None:
+        """Map feed summaries and keep the latest chart renderer payload intact.
+
+        Returns:
+            None. Checks the SDK types, nulls, timestamps, and raw rendering data.
+        """
+        timestamp = "2026-10-02T09:00:00Z"
+        expected_time = datetime(2026, 10, 2, 9, tzinfo=timezone.utc)
+        creator = {"id": 5, "name": "feed-owner", "display_name": "Feed Owner", "photo_url": None, "url": None}
+        rendered_component = {"chart_spec": {"mark": "bar"}, "html": "<div>Sales chart</div>", "error": None, "query_errors": [], "insights": None, "metric_cards": None}
+        feed = allie.DataProductRelatedFeed.from_api_response(
+            {
+                "id": "feed-uuid",
+                "external_feed_id": "sales-feed",
+                "privacy_mode": "public",
+                "auto_publish_enabled": False,
+                "schedule_enabled": True,
+                "agent_config_id": None,
+                "schedule_cron": "0 9 * * 1",
+                "timezone": "UTC",
+                "status": "active",
+                "created_by": 5,
+                "created_by_info": creator,
+                "schedule_owner": {"id": 5, "user": creator, "since": timestamp},
+                "search_context": "Weekly sales by region.",
+                "page_count": 1,
+                "first_page_title": "Sales",
+                "first_page_description": None,
+                "component_counts": {"charts": 1, "metric_cards": 0, "insights": 0, "tables": 0},
+                "pages": [{"id": "page-uuid", "position": 0, "title": "Sales", "latest_run_status": "approved", "chart_count": 1}],
+                "latest_chart": {
+                    "id": "run-uuid",
+                    "status": "approved",
+                    "triggered_at": timestamp,
+                    "completed_at": None,
+                    "approved_at": timestamp,
+                    "latest_main_component": rendered_component,
+                },
+                "linked_objects": [
+                    {
+                        "object_type": "data_product",
+                        "object_id": "sales",
+                        "name": "Sales product",
+                        "description": None,
+                        "link_metadata": {"primary": True},
+                        "type_specific_data": None,
+                    }
+                ],
+                "subscriber_count": 0,
+                "bookmark_count": 1,
+                "is_bookmarked": True,
+                "bookmarked_at": timestamp,
+                "is_subscribed": False,
+                "permissions": ["view"],
+                "ts_created": timestamp,
+                "ts_updated": "2026-10-02T10:00:00+01:00",
+            }
+        )
+
+        assert feed.created_by_info == allie.DataProductWorkflowUserInfo(**creator)
+        assert feed.schedule_owner == allie.DataProductFeedScheduleOwner(id=5, user=feed.created_by_info, since=expected_time)
+        assert feed.component_counts == allie.DataProductFeedComponentCounts(charts=1)
+        assert feed.pages == [allie.DataProductFeedPageSummary(id="page-uuid", position=0, title="Sales", latest_run_status="approved", chart_count=1)]
+        assert feed.latest_chart == allie.DataProductFeedRunChart(
+            id="run-uuid", status="approved", triggered_at=expected_time, approved_at=expected_time, latest_main_component=rendered_component
+        )
+        assert feed.linked_objects == [allie.DataProductFeedLinkedObject(object_type="data_product", object_id="sales", name="Sales product", link_metadata={"primary": True})]
+        assert feed.bookmarked_at == feed.ts_created == feed.ts_updated == expected_time
+        assert feed.ts_updated.isoformat() == "2026-10-02T10:00:00+01:00"
+        assert feed.permissions == ["view"]
 
     def test_bookmark_parameters_serialize_explicit_values(self) -> None:
         """Send documented parameter names and preserve False and zero values.

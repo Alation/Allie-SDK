@@ -232,6 +232,20 @@ if example_switches.getboolean("UPDATE_DATA_PRODUCT_NOTIFICATION_SETTINGS", fall
     )
     settings_job = alation.data_product.update_data_product_notification_settings(product_id=DATA_PRODUCT_ID, settings=settings_update)
     logging.info(f"Updated notification settings for {DATA_PRODUCT_ID} to {settings_job.result}.")
+# LIST FEEDS LINKED TO A DATA PRODUCT
+# ================================
+
+if example_switches.getboolean("LIST_RELATED_FEEDS", fallback=False):
+    related_feeds = alation.data_product.get_related_feeds(
+        external_product_id=DATA_PRODUCT_ID,
+        query_params=allie.DataProductRelatedFeedsParams(
+            limit=data_product_settings.getint("RELATED_FEEDS_LIMIT", fallback=None),
+            offset=data_product_settings.getint("RELATED_FEEDS_OFFSET", fallback=None),
+        ),
+    )
+    logging.info(f"Fetched {len(related_feeds.results)} of {related_feeds.count} visible feeds linked to {DATA_PRODUCT_ID}.")
+    for feed in related_feeds.results:
+        logging.info(f"Feed {feed.external_feed_id} has {feed.page_count} page(s).")
 
 # ================================
 # LIST DATA PRODUCTS
@@ -245,6 +259,14 @@ if example_switches.getboolean("LIST_DATA_PRODUCTS"):
         )
     )
     logging.info(f"Fetched {len(data_products)} data product row(s).")
+
+# ================================
+# BOOKMARK A DATA PRODUCT
+# ================================
+
+if example_switches.getboolean("BOOKMARK_DATA_PRODUCT", fallback=False):
+    bookmark_job = alation.data_product.bookmark_data_product(product_id=DATA_PRODUCT_ID)
+    logging.info(f"{DATA_PRODUCT_ID}: {bookmark_job.result['message']}")
 
 # ================================
 # LIST BOOKMARKED DATA PRODUCTS
@@ -286,6 +308,21 @@ if example_switches.getboolean("LIST_DATA_PRODUCT_REVIEWS", fallback=False):
                 logging.info(f"Version {review.external_version_id} has a pending {review.type} peer revision ({review.target_id}).")
 
 # ================================
+# LIST ACTIVE-DRAFT CANDIDATES
+# ================================
+
+if example_switches.getboolean("LIST_DATA_PRODUCT_ACTIVE_DRAFTS", fallback=False):
+    active_drafts = alation.data_product.get_data_product_active_drafts(
+        product_id=DATA_PRODUCT_ID,
+        marketplace_id=data_product_settings.get("ACTIVE_DRAFTS_MARKETPLACE_ID", fallback="") or None,
+    )
+    logging.info(f"Found {len(active_drafts.candidates)} active-draft candidate(s) in {active_drafts.marketplace_id}.")
+    if active_drafts.resolved_version_id is not None:
+        logging.info(f"Alation would select version {active_drafts.resolved_version_id}.")
+    for candidate in active_drafts.candidates:
+        logging.info(f"Candidate version {candidate.version_id} has status {candidate.status}.")
+
+# ================================
 # FETCH A DATA PRODUCT VERSION
 # ================================
 
@@ -314,7 +351,7 @@ if example_switches.getboolean("FETCH_DATA_PRODUCT_VERSION"):
 # UPDATE DATA PRODUCT VERSION STATUS
 # ================================
 
-if example_switches.getboolean("UPDATE_DATA_PRODUCT_VERSION_STATUS"):
+if example_switches.getboolean("UPDATE_DATA_PRODUCT_VERSION_STATUS", fallback=False):
     update_result = alation.data_product.update_data_product_version_status(
         product_id=DATA_PRODUCT_ID,
         version_id=DATA_PRODUCT_VERSION,
@@ -323,6 +360,17 @@ if example_switches.getboolean("UPDATE_DATA_PRODUCT_VERSION_STATUS"):
     updated_version = update_result.result
     logging.info(f"Version status update: {update_result.status}.")
     logging.info(f"Updated version {updated_version.version_id} to status {updated_version.status}.")
+
+# ================================
+# TRIGGER A DATA PRODUCT VERSION DRIFT CHECK
+# ================================
+
+if example_switches.getboolean("TRIGGER_DRIFT_CHECK", fallback=False):
+    drift_check_job = alation.data_product.trigger_drift_check(
+        product_id=DATA_PRODUCT_ID,
+        version_id=DATA_PRODUCT_VERSION,
+    )
+    logging.info(f"Drift check completed with status {drift_check_job.status}, peer_created={drift_check_job.result.peer_created}.")
 
 # ================================
 # CREATE DATA MARKETPLACE
@@ -499,6 +547,21 @@ if example_switches.getboolean("UPDATE_DATA_PRODUCT"):
 
 
 # ================================
+# UPDATE DATA PRODUCT SYNC CONFIGURATION
+# ================================
+
+if example_switches.getboolean("UPDATE_DATA_PRODUCT_SYNC_CONFIG", fallback=False):
+    sync_config_job = alation.data_product.update_data_product_sync_config(
+        product_id=DATA_PRODUCT_ID,
+        sync_config=allie.DataProductSyncConfigUpdate(
+            auto_sync_on_mde=data_product_settings.getboolean("AUTO_SYNC_ON_MDE", fallback=True),
+            auto_export_on_publish=data_product_settings.getboolean("AUTO_EXPORT_ON_PUBLISH", fallback=False),
+        ),
+    )
+    logging.info(f"Updated sync configuration for {DATA_PRODUCT_ID}: {sync_config_job.result}")
+
+
+# ================================
 # UPDATE A PUBLISHED DATA PRODUCT
 # ================================
 
@@ -594,6 +657,9 @@ if remove_notification or purge_notification:
     if purge_notification:
         deletion_job = alation.data_product.delete_data_product_notification(DATA_PRODUCT_ID, notification_id, permanent=True)
         logging.info(f"Permanent deletion of notification {notification_id}: {deletion_job.status}.")
+if example_switches.getboolean("UNBOOKMARK_DATA_PRODUCT", fallback=False):
+    unbookmark_job = alation.data_product.unbookmark_data_product(product_id=DATA_PRODUCT_ID)
+    logging.info("Remove bookmark result for %s (%s) %s", DATA_PRODUCT_ID, unbookmark_job.status, unbookmark_job.msg)
 
 if example_switches.getboolean("UNPUBLISH_PRODUCT_FROM_MARKETPLACE"):
     unpublication_job = alation.data_product.unpublish_data_product(

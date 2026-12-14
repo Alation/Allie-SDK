@@ -16,10 +16,11 @@ from .data_product_model import (
     DataProduct,
     DataProductNotification,
     DataProductNotificationSettings,
+    DataProductDriftCheckResponse,
     DataProductPublicationResponse,
+    DataProductSyncConfigResponse,
     DataProductWorkflowRequest,
 )
-
 
 @dataclass
 class AsyncJobDetails(BaseClass):
@@ -50,8 +51,9 @@ class JobDetails(BaseClass):
     status: Literal["successful", "partially_successful", "failed"]
     msg: str = field(default = None)
     result: (
-        str | dict | list | DataMarketplace | DataProduct | DataProductNotification | DataProductNotificationSettings
-        | DataProductPublicationResponse | DataProductWorkflowRequest
+        str | dict | list | DataMarketplace | DataProduct | DataProductDriftCheckResponse | DataProductPublicationResponse 
+        | DataProductNotification | DataProductNotificationSettings
+        | DataProductSyncConfigResponse | DataProductWorkflowRequest
         | AlationAIDataProductTask | AlationAIGenerateRelationshipsResponse | AlationAIReviseDataProductResponse
     ) = field(default = None)
 
