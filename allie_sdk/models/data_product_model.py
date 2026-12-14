@@ -1236,6 +1236,71 @@ class DataProductNotificationParams(BaseParams):
 
 
 @dataclass(kw_only=True)
+class DataProductNotificationCreate(BaseClass):
+    """Request body for creating a manual data product notification.
+
+    Attributes:
+        title: Notification title of at most 200 characters.
+        body: Optional notification text.
+        visibility: Audience for the notification. Defaults to "all".
+        urgent: Whether to mark the notification as urgent. Defaults to False.
+        send_email: Email delivery override. None uses Alation's automatic behavior.
+        status: Lifecycle status, either "draft" or "active". Defaults to "active".
+
+    Official documentation: https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/data-products/create_notification.md
+    """
+
+    title: str
+    body: str | None = None
+    visibility: Literal["consumer", "internal", "all"] = "all"
+    urgent: bool = False
+    send_email: bool | None = None
+    status: Literal["draft", "active"] = "active"
+
+    def generate_api_payload(self) -> dict[str, Any]:
+        """Validate and serialize the manual notification request.
+
+        Args:
+            self: Notification request to serialize.
+
+        Returns:
+            Request fields with unset nullable values omitted.
+
+        Raises:
+            InvalidPostBody: If a field does not meet the API requirements.
+
+        Official documentation: https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/data-products/create_notification.md
+        """
+        message = None
+        if not isinstance(self.title, str) or len(self.title) > 200:
+            message = "Notification 'title' must be a string of at most 200 characters."
+        elif self.body is not None and not isinstance(self.body, str):
+            message = "Notification 'body' must be a string or None."
+        elif self.visibility not in ("consumer", "internal", "all"):
+            message = "Notification 'visibility' must be 'consumer', 'internal', or 'all'."
+        elif not isinstance(self.urgent, bool):
+            message = "Notification 'urgent' must be a boolean."
+        elif self.send_email is not None and not isinstance(self.send_email, bool):
+            message = "Notification 'send_email' must be a boolean or None."
+        elif self.status not in ("draft", "active"):
+            message = "Notification 'status' must be 'draft' or 'active'."
+        if message is not None:
+            LOGGER.error(message)
+            raise InvalidPostBody(message)
+
+        LOGGER.debug("Generating a manual data product notification payload.")
+        payload = {
+            "title": self.title,
+            "body": self.body,
+            "visibility": self.visibility,
+            "urgent": self.urgent,
+            "send_email": self.send_email,
+            "status": self.status,
+        }
+        return {name: value for name, value in payload.items() if value is not None}
+
+
+@dataclass(kw_only=True)
 class DataProductNotification(BaseClass):
     """Notification entry returned for a data product.
 

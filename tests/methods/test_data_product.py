@@ -467,6 +467,118 @@ class TestDataProductMethods:
         assert error.value.response.status_code == status_code
         assert error.value.response.json() == {"detail": "Rejected"}
 
+    def test_create_data_product_notification_returns_typed_result(self, requests_mock: Mocker) -> None:
+        """Post the notification fields and map the created entry into a job result.
+
+        Args:
+            requests_mock: Fixture intercepting requests to Alation.
+
+        Returns:
+            None. Checks the encoded path, JSON payload, and typed job result.
+        """
+        notification_id = "4459bebd-7f92-443d-b216-289148606301"
+        path = "/dps/integration/data-products/v1/data-product/finance:sales%2Fsummary%3F/notifications"
+        payload: dict[str, Any] = {
+            "title": "Planned maintenance",
+            "body": "Refreshes resume tomorrow.",
+            "visibility": "internal",
+            "urgent": True,
+            "send_email": False,
+            "status": "draft",
+        }
+        response = {
+            **build_notification(notification_id),
+            **payload,
+            "entry_type": "manual",
+            "source": "user",
+            "external_version_id": None,
+            "email_sent": False,
+            "email_sent_at": None,
+            "created_by": 42,
+        }
+        requests_mock.post(path, status_code=201, json=response)
+
+        job = self.mock_data_product.create_data_product_notification(
+            product_id="finance:sales/summary?",
+            notification=allie.DataProductNotificationCreate(**payload),
+        )
+
+        request = requests_mock.last_request
+        assert requests_mock.call_count == 1
+        assert urlsplit(request.url).path == path
+        assert request.headers["TOKEN"] == "test-token"
+        assert request.json() == payload
+        assert isinstance(job, JobDetails)
+        assert job.status == "successful"
+        assert isinstance(job.result, allie.DataProductNotification)
+        assert vars(job.result) == {
+            **response,
+            "ts_created": datetime(2026, 11, 30, 9, tzinfo=timezone.utc),
+            "ts_updated": datetime(2026, 11, 30, 9, 30, 0, 123000, tzinfo=timezone.utc),
+        }
+
+    def test_create_data_product_notification_validates_arguments(self, requests_mock: Mocker) -> None:
+        """Reject invalid product IDs and request bodies before calling Alation.
+
+        Args:
+            requests_mock: Fixture intercepting requests to Alation.
+
+        Returns:
+            None. Checks exception types and the absence of HTTP requests.
+        """
+        notification = allie.DataProductNotificationCreate(title="Maintenance")
+
+        with pytest.raises(InvalidPostBody, match="'product_id'"):
+            self.mock_data_product.create_data_product_notification(" ", notification)
+        with pytest.raises(UnsupportedPostBody, match="DataProductNotificationCreate"):
+            self.mock_data_product.create_data_product_notification("finance:sales", None)  # type: ignore[arg-type]
+        notification.title = "a" * 201
+        with pytest.raises(InvalidPostBody, match="'title'"):
+            self.mock_data_product.create_data_product_notification("finance:sales", notification)
+        assert requests_mock.call_count == 0
+
+    @pytest.mark.parametrize(
+        ("status_code", "response"),
+        [
+            (403, {"detail": "Forbidden"}),
+            (404, {"detail": "Product not found"}),
+            (422, {"detail": [{"loc": ["body", "title"], "msg": "Invalid title", "type": "value_error"}]}),
+        ],
+    )
+    def test_create_data_product_notification_propagates_http_errors(self, requests_mock: Mocker, status_code: int, response: dict[str, Any]) -> None:
+        """Propagate an unsuccessful creation response with its HTTP status.
+
+        Args:
+            requests_mock: Fixture intercepting requests to Alation.
+            status_code: Error status returned by the endpoint.
+            response: Alation error response body.
+
+        Returns:
+            None. Checks that the original HTTP response is attached to the error.
+        """
+        requests_mock.post(NOTIFICATIONS_PATH, status_code=status_code, json=response)
+
+        with pytest.raises(requests.HTTPError) as error:
+            self.mock_data_product.create_data_product_notification("finance:sales", allie.DataProductNotificationCreate(title="Maintenance"))
+        assert error.value.response.status_code == status_code
+        assert error.value.response.json() == response
+
+    @pytest.mark.parametrize("response", [[], {"id": "4459bebd-7f92-443d-b216-289148606301"}])
+    def test_create_data_product_notification_rejects_malformed_response(self, requests_mock: Mocker, response: object) -> None:
+        """Reject non-object and incomplete notification responses.
+
+        Args:
+            requests_mock: Fixture intercepting requests to Alation.
+            response: Malformed response returned with status 201.
+
+        Returns:
+            None. Checks that the response raises ValueError.
+        """
+        requests_mock.post(NOTIFICATIONS_PATH, status_code=201, json=response)
+
+        with pytest.raises(ValueError, match="Invalid created data product notification response"):
+            self.mock_data_product.create_data_product_notification("finance:sales", allie.DataProductNotificationCreate(title="Maintenance"))
+
     @pytest.mark.parametrize("bounds", [{"limit": 1}, {"offset": 0}, {"limit": 1, "offset": 0}])
     def test_get_data_product_notifications_returns_one_page(self, requests_mock: Mocker, bounds: dict[str, int]) -> None:
         """Send all provided filters and map notification fields and counts.

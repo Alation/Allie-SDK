@@ -4,7 +4,7 @@ Configure ``config.ini`` before running this file from the examples directory:
 
 - ``[api]``: ALATION_BASE_URL and either refresh-token or OAuth credentials.
 - ``[data_product]``: schema and example item types, product/version/marketplace IDs, JSON spec definitions,
-  update values, report values, search text, pagination, bookmark, notification, review and workflow filters,
+  update values, report values, search text, pagination, bookmark filters, notification content and filters, review and workflow filters,
   marketplace listing filters, approval request ID and comment, and permission subject.
 - ``[data_product_examples]``: switches selecting the examples to run.
 
@@ -163,6 +163,25 @@ if example_switches.getboolean("FETCH_A_SINGLE_DATA_PRODUCT"):
         output_format="json",
     )
     logging.info(f"Data product specification as JSON:\n{json.dumps(data_product_json, indent=2, ensure_ascii=False)}")
+
+# ================================
+# CREATE A MANUAL DATA PRODUCT NOTIFICATION
+# ================================
+
+if example_switches.getboolean("CREATE_DATA_PRODUCT_NOTIFICATION", fallback=False):
+    notification_job = alation.data_product.create_data_product_notification(
+        product_id=DATA_PRODUCT_ID,
+        notification=allie.DataProductNotificationCreate(
+            title=data_product_settings["NOTIFICATION_TITLE"],
+            body=data_product_settings.get("NOTIFICATION_BODY") or None,
+            visibility=data_product_settings.get("NOTIFICATION_VISIBILITY", fallback="internal"),
+            urgent=data_product_settings.getboolean("NOTIFICATION_URGENT", fallback=False),
+            send_email=data_product_settings.getboolean("NOTIFICATION_SEND_EMAIL") if data_product_settings.get("NOTIFICATION_SEND_EMAIL") else None,
+            status=data_product_settings.get("NOTIFICATION_STATUS", fallback="draft"),
+        ),
+    )
+    created_notification = notification_job.result
+    logging.info(f"Created notification {created_notification.id} for {DATA_PRODUCT_ID} with status {created_notification.status}.")
 
 # ================================
 # LIST DATA PRODUCT NOTIFICATIONS

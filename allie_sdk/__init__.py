@@ -98,6 +98,7 @@ from .models import (
     DataProductMetadata,
     DataProductMetric,
     DataProductNotification as DataProductNotification,
+    DataProductNotificationCreate as DataProductNotificationCreate,
     DataProductNotificationParams as DataProductNotificationParams,
     DataProductNotificationsResponse as DataProductNotificationsResponse,
     DataProductParams,

@@ -25,6 +25,8 @@ from ..models.data_product_model import (
     DataProduct,
     DataProductCheck,
     DataProductCheckResultItem,
+    DataProductNotification,
+    DataProductNotificationCreate,
     DataProductNotificationParams,
     DataProductNotificationsResponse,
     DataProductParams,
@@ -519,6 +521,65 @@ class AlationDataProduct(RequestHandler):
             raise ValueError(f"Invalid product reviews response: {error}") from error
         return reviews
 
+    @staticmethod
+    def _notifications_path(product_id: str) -> str:
+        """Build the notifications path for an external data product ID.
+
+        Args:
+            product_id: External identifier of the data product.
+
+        Returns:
+            Notifications path with the ID encoded as one path segment.
+
+        Raises:
+            InvalidPostBody: If the product identifier is missing or invalid.
+        """
+        if not isinstance(product_id, str) or not product_id.strip():
+            message = "'product_id' must be a non-empty external data product identifier."
+            LOGGER.error(message)
+            raise InvalidPostBody(message)
+        encoded_product_id = quote(product_id, safe=":")
+        return f"/dps/integration/data-products/v1/data-product/{encoded_product_id}/notifications"
+
+    def create_data_product_notification(
+        self,
+        product_id: str,
+        notification: DataProductNotificationCreate,
+    ) -> JobDetails:
+        """Create a manual notification for a data product.
+
+        Args:
+            product_id: External identifier of the data product.
+            notification: Title, optional body, visibility, urgency, email
+                override, and lifecycle status of the notification.
+
+        Returns:
+            Successful JobDetails with a DataProductNotification in result.
+
+        Raises:
+            InvalidPostBody: If the product identifier or notification fields are invalid.
+            UnsupportedPostBody: If notification is not a DataProductNotificationCreate.
+            ValueError: If Alation returns a malformed notification.
+            requests.HTTPError: If the creation request fails.
+
+        Official documentation: https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/data-products/create_notification.md
+        """
+        url = self._notifications_path(product_id)
+        validate_rest_payload(payload=[notification], expected_types=(DataProductNotificationCreate,))
+        body = notification.generate_api_payload()
+
+        LOGGER.info(f"Creating a manual notification for data product {product_id!r}.")
+        response = self.post(url=url, body=body)
+        try:
+            if not isinstance(response, dict):
+                raise ValueError("Expected a JSON object.")
+            created_notification = DataProductNotification.from_api_response(response)
+        except (TypeError, ValueError) as error:
+            LOGGER.error(f"Invalid created data product notification response: {error}")
+            raise ValueError(f"Invalid created data product notification response: {error}") from error
+
+        return JobDetails.from_api_response(self._map_request_success_to_job_details(response_data=created_notification))
+
     def get_data_product_notifications(
         self,
         product_id: str,
@@ -546,10 +607,7 @@ class AlationDataProduct(RequestHandler):
 
         Official documentation: https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/data-products/list_notifications.md
         """
-        if not isinstance(product_id, str) or not product_id.strip():
-            message = "'product_id' must be a non-empty external data product identifier."
-            LOGGER.error(message)
-            raise InvalidPostBody(message)
+        url = self._notifications_path(product_id)
         if query_params is not None and not isinstance(query_params, DataProductNotificationParams):
             message = "'query_params' must be a DataProductNotificationParams instance or None."
             LOGGER.error(message)
@@ -560,8 +618,6 @@ class AlationDataProduct(RequestHandler):
         if paginate:
             params["limit"] = min(self.page_size, 500)
 
-        encoded_product_id = quote(product_id, safe=":")
-        url = f"/dps/integration/data-products/v1/data-product/{encoded_product_id}/notifications"
         LOGGER.info("Fetching notifications for data product %r.", product_id)
         notifications: DataProductNotificationsResponse | None = None
         while True:

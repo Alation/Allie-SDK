@@ -42,6 +42,58 @@ from allie_sdk.models.data_product_model import (
 
 
 class TestDataProductModels:
+    def test_notification_create_serializes_defaults_and_explicit_values(self) -> None:
+        """Apply the documented defaults and preserve explicit falsy values.
+
+        Returns:
+            None. Checks the required title, defaults, and optional field serialization.
+        """
+        title = "é" * 200
+        assert allie.DataProductNotificationCreate(title=title).generate_api_payload() == {
+            "title": title,
+            "visibility": "all",
+            "urgent": False,
+            "status": "active",
+        }
+        assert allie.DataProductNotificationCreate(
+            title="Maintenance", body="", visibility="consumer", urgent=True, send_email=False, status="draft"
+        ).generate_api_payload() == {
+            "title": "Maintenance",
+            "body": "",
+            "visibility": "consumer",
+            "urgent": True,
+            "send_email": False,
+            "status": "draft",
+        }
+
+    @pytest.mark.parametrize(
+        ("field", "value"),
+        [
+            ("title", None),
+            ("title", "a" * 201),
+            ("body", 1),
+            ("visibility", "public"),
+            ("urgent", 1),
+            ("send_email", "false"),
+            ("status", "removed"),
+        ],
+    )
+    def test_notification_create_rejects_invalid_fields(self, field: str, value: object) -> None:
+        """Validate the type and constraints of each manual notification field.
+
+        Args:
+            field: Name of the request field being tested.
+            value: Invalid field value.
+
+        Returns:
+            None. Checks that serialization raises InvalidPostBody.
+        """
+        notification = allie.DataProductNotificationCreate(title="Maintenance")
+        setattr(notification, field, value)
+
+        with pytest.raises(InvalidPostBody, match=field):
+            notification.generate_api_payload()
+
     def test_notification_parameters_serialize_explicit_values(self) -> None:
         """Check omitted defaults and preserve explicit zero and false values.
 

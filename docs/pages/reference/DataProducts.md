@@ -15,7 +15,7 @@ The Data Products methods use the `/dps/integration/data-products/v1/` API names
 - JSON Schemas for products, marketplaces, and UI page templates
 - Example YAML definitions for products and marketplaces
 - Bookmarked data product listing
-- Data product notifications
+- Manual notification creation and data product notification listing
 - Data product version management
 - Marketplace CRUD
 - Publishing
@@ -69,7 +69,7 @@ Use `DataMarketplaceSpec` when creating or updating a marketplace.
 | `BookmarkedDataProductsResponse` | Bookmarked product versions, total count, and page links. |
 | `BookmarkedDataProduct` | A `DataProduct` with the current user's bookmark details, tenant-wide bookmark count, and optional pending review count. |
 | `DataProductNotificationsResponse` | Data product notifications, total matching count, and optional unread count. |
-| `DataProductNotification` | A notification with its event type, content, visibility, read state, email delivery fields, and timestamps. |
+| `DataProductNotification` | Notification entry returned in list results and in `JobDetails.result` after creation. It includes content, visibility, read state, email delivery fields, and timestamps. |
 | `DataProductSourceInfo` | Catalog object or semantic source linked to a product version. |
 | `DataProductWithMarketplaceInfo` | Data product response with `marketplace_context` and an optional marketplace page-visit `count`. |
 | `MarketplaceFilterOptions` | Ordered enabled filter groups and the deprecated `badges` and `owners` lists. |
@@ -97,6 +97,7 @@ Use `DataMarketplaceSpec` when creating or updating a marketplace.
 |------|------|
 | `DataProductParams` | Optional query parameters for `get_data_products`. |
 | `BookmarkedDataProductParams` | Optional marketplace context, pagination, and pending review flag for `get_bookmarked_data_products`. |
+| `DataProductNotificationCreate` | Request body for `create_data_product_notification`. |
 | `DataProductNotificationParams` | Optional visibility, entry type, status, read state, and pagination for `get_data_product_notifications`. |
 | `DataProductReviewsParams` | Optional product pagination, per-product item limit, and contract alert filter for `get_data_product_reviews`. |
 | `DataMarketplaceParams` | Optional query parameters for `get_data_marketplaces` and `get_data_marketplace`. |
@@ -252,6 +253,51 @@ for product in page.results:
 ```
 
 ### Data Product Notifications
+
+#### Create a Manual Notification
+
+```python
+create_data_product_notification(
+    product_id: str,
+    notification: DataProductNotificationCreate,
+) -> JobDetails
+```
+
+Creates a manual notification for an external data product ID using
+`POST /dps/integration/data-products/v1/data-product/{external_product_id}/notifications`.
+[Official Alation endpoint documentation](https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/data-products/create_notification.md)
+
+| Request field | Meaning |
+|---------------|---------|
+| `title` | Required string of at most 200 characters. |
+| `body` | Optional notification text. |
+| `visibility` | `consumer`, `internal`, or `all` (default). |
+| `urgent` | Marks the notification as urgent. Defaults to `False`. Urgent notifications trigger email subject to visibility and admin settings. |
+| `send_email` | `True` or `False` overrides automatic email delivery. `None` (default) uses Alation's automatic behavior. |
+| `status` | `draft` or `active` (default). |
+
+On HTTP `201`, `JobDetails.status` is `"successful"` and `JobDetails.result`
+contains the created `DataProductNotification`, including its ID, status, and
+timestamps. Invalid request fields raise `InvalidPostBody`, and Alation HTTP
+errors propagate as `requests.HTTPError`.
+
+```python
+from allie_sdk import DataProductNotificationCreate
+
+job = alation.data_product.create_data_product_notification(
+    product_id="finance:last-quarter-sales",
+    notification=DataProductNotificationCreate(
+        title="Upcoming sales data maintenance",
+        body="Sales refreshes will pause during the maintenance window.",
+        visibility="internal",
+        send_email=False,
+        status="draft",
+    ),
+)
+print(job.result.id, job.result.status)
+```
+
+#### List Notifications
 
 ```python
 get_data_product_notifications(
@@ -708,6 +754,14 @@ Enable `LIST_DATA_PRODUCT_NOTIFICATIONS` in `[data_product_examples]` of
 `examples/config.ini` to list notifications for `DATA_PRODUCT_ID`. Use the
 `NOTIFICATIONS_*` settings in `[data_product]` to choose filters and page bounds.
 
+Enable `CREATE_DATA_PRODUCT_NOTIFICATION` in `[data_product_examples]` of
+`examples/config.ini` to create a manual notification for `DATA_PRODUCT_ID`.
+Use the `NOTIFICATION_*` settings in `[data_product]` to configure the request.
+The sample creates an internal draft with email disabled. To list that draft
+after creation, also enable `LIST_DATA_PRODUCT_NOTIFICATIONS` and set
+`NOTIFICATIONS_VISIBILITY=internal`, `NOTIFICATIONS_ENTRY_TYPE=manual`, and
+`NOTIFICATIONS_STATUS=draft`.
+
 Enable `LIST_DATA_PRODUCT_REVIEWS` in `[data_product_examples]` of
 `examples/config.ini` to list pending reviews for the authenticated user's
 products. Set `REVIEWS_ITEMS_LIMIT` and `REVIEWS_INCLUDE_CONTRACT_ALERTS` in
@@ -736,6 +790,9 @@ and enable `LIST_BOOKMARKED_DATA_PRODUCTS_INVALID_LIMIT` in `example_errors/conf
 For invalid notification page size validation, see
 `/example_errors/data_product/get_data_product_notifications_invalid_limit.py`
 and enable `LIST_DATA_PRODUCT_NOTIFICATIONS_INVALID_LIMIT` in `example_errors/config.ini`.
+For manual notification title validation, see
+`/example_errors/data_product/create_data_product_notification_invalid_title.py`
+and enable `CREATE_DATA_PRODUCT_NOTIFICATION_INVALID_TITLE` in `example_errors/config.ini`.
 For invalid review item limit validation, see
 `/example_errors/data_product/get_data_product_reviews_invalid_items_limit.py`
 and enable `LIST_DATA_PRODUCT_REVIEWS_INVALID_ITEMS_LIMIT` in `example_errors/config.ini`.
