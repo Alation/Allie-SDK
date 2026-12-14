@@ -42,6 +42,101 @@ from allie_sdk.models.data_product_model import (
 
 
 class TestDataProductModels:
+    def test_related_feed_parameters_serialize_explicit_bounds(self) -> None:
+        """Preserve boundary values and omit unset query parameters.
+
+        Returns:
+            None. Checks omission and valid limit and offset values.
+        """
+        assert allie.DataProductRelatedFeedsParams().generate_params_dict() == {}
+        assert allie.DataProductRelatedFeedsParams(limit=1).generate_params_dict() == {"limit": 1}
+        assert allie.DataProductRelatedFeedsParams(limit=200, offset=0).generate_params_dict() == {"limit": 200, "offset": 0}
+
+    @pytest.mark.parametrize(("parameter", "value"), [("limit", 0), ("limit", 201), ("limit", True), ("offset", -1), ("offset", 1.5), ("offset", False)])
+    def test_related_feed_parameters_reject_invalid_bounds(self, parameter: str, value: object) -> None:
+        """Raise for page bounds outside the API contract.
+
+        Args:
+            parameter: Query parameter under test.
+            value: Invalid value for that parameter.
+
+        Returns:
+            None. Checks the named validation error.
+        """
+        with pytest.raises(ValueError, match=parameter):
+            allie.DataProductRelatedFeedsParams(**{parameter: value}).generate_params_dict()
+
+    def test_related_feed_maps_nested_models_and_timestamps(self) -> None:
+        """Map feed summaries and keep the latest chart renderer payload intact.
+
+        Returns:
+            None. Checks the SDK types, nulls, timestamps, and raw rendering data.
+        """
+        timestamp = "2026-10-02T09:00:00Z"
+        expected_time = datetime(2026, 10, 2, 9, tzinfo=timezone.utc)
+        creator = {"id": 5, "name": "feed-owner", "display_name": "Feed Owner", "photo_url": None, "url": None}
+        rendered_component = {"chart_spec": {"mark": "bar"}, "html": "<div>Sales chart</div>", "error": None, "query_errors": [], "insights": None, "metric_cards": None}
+        feed = allie.DataProductRelatedFeed.from_api_response(
+            {
+                "id": "feed-uuid",
+                "external_feed_id": "sales-feed",
+                "privacy_mode": "public",
+                "auto_publish_enabled": False,
+                "schedule_enabled": True,
+                "agent_config_id": None,
+                "schedule_cron": "0 9 * * 1",
+                "timezone": "UTC",
+                "status": "active",
+                "created_by": 5,
+                "created_by_info": creator,
+                "schedule_owner": {"id": 5, "user": creator, "since": timestamp},
+                "search_context": "Weekly sales by region.",
+                "page_count": 1,
+                "first_page_title": "Sales",
+                "first_page_description": None,
+                "component_counts": {"charts": 1, "metric_cards": 0, "insights": 0, "tables": 0},
+                "pages": [{"id": "page-uuid", "position": 0, "title": "Sales", "latest_run_status": "approved", "chart_count": 1}],
+                "latest_chart": {
+                    "id": "run-uuid",
+                    "status": "approved",
+                    "triggered_at": timestamp,
+                    "completed_at": None,
+                    "approved_at": timestamp,
+                    "latest_main_component": rendered_component,
+                },
+                "linked_objects": [
+                    {
+                        "object_type": "data_product",
+                        "object_id": "sales",
+                        "name": "Sales product",
+                        "description": None,
+                        "link_metadata": {"primary": True},
+                        "type_specific_data": None,
+                    }
+                ],
+                "subscriber_count": 0,
+                "bookmark_count": 1,
+                "is_bookmarked": True,
+                "bookmarked_at": timestamp,
+                "is_subscribed": False,
+                "permissions": ["view"],
+                "ts_created": timestamp,
+                "ts_updated": "2026-10-02T10:00:00+01:00",
+            }
+        )
+
+        assert feed.created_by_info == allie.DataProductWorkflowUserInfo(**creator)
+        assert feed.schedule_owner == allie.DataProductFeedScheduleOwner(id=5, user=feed.created_by_info, since=expected_time)
+        assert feed.component_counts == allie.DataProductFeedComponentCounts(charts=1)
+        assert feed.pages == [allie.DataProductFeedPageSummary(id="page-uuid", position=0, title="Sales", latest_run_status="approved", chart_count=1)]
+        assert feed.latest_chart == allie.DataProductFeedRunChart(
+            id="run-uuid", status="approved", triggered_at=expected_time, approved_at=expected_time, latest_main_component=rendered_component
+        )
+        assert feed.linked_objects == [allie.DataProductFeedLinkedObject(object_type="data_product", object_id="sales", name="Sales product", link_metadata={"primary": True})]
+        assert feed.bookmarked_at == feed.ts_created == feed.ts_updated == expected_time
+        assert feed.ts_updated.isoformat() == "2026-10-02T10:00:00+01:00"
+        assert feed.permissions == ["view"]
+
     def test_bookmark_parameters_serialize_explicit_values(self) -> None:
         """Send documented parameter names and preserve False and zero values.
 

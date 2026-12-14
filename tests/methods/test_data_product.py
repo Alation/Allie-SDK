@@ -43,6 +43,8 @@ from allie_sdk.models.job_model import JobDetails
 
 PRODUCT_REVIEWS_PATH = "/dps/integration/data-products/v1/data-product/review"
 BOOKMARKS_PATH = "/dps/integration/data-products/v1/data-product/bookmarks/"
+RELATED_FEEDS_PRODUCT_ID = "finance:sales#quarter"
+RELATED_FEEDS_PATH = "/dps/integration/data-products/v1/data-product/finance:sales%23quarter/related-feeds/"
 SPEC_PATH = "/dps/integration/data-products/v1/specs/"
 EXAMPLE_PATH = "/dps/integration/data-products/v1/tools/examples/"
 
@@ -589,6 +591,144 @@ class TestDataProductMethods:
         """
         with pytest.raises(UnsupportedQueryParams, match="BookmarkedDataProductParams"):
             self.mock_data_product.get_bookmarked_data_products(DataProductParams(limit=1))
+
+        assert requests_mock.call_count == 0
+
+    @pytest.mark.parametrize("bounds", [{"limit": 1}, {"offset": 0}, {"limit": 1, "offset": 0}])
+    def test_get_related_feeds_returns_one_page(self, requests_mock: Mocker, bounds: dict[str, int]) -> None:
+        """Use the encoded external ID and send explicit pagination bounds.
+
+        Args:
+            requests_mock: Fixture intercepting requests to Alation.
+            bounds: Explicit feed page bounds to serialize.
+
+        Returns:
+            None. Checks the route, query, and typed response.
+        """
+        requests_mock.get(
+            f"https://test.com{RELATED_FEEDS_PATH}",
+            json={"count": 2, "next": "?offset=1", "previous": None, "results": [{"id": "feed-uuid", "external_feed_id": "sales-feed"}]},
+        )
+
+        feeds = self.mock_data_product.get_related_feeds(RELATED_FEEDS_PRODUCT_ID, query_params=allie.DataProductRelatedFeedsParams(**bounds))
+
+        assert feeds == allie.DataProductRelatedFeedsResponse(
+            count=2, next="?offset=1", previous=None, results=[allie.DataProductRelatedFeed(id="feed-uuid", external_feed_id="sales-feed")]
+        )
+        assert requests_mock.call_count == 1
+        assert requests_mock.last_request.qs == {name: [str(value)] for name, value in bounds.items()}
+
+    @pytest.mark.parametrize("next_link", [None, "?limit=1&offset=1", f"https://test.com{RELATED_FEEDS_PATH}?limit=1&offset=1"])
+    def test_get_related_feeds_fetches_all_pages(self, requests_mock: Mocker, next_link: str | None) -> None:
+        """Follow page links or advance the offset when the API omits a link.
+
+        Args:
+            requests_mock: Fixture intercepting requests to Alation.
+            next_link: Page link to return for the first response, if any.
+
+        Returns:
+            None. Checks that all feeds are returned in server order.
+        """
+        requests_mock.get(
+            f"https://test.com{RELATED_FEEDS_PATH}",
+            [
+                {"json": {"count": 2, "next": next_link, "previous": None, "results": [{"id": "first-id", "external_feed_id": "first"}]}},
+                {"json": {"count": 2, "next": None, "previous": "?offset=0", "results": [{"id": "second-id", "external_feed_id": "second"}]}},
+            ],
+        )
+
+        feeds = self.mock_data_product.get_related_feeds(RELATED_FEEDS_PRODUCT_ID, query_params=allie.DataProductRelatedFeedsParams())
+
+        assert feeds.count == 2
+        assert feeds.next is None
+        assert feeds.previous is None
+        assert [feed.external_feed_id for feed in feeds.results] == ["first", "second"]
+        assert [request.qs for request in requests_mock.request_history] == [{}, parse_qs(urlsplit(next_link or "?offset=1").query)]
+
+    def test_get_related_feeds_returns_empty_page(self, requests_mock: Mocker) -> None:
+        """Return a typed empty response when no linked feeds are visible.
+
+        Args:
+            requests_mock: Fixture intercepting requests to Alation.
+
+        Returns:
+            None. Checks the empty page.
+        """
+        requests_mock.get(f"https://test.com{RELATED_FEEDS_PATH}", json={"count": 0, "next": None, "previous": None, "results": []})
+
+        assert self.mock_data_product.get_related_feeds(RELATED_FEEDS_PRODUCT_ID) == allie.DataProductRelatedFeedsResponse(
+            count=0, next=None, previous=None, results=[]
+        )
+
+    @pytest.mark.parametrize(
+        "response_body",
+        [[], {}, {"count": 1, "next": None, "previous": None, "results": [None]}, {"count": 1, "next": None, "previous": None, "results": []}],
+    )
+    def test_get_related_feeds_rejects_malformed_response(self, requests_mock: Mocker, response_body: object) -> None:
+        """Raise a contextual error for an invalid feed response.
+
+        Args:
+            requests_mock: Fixture intercepting requests to Alation.
+            response_body: Malformed response to return from Alation.
+
+        Returns:
+            None. Checks that the response raises ValueError.
+        """
+        requests_mock.get(f"https://test.com{RELATED_FEEDS_PATH}", json=response_body)
+
+        with pytest.raises(ValueError, match="Invalid related feeds response"):
+            self.mock_data_product.get_related_feeds(RELATED_FEEDS_PRODUCT_ID)
+
+    def test_get_related_feeds_rejects_off_endpoint_next_link(self, requests_mock: Mocker) -> None:
+        """Reject a page link that changes the requested product.
+
+        Args:
+            requests_mock: Fixture intercepting requests to Alation.
+
+        Returns:
+            None. Checks that the link is rejected before a second request is sent.
+        """
+        requests_mock.get(
+            f"https://test.com{RELATED_FEEDS_PATH}",
+            json={"count": 2, "next": RELATED_FEEDS_PATH.replace("finance:sales%23quarter", "another-product") + "?offset=1", "previous": None, "results": []},
+        )
+
+        with pytest.raises(ValueError, match="invalid or repeated next page link"):
+            self.mock_data_product.get_related_feeds(RELATED_FEEDS_PRODUCT_ID)
+
+        assert requests_mock.call_count == 1
+
+    def test_get_related_feeds_propagates_not_found(self, requests_mock: Mocker) -> None:
+        """Propagate the HTTP error for an unknown product.
+
+        Args:
+            requests_mock: Fixture intercepting requests to Alation.
+
+        Returns:
+            None. Checks the reported status code.
+        """
+        requests_mock.get(f"https://test.com{RELATED_FEEDS_PATH}", status_code=404, json={"detail": "Data product not found"})
+
+        with pytest.raises(requests.HTTPError) as error:
+            self.mock_data_product.get_related_feeds(RELATED_FEEDS_PRODUCT_ID)
+
+        assert error.value.response.status_code == 404
+
+    def test_get_related_feeds_rejects_invalid_inputs(self, requests_mock: Mocker) -> None:
+        """Reject missing identifiers, the wrong parameter model, and invalid limits locally.
+
+        Args:
+            requests_mock: Fixture intercepting requests to Alation.
+
+        Returns:
+            None. Checks that argument validation makes no requests.
+        """
+        with pytest.raises(ValueError, match="external_product_id"):
+            self.mock_data_product.get_related_feeds(" ")
+        with pytest.raises(UnsupportedQueryParams, match="DataProductRelatedFeedsParams"):
+            self.mock_data_product.get_related_feeds(RELATED_FEEDS_PRODUCT_ID, query_params=DataProductParams(limit=1))
+        with pytest.raises(ValueError, match="limit"):
+            self.mock_data_product.get_related_feeds(RELATED_FEEDS_PRODUCT_ID, query_params=allie.DataProductRelatedFeedsParams(limit=201))
 
         assert requests_mock.call_count == 0
 

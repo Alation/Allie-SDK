@@ -1403,13 +1403,226 @@ class DataProductWorkflowActionRequest(BaseClass):
 
 @dataclass(kw_only=True)
 class DataProductWorkflowUserInfo(BaseClass):
-    """Hydrated workflow initiator or feed creator (API CreatorRef schema)."""
+    """Hydrated user details for a workflow or feed (API CreatorRef schema)."""
 
     id: int | None = None
     name: str | None = None
     display_name: str | None = None
     photo_url: str | None = None
     url: str | None = None
+
+
+@dataclass(kw_only=True)
+class DataProductRelatedFeedsParams(BaseParams):
+    """Page bounds for listing feeds linked to a data product.
+
+    Attributes:
+        limit: Maximum feeds per page, from 1 to 200. The API defaults to 50.
+        offset: Number of feeds to skip. The API defaults to 0.
+
+    Official documentation: https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/data-products/get_related_feeds.md
+    """
+
+    limit: int | None = None
+    offset: int | None = None
+
+    def generate_params_dict(self) -> dict[str, int]:
+        """Validate and serialize the explicitly set page bounds.
+
+        Args:
+            self: Page bounds to serialize.
+
+        Returns:
+            Query parameters, including an explicitly set zero offset.
+
+        Raises:
+            ValueError: If a bound is out of range or has an invalid type.
+        """
+        params: dict[str, int] = {}
+        if self.limit is not None:
+            if type(self.limit) is not int or not 1 <= self.limit <= 200:
+                message = "Related feeds 'limit' must be an integer between 1 and 200."
+                LOGGER.error(message)
+                raise ValueError(message)
+            params["limit"] = self.limit
+        if self.offset is not None:
+            if type(self.offset) is not int or self.offset < 0:
+                message = "Related feeds 'offset' must be a non-negative integer."
+                LOGGER.error(message)
+                raise ValueError(message)
+            params["offset"] = self.offset
+        return params
+
+
+@dataclass(kw_only=True)
+class DataProductFeedScheduleOwner(BaseClass):
+    """User whose data-source credentials are used by a feed's live schedule."""
+
+    id: int
+    user: DataProductWorkflowUserInfo
+    since: datetime | None = None
+
+    def __post_init__(self) -> None:
+        """Normalize the schedule owner's user details and start time.
+
+        Args:
+            self: Schedule owner to normalize.
+
+        Returns:
+            None. Updates the user and timestamp in place.
+        """
+        if isinstance(self.user, dict):
+            self.user = DataProductWorkflowUserInfo.from_api_response(self.user)
+        self.since = _convert_data_product_timestamp(self.since)
+
+
+@dataclass(kw_only=True)
+class DataProductFeedComponentCounts(BaseClass):
+    """Counts of charts, individual metric cards, insights, and tables across a feed's pages."""
+
+    charts: int = 0
+    metric_cards: int = 0
+    insights: int = 0
+    tables: int = 0
+
+
+@dataclass(kw_only=True)
+class DataProductFeedPageSummary(BaseClass):
+    """Feed tab label, position, latest run status, and component counts."""
+
+    id: str
+    position: int
+    title: str
+    latest_run_status: str | None = None
+    chart_count: int = 0
+    metric_cards_count: int = 0
+    insights_count: int = 0
+    table_count: int = 0
+
+
+@dataclass(kw_only=True)
+class DataProductFeedRunChart(BaseClass):
+    """Latest feed run with its main component's rendering payload as API JSON."""
+
+    id: str
+    status: str
+    triggered_at: datetime | None = None
+    completed_at: datetime | None = None
+    approved_at: datetime | None = None
+    latest_main_component: dict[str, Any] | None = None
+
+    def __post_init__(self) -> None:
+        """Convert run timestamps to datetime values.
+
+        Args:
+            self: Feed run to normalize.
+
+        Returns:
+            None. Updates the run timestamps in place.
+        """
+        self.triggered_at = _convert_data_product_timestamp(self.triggered_at)
+        self.completed_at = _convert_data_product_timestamp(self.completed_at)
+        self.approved_at = _convert_data_product_timestamp(self.approved_at)
+
+
+@dataclass(kw_only=True)
+class DataProductFeedLinkedObject(BaseClass):
+    """Catalog object linked to a feed, with an external ID and optional link metadata."""
+
+    object_type: str
+    object_id: str
+    name: str
+    description: str | None = None
+    link_metadata: dict[str, Any] | None = None
+    type_specific_data: dict[str, Any] | None = None
+
+
+@dataclass(kw_only=True)
+class DataProductRelatedFeed(BaseClass):
+    """Feed returned by the related feeds endpoint (API FeedListItemResponse schema)."""
+
+    id: str
+    external_feed_id: str
+    privacy_mode: str = "private_restricted"
+    auto_publish_enabled: bool | None = None
+    schedule_enabled: bool = True
+    agent_config_id: str | None = None
+    schedule_cron: str | None = None
+    timezone: str = "UTC"
+    status: str | None = None
+    created_by: int | None = None
+    created_by_info: DataProductWorkflowUserInfo = field(default_factory=DataProductWorkflowUserInfo)
+    schedule_owner: DataProductFeedScheduleOwner | None = None
+    search_context: str | None = None
+    page_count: int = 0
+    first_page_title: str | None = None
+    first_page_description: str | None = None
+    component_counts: DataProductFeedComponentCounts = field(default_factory=DataProductFeedComponentCounts)
+    pages: list[DataProductFeedPageSummary] = field(default_factory=list)
+    latest_chart: DataProductFeedRunChart | None = None
+    linked_objects: list[DataProductFeedLinkedObject] = field(default_factory=list)
+    subscriber_count: int = 0
+    bookmark_count: int = 0
+    is_bookmarked: bool = False
+    bookmarked_at: datetime | None = None
+    is_subscribed: bool = False
+    permissions: list[str] = field(default_factory=list)
+    ts_created: datetime | None = None
+    ts_updated: datetime | None = None
+
+    def __post_init__(self) -> None:
+        """Convert nested feed details and ISO 8601 timestamps to SDK values.
+
+        Args:
+            self: Linked feed to normalize.
+
+        Returns:
+            None. Updates nested fields and timestamps in place.
+        """
+        if isinstance(self.created_by_info, dict):
+            self.created_by_info = DataProductWorkflowUserInfo.from_api_response(self.created_by_info)
+        if isinstance(self.schedule_owner, dict):
+            self.schedule_owner = DataProductFeedScheduleOwner.from_api_response(self.schedule_owner)
+        if isinstance(self.component_counts, dict):
+            self.component_counts = DataProductFeedComponentCounts.from_api_response(self.component_counts)
+        if isinstance(self.latest_chart, dict):
+            self.latest_chart = DataProductFeedRunChart.from_api_response(self.latest_chart)
+        self.pages = _map_list(self.pages, DataProductFeedPageSummary)
+        self.linked_objects = _map_list(self.linked_objects, DataProductFeedLinkedObject)
+        self.bookmarked_at = _convert_data_product_timestamp(self.bookmarked_at)
+        self.ts_created = _convert_data_product_timestamp(self.ts_created)
+        self.ts_updated = _convert_data_product_timestamp(self.ts_updated)
+
+
+@dataclass(kw_only=True)
+class DataProductRelatedFeedsResponse(BaseClass):
+    """Visible linked feeds with the total match count and page links."""
+
+    count: int
+    next: str | None
+    previous: str | None
+    results: list[DataProductRelatedFeed]
+
+    def __post_init__(self) -> None:
+        """Validate pagination metadata and convert feed results to SDK models.
+
+        Args:
+            self: Linked feeds response to normalize.
+
+        Returns:
+            None. Replaces result dictionaries with typed feeds.
+
+        Raises:
+            ValueError: If the count, page links, or results collection are malformed.
+        """
+        if type(self.count) is not int or self.count < 0:
+            raise ValueError("Related feeds response 'count' must be a non-negative integer.")
+        for link in (self.next, self.previous):
+            if link is not None and (not isinstance(link, str) or not link.strip()):
+                raise ValueError("Related feeds page links must be non-empty strings or null.")
+        if not isinstance(self.results, list) or any(not isinstance(feed, (dict, DataProductRelatedFeed)) for feed in self.results):
+            raise ValueError("Related feeds response 'results' must be a list of objects.")
+        self.results = _map_list(self.results, DataProductRelatedFeed)
 
 
 @dataclass(kw_only=True)
