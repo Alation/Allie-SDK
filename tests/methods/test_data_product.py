@@ -717,6 +717,18 @@ class TestDataProductMethods:
 
     def test_get_data_product_active_drafts_rejects_invalid_marketplace_id(self, requests_mock: Mocker) -> None:
         """Check that an invalid marketplace identifier type fails locally.
+
+        Args:
+            requests_mock: Fixture intercepting requests to Alation.
+
+        Returns:
+            None. Checks the validation error and absence of HTTP requests.
+        """
+        with pytest.raises(ValueError, match="marketplace_id"):
+            self.mock_data_product.get_data_product_active_drafts(product_id="last-quarter-sales", marketplace_id=cast(str, 123))
+
+        assert requests_mock.call_count == 0
+
     @pytest.mark.parametrize("bounds", [{"limit": 1}, {"offset": 0}, {"limit": 1, "offset": 0}])
     def test_get_related_feeds_returns_one_page(self, requests_mock: Mocker, bounds: dict[str, int]) -> None:
         """Use the encoded external ID and send explicit pagination bounds.
@@ -844,10 +856,6 @@ class TestDataProductMethods:
             requests_mock: Fixture intercepting requests to Alation.
 
         Returns:
-            None. Checks the validation error and absence of HTTP requests.
-        """
-        with pytest.raises(ValueError, match="marketplace_id"):
-            self.mock_data_product.get_data_product_active_drafts(product_id="last-quarter-sales", marketplace_id=cast(str, 123))
             None. Checks that argument validation makes no requests.
         """
         with pytest.raises(ValueError, match="external_product_id"):
