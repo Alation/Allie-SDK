@@ -1406,6 +1406,38 @@ class DataProductNotificationsResponse(BaseClass):
 
 
 @dataclass(kw_only=True)
+class DataProductNotificationSettings(BaseClass):
+    """Notification and email settings for a data product.
+
+    Attributes:
+        auto_email_enabled: Whether automatic notification emails are enabled.
+        email_on_drift: Whether drift events trigger email notifications.
+        email_on_version: Whether version events trigger email notifications.
+        email_on_status_change: Whether status changes trigger email notifications.
+
+    Official documentation: https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/data-products/get_notification_settings.md
+    """
+
+    auto_email_enabled: bool
+    email_on_drift: bool
+    email_on_version: bool
+    email_on_status_change: bool
+
+    def __post_init__(self) -> None:
+        """Validate the four notification setting values.
+
+        Returns:
+            None. Returns normally when every setting is a boolean.
+
+        Raises:
+            ValueError: If a setting is not a boolean.
+        """
+        for setting in fields(self):
+            if not isinstance(getattr(self, setting.name), bool):
+                raise ValueError(f"Notification setting '{setting.name}' must be a boolean.")
+
+
+@dataclass(kw_only=True)
 class DataProductReviewsParams(BaseParams):
     """Optional parameters for listing owned products with pending reviews.
 

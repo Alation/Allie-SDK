@@ -156,6 +156,30 @@ class TestDataProductModels:
         with pytest.raises(ValueError, match=field):
             allie.DataProductNotificationsResponse.from_api_response({"data": [], "total": 0, "unread_count": None, field: value})
 
+    @pytest.mark.parametrize(
+        ("setting", "value"),
+        [("auto_email_enabled", 1), ("email_on_drift", "false"), ("email_on_version", None), ("email_on_status_change", 0)],
+    )
+    def test_notification_settings_reject_non_boolean_values(self, setting: str, value: object) -> None:
+        """Require an actual boolean for every notification setting.
+
+        Args:
+            setting: Name of the setting to validate.
+            value: Invalid response value for that setting.
+
+        Returns:
+            None. Checks that model validation identifies the invalid setting.
+        """
+        payload = {
+            "auto_email_enabled": True,
+            "email_on_drift": False,
+            "email_on_version": True,
+            "email_on_status_change": False,
+            setting: value,
+        }
+        with pytest.raises(ValueError, match=setting):
+            allie.DataProductNotificationSettings.from_api_response(payload)
+
     def test_bookmark_parameters_serialize_explicit_values(self) -> None:
         """Send documented parameter names and preserve False and zero values.
 

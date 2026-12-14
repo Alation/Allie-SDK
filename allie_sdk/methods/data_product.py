@@ -28,6 +28,7 @@ from ..models.data_product_model import (
     DataProductNotification,
     DataProductNotificationCreate,
     DataProductNotificationParams,
+    DataProductNotificationSettings,
     DataProductNotificationsResponse,
     DataProductParams,
     DataProductPermission,
@@ -522,14 +523,15 @@ class AlationDataProduct(RequestHandler):
         return reviews
 
     @staticmethod
-    def _notifications_path(product_id: str) -> str:
-        """Build the notifications path for an external data product ID.
+    def _notification_path(product_id: str, resource: Literal["notifications", "notification-settings"]) -> str:
+        """Build the path for a data product notification resource.
 
         Args:
             product_id: External identifier of the data product.
+            resource: Notification resource to request.
 
         Returns:
-            Notifications path with the ID encoded as one path segment.
+            Resource path with the product ID encoded as one path segment.
 
         Raises:
             InvalidPostBody: If the product identifier is missing or invalid.
@@ -539,7 +541,7 @@ class AlationDataProduct(RequestHandler):
             LOGGER.error(message)
             raise InvalidPostBody(message)
         encoded_product_id = quote(product_id, safe=":")
-        return f"/dps/integration/data-products/v1/data-product/{encoded_product_id}/notifications"
+        return f"/dps/integration/data-products/v1/data-product/{encoded_product_id}/{resource}"
 
     def create_data_product_notification(
         self,
@@ -564,7 +566,7 @@ class AlationDataProduct(RequestHandler):
 
         Official documentation: https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/data-products/create_notification.md
         """
-        url = self._notifications_path(product_id)
+        url = self._notification_path(product_id, "notifications")
         validate_rest_payload(payload=[notification], expected_types=(DataProductNotificationCreate,))
         body = notification.generate_api_payload()
 
@@ -607,7 +609,7 @@ class AlationDataProduct(RequestHandler):
 
         Official documentation: https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/data-products/list_notifications.md
         """
-        url = self._notifications_path(product_id)
+        url = self._notification_path(product_id, "notifications")
         if query_params is not None and not isinstance(query_params, DataProductNotificationParams):
             message = "'query_params' must be a DataProductNotificationParams instance or None."
             LOGGER.error(message)
@@ -643,6 +645,35 @@ class AlationDataProduct(RequestHandler):
 
             params["offset"] = len(notifications.data)
             LOGGER.debug("Fetching more data product notifications at offset %s.", params["offset"])
+
+    def get_data_product_notification_settings(self, product_id: str) -> DataProductNotificationSettings:
+        """Get notification and email settings for a data product you can view.
+
+        Args:
+            product_id: External identifier of the data product.
+
+        Returns:
+            DataProductNotificationSettings: Automatic email and event-specific settings.
+
+        Raises:
+            InvalidPostBody: If the product identifier is missing or invalid.
+            ValueError: If Alation returns malformed notification settings.
+            requests.HTTPError: If the request fails.
+
+        Official documentation: https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/data-products/get_notification_settings.md
+        """
+        url = self._notification_path(product_id, "notification-settings")
+        LOGGER.info(f"Fetching notification settings for data product {product_id!r}.")
+        response = self.get(url=url, pagination=False)
+
+        try:
+            if not isinstance(response, dict):
+                raise ValueError("Expected a JSON object.")
+            return DataProductNotificationSettings.from_api_response(response)
+        except (TypeError, ValueError) as error:
+            message = f"Invalid data product notification settings response: {error}"
+            LOGGER.error(message)
+            raise ValueError(message) from error
 
     def get_spec(self, item_type: Literal["product", "marketplace", "template"]) -> str:
         """Get the JSON Schema that describes an item type.

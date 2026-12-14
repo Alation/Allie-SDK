@@ -339,6 +339,29 @@ for notification in page.data:
     print(notification.ts_created, notification.title)
 ```
 
+#### Get Notification Settings
+
+```python
+get_data_product_notification_settings(product_id: str) -> DataProductNotificationSettings
+```
+
+Retrieves notification and email settings for an external data product ID using
+`GET /dps/integration/data-products/v1/data-product/{product_id}/notification-settings`.
+The caller needs `view` permission on the data product.
+[Official Alation endpoint documentation](https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/data-products/get_notification_settings.md)
+
+| Boolean field | Meaning |
+|---------------|---------|
+| `auto_email_enabled` | Enables automatic notification emails for the product. |
+| `email_on_drift` | Enables email notifications for drift events. |
+| `email_on_version` | Enables email notifications for version events. |
+| `email_on_status_change` | Enables email notifications for status changes. |
+
+```python
+settings = alation.data_product.get_data_product_notification_settings(product_id="finance:last-quarter-sales")
+print(settings.auto_email_enabled, settings.email_on_drift)
+```
+
 ### Pending Product Reviews
 
 ```python
@@ -762,6 +785,9 @@ after creation, also enable `LIST_DATA_PRODUCT_NOTIFICATIONS` and set
 `NOTIFICATIONS_VISIBILITY=internal`, `NOTIFICATIONS_ENTRY_TYPE=manual`, and
 `NOTIFICATIONS_STATUS=draft`.
 
+Enable `FETCH_DATA_PRODUCT_NOTIFICATION_SETTINGS` in `[data_product_examples]` of
+`examples/config.ini` to fetch the email settings for `DATA_PRODUCT_ID`.
+
 Enable `LIST_DATA_PRODUCT_REVIEWS` in `[data_product_examples]` of
 `examples/config.ini` to list pending reviews for the authenticated user's
 products. Set `REVIEWS_ITEMS_LIMIT` and `REVIEWS_INCLUDE_CONTRACT_ALERTS` in
@@ -793,6 +819,9 @@ and enable `LIST_DATA_PRODUCT_NOTIFICATIONS_INVALID_LIMIT` in `example_errors/co
 For manual notification title validation, see
 `/example_errors/data_product/create_data_product_notification_invalid_title.py`
 and enable `CREATE_DATA_PRODUCT_NOTIFICATION_INVALID_TITLE` in `example_errors/config.ini`.
+For blank product ID validation when fetching notification settings, see
+`/example_errors/data_product/get_data_product_notification_settings_invalid_id.py`
+and enable `FETCH_DATA_PRODUCT_NOTIFICATION_SETTINGS_INVALID_ID` in `example_errors/config.ini`.
 For invalid review item limit validation, see
 `/example_errors/data_product/get_data_product_reviews_invalid_items_limit.py`
 and enable `LIST_DATA_PRODUCT_REVIEWS_INVALID_ITEMS_LIMIT` in `example_errors/config.ini`.

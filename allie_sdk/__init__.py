@@ -100,6 +100,7 @@ from .models import (
     DataProductNotification as DataProductNotification,
     DataProductNotificationCreate as DataProductNotificationCreate,
     DataProductNotificationParams as DataProductNotificationParams,
+    DataProductNotificationSettings as DataProductNotificationSettings,
     DataProductNotificationsResponse as DataProductNotificationsResponse,
     DataProductParams,
     DataProductPeerReviewItem as DataProductPeerReviewItem,

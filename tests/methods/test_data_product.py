@@ -43,6 +43,7 @@ from allie_sdk.models.job_model import JobDetails
 
 PRODUCT_REVIEWS_PATH = "/dps/integration/data-products/v1/data-product/review"
 NOTIFICATIONS_PATH = "/dps/integration/data-products/v1/data-product/finance:sales/notifications"
+NOTIFICATION_SETTINGS_PATH = "/dps/integration/data-products/v1/data-product/finance:sales/notification-settings"
 BOOKMARKS_PATH = "/dps/integration/data-products/v1/data-product/bookmarks/"
 SPEC_PATH = "/dps/integration/data-products/v1/specs/"
 EXAMPLE_PATH = "/dps/integration/data-products/v1/tools/examples/"
@@ -733,6 +734,76 @@ class TestDataProductMethods:
         with pytest.raises(ValueError, match="'limit'"):
             self.mock_data_product.get_data_product_notifications("finance:sales", allie.DataProductNotificationParams(limit=501))
         assert requests_mock.call_count == 0
+
+    def test_get_data_product_notification_settings_returns_typed_settings(self, requests_mock: Mocker) -> None:
+        """Fetch settings with an encoded product ID and preserve boolean values.
+
+        Args:
+            requests_mock: Fixture intercepting requests to Alation.
+
+        Returns:
+            None. Checks the authenticated request and all four settings.
+        """
+        path = NOTIFICATION_SETTINGS_PATH.replace("finance:sales", "finance:sales%2Fsummary%3F")
+        payload = {
+            "auto_email_enabled": True,
+            "email_on_drift": False,
+            "email_on_version": True,
+            "email_on_status_change": False,
+        }
+        requests_mock.get(path, complete_qs=True, json=payload)
+
+        settings = self.mock_data_product.get_data_product_notification_settings("finance:sales/summary?")
+
+        assert requests_mock.call_count == 1
+        assert requests_mock.last_request.headers["TOKEN"] == "test-token"
+        assert settings == allie.DataProductNotificationSettings(**payload)
+
+    def test_get_data_product_notification_settings_rejects_blank_id(self, requests_mock: Mocker) -> None:
+        """Reject a blank product ID before sending a request.
+
+        Args:
+            requests_mock: Fixture intercepting requests to Alation.
+
+        Returns:
+            None. Checks the exception and absence of HTTP requests.
+        """
+        with pytest.raises(InvalidPostBody, match="product_id"):
+            self.mock_data_product.get_data_product_notification_settings(" ")
+        assert requests_mock.call_count == 0
+
+    @pytest.mark.parametrize("status_code", [403, 404])
+    def test_get_data_product_notification_settings_propagates_http_errors(self, requests_mock: Mocker, status_code: int) -> None:
+        """Surface authorization or missing-product errors from Alation.
+
+        Args:
+            requests_mock: Fixture intercepting requests to Alation.
+            status_code: Error status returned by the endpoint.
+
+        Returns:
+            None. Checks that HTTPError retains the original response status.
+        """
+        requests_mock.get(NOTIFICATION_SETTINGS_PATH, status_code=status_code, json={"detail": "Settings unavailable"})
+
+        with pytest.raises(requests.HTTPError) as error:
+            self.mock_data_product.get_data_product_notification_settings("finance:sales")
+        assert error.value.response.status_code == status_code
+
+    @pytest.mark.parametrize("response", [[], {"auto_email_enabled": False}])
+    def test_get_data_product_notification_settings_rejects_malformed_response(self, requests_mock: Mocker, response: object) -> None:
+        """Reject non-object and incomplete notification settings responses.
+
+        Args:
+            requests_mock: Fixture intercepting requests to Alation.
+            response: Malformed response returned with status 200.
+
+        Returns:
+            None. Checks that the response raises ValueError.
+        """
+        requests_mock.get(NOTIFICATION_SETTINGS_PATH, json=response)
+
+        with pytest.raises(ValueError, match="Invalid data product notification settings response"):
+            self.mock_data_product.get_data_product_notification_settings("finance:sales")
 
     @pytest.mark.parametrize("bound", [{"limit": 1}, {"offset": 0}])
     def test_get_bookmarked_data_products_returns_one_page(self, requests_mock: Mocker, bound: dict[str, int]) -> None:

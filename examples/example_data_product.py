@@ -206,6 +206,14 @@ if example_switches.getboolean("LIST_DATA_PRODUCT_NOTIFICATIONS", fallback=False
         logging.info(f"{notification.ts_created}: {notification.title} ({notification.entry_type}, {notification.status})")
 
 # ================================
+# FETCH DATA PRODUCT NOTIFICATION SETTINGS
+# ================================
+
+if example_switches.getboolean("FETCH_DATA_PRODUCT_NOTIFICATION_SETTINGS", fallback=False):
+    notification_settings = alation.data_product.get_data_product_notification_settings(product_id=DATA_PRODUCT_ID)
+    logging.info(f"Notification settings for {DATA_PRODUCT_ID} are {notification_settings}.")
+
+# ================================
 # LIST DATA PRODUCTS
 # ================================
 
