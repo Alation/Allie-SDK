@@ -647,6 +647,53 @@ class AlationDataProduct(RequestHandler):
             params["offset"] = len(notifications.data)
             LOGGER.debug("Fetching more data product notifications at offset %s.", params["offset"])
 
+    def delete_data_product_notification(
+        self,
+        product_id: str,
+        notification_id: str,
+        permanent: bool = False,
+    ) -> JobDetails:
+        """Mark a data product notification as removed or permanently delete it.
+
+        Args:
+            product_id: External identifier of the data product.
+            notification_id: Notification UUID returned as DataProductNotification.id.
+            permanent: Permanently delete an already-removed notification when True.
+                Defaults to False, which sets the notification status to removed.
+
+        Returns:
+            Successful JobDetails with result set to None for the empty response.
+
+        Raises:
+            InvalidPostBody: If the product identifier or notification UUID is invalid.
+            ValueError: If permanent is not a boolean.
+            requests.HTTPError: If the deletion request fails.
+
+        Official documentation: https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/data-products/delete_notification.md
+        """
+        url = self._notification_path(product_id, "notifications")
+        try:
+            notification_uuid = UUID(notification_id)
+        except (AttributeError, TypeError, ValueError) as error:
+            message = "'notification_id' must be a valid notification UUID string."
+            LOGGER.error(message)
+            raise InvalidPostBody(message) from error
+
+        if not isinstance(permanent, bool):
+            message = "'permanent' must be a boolean."
+            LOGGER.error(message)
+            raise ValueError(message)
+
+        LOGGER.info(f"Deleting notification {notification_uuid} for data product {product_id!r} (permanent={permanent}).")
+        response = self.delete(url=f"{url}/{notification_uuid}", query_params={"permanent": "true"} if permanent else None)
+        if not isinstance(response, dict):
+            message = "Expected a job details dictionary from the delete request handler."
+            LOGGER.error(message)
+            raise TypeError(message)
+        if response.get("result") == "":
+            response["result"] = None
+        return JobDetails.from_api_response(response)
+
     @staticmethod
     def _parse_notification_settings_response(response: object) -> DataProductNotificationSettings:
         """Parse the response shared by the get and update notification settings endpoints.

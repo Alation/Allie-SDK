@@ -44,6 +44,7 @@ from allie_sdk.models.job_model import JobDetails
 PRODUCT_REVIEWS_PATH = "/dps/integration/data-products/v1/data-product/review"
 NOTIFICATIONS_PATH = "/dps/integration/data-products/v1/data-product/finance:sales/notifications"
 NOTIFICATION_SETTINGS_PATH = "/dps/integration/data-products/v1/data-product/finance:sales/notification-settings"
+NOTIFICATION_ID = "4459bebd-7f92-443d-b216-289148606301"
 BOOKMARKS_PATH = "/dps/integration/data-products/v1/data-product/bookmarks/"
 SPEC_PATH = "/dps/integration/data-products/v1/specs/"
 EXAMPLE_PATH = "/dps/integration/data-products/v1/tools/examples/"
@@ -734,6 +735,84 @@ class TestDataProductMethods:
         with pytest.raises(ValueError, match="'limit'"):
             self.mock_data_product.get_data_product_notifications("finance:sales", allie.DataProductNotificationParams(limit=501))
         assert requests_mock.call_count == 0
+
+    @pytest.mark.parametrize("options", [{}, {"permanent": False}, {"permanent": True}])
+    def test_delete_data_product_notification_returns_success(self, requests_mock: Mocker, options: dict[str, bool]) -> None:
+        """Send a bodyless DELETE and map a 204 response to a successful job.
+
+        Args:
+            requests_mock: Fixture intercepting requests to Alation.
+            options: Explicit permanent flag or no flag to exercise the default.
+
+        Returns:
+            None. Checks the URL, request body, and job result.
+        """
+        path = NOTIFICATIONS_PATH.replace("finance:sales", "finance:sales%2Fsummary%3F")
+        query = "?permanent=true" if options.get("permanent") else ""
+        requests_mock.delete(f"{path}/{NOTIFICATION_ID}{query}", complete_qs=True, status_code=204)
+
+        job = self.mock_data_product.delete_data_product_notification("finance:sales/summary?", NOTIFICATION_ID, **options)
+
+        assert job == JobDetails(status="successful", msg="")
+        assert requests_mock.call_count == 1
+        assert requests_mock.last_request.body is None
+        assert urlsplit(requests_mock.last_request.url).query == query.removeprefix("?")
+
+    @pytest.mark.parametrize("notification_id", ["", "not-a-uuid", None, 42])
+    def test_delete_data_product_notification_rejects_invalid_uuid(self, requests_mock: Mocker, notification_id: str | int | None) -> None:
+        """Reject missing or invalid notification UUIDs before making a request.
+
+        Args:
+            requests_mock: Fixture intercepting requests to Alation.
+            notification_id: Invalid path argument supplied by the caller.
+
+        Returns:
+            None. Checks the validation error and that no request was made.
+        """
+        with pytest.raises(InvalidPostBody, match="'notification_id'"):
+            self.mock_data_product.delete_data_product_notification("finance:sales", notification_id)  # type: ignore[arg-type]
+        assert requests_mock.call_count == 0
+
+    def test_delete_data_product_notification_validates_product_and_permanent(self, requests_mock: Mocker) -> None:
+        """Reject a blank product ID and an incorrectly typed permanent flag.
+
+        Args:
+            requests_mock: Fixture intercepting requests to Alation.
+
+        Returns:
+            None. Checks validation errors and that no request was made.
+        """
+        with pytest.raises(InvalidPostBody, match="'product_id'"):
+            self.mock_data_product.delete_data_product_notification(" ", NOTIFICATION_ID)
+        with pytest.raises(ValueError, match="'permanent'"):
+            self.mock_data_product.delete_data_product_notification("finance:sales", NOTIFICATION_ID, permanent="false")  # type: ignore[arg-type]
+        assert requests_mock.call_count == 0
+
+    @pytest.mark.parametrize(
+        ("status_code", "response"),
+        [
+            (403, {"detail": "Forbidden"}),
+            (404, {"detail": "Notification not found"}),
+            (422, {"detail": [{"loc": ["query", "permanent"], "msg": "Invalid request", "type": "value_error"}]}),
+        ],
+    )
+    def test_delete_data_product_notification_propagates_http_errors(self, requests_mock: Mocker, status_code: int, response: dict[str, Any]) -> None:
+        """Propagate an unsuccessful deletion response with its HTTP status and body.
+
+        Args:
+            requests_mock: Fixture intercepting requests to Alation.
+            status_code: Error status returned by the endpoint.
+            response: Alation error response body.
+
+        Returns:
+            None. Checks that the original HTTP response is attached to the error.
+        """
+        requests_mock.delete(f"{NOTIFICATIONS_PATH}/{NOTIFICATION_ID}?permanent=true", complete_qs=True, status_code=status_code, json=response)
+
+        with pytest.raises(requests.HTTPError) as error:
+            self.mock_data_product.delete_data_product_notification("finance:sales", NOTIFICATION_ID, permanent=True)
+        assert error.value.response.status_code == status_code
+        assert error.value.response.json() == response
 
     def test_get_data_product_notification_settings_returns_typed_settings(self, requests_mock: Mocker) -> None:
         """Fetch settings with an encoded product ID and preserve boolean values.

@@ -15,7 +15,7 @@ The Data Products methods use the `/dps/integration/data-products/v1/` API names
 - JSON Schemas for products, marketplaces, and UI page templates
 - Example YAML definitions for products and marketplaces
 - Bookmarked data product listing
-- Manual notification creation, notification listing, and notification settings
+- Manual notification creation, notification listing and deletion, and notification settings
 - Data product version management
 - Marketplace CRUD
 - Publishing
@@ -339,6 +339,35 @@ page = alation.data_product.get_data_product_notifications(
 )
 for notification in page.data:
     print(notification.ts_created, notification.title)
+```
+
+#### Delete a Notification
+
+```python
+delete_data_product_notification(
+    product_id: str,
+    notification_id: str,
+    permanent: bool = False,
+) -> JobDetails
+```
+
+Deletes a notification using
+`DELETE /dps/integration/data-products/v1/data-product/{product_id}/notifications/{notification_id}`.
+Pass the external product ID and the UUID from `DataProductNotification.id`.
+The default sets the notification status to `removed`. Set `permanent=True`
+to permanently delete an already-removed notification.
+
+Both modes return HTTP 204 on success. The SDK returns a successful `JobDetails`
+with `result` set to `None`. [Official Alation endpoint documentation](https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/data-products/delete_notification.md)
+
+```python
+product_id = "finance:last-quarter-sales"
+notification_id = "4459bebd-7f92-443d-b216-289148606301"
+
+alation.data_product.delete_data_product_notification(product_id, notification_id)
+
+# Optional permanent deletion after the notification is removed.
+alation.data_product.delete_data_product_notification(product_id, notification_id, permanent=True)
 ```
 
 #### Get Notification Settings
@@ -814,6 +843,13 @@ after creation, also enable `LIST_DATA_PRODUCT_NOTIFICATIONS` and set
 `NOTIFICATIONS_VISIBILITY=internal`, `NOTIFICATIONS_ENTRY_TYPE=manual`, and
 `NOTIFICATIONS_STATUS=draft`.
 
+Enable `DELETE_DATA_PRODUCT_NOTIFICATION` in `[data_product_examples]` of
+`examples/config.ini` to mark a notification as removed. Enable
+`PERMANENTLY_DELETE_DATA_PRODUCT_NOTIFICATION` to permanently delete a removed
+notification. Both switches use `NOTIFICATION_ID` from `[data_product]` unless
+the same run creates a notification, in which case they use its ID. When both
+switches are enabled, the example marks the notification as removed first.
+
 Enable `FETCH_DATA_PRODUCT_NOTIFICATION_SETTINGS` in `[data_product_examples]` of
 `examples/config.ini` to fetch the email settings for `DATA_PRODUCT_ID`.
 
@@ -854,6 +890,9 @@ and enable `LIST_DATA_PRODUCT_NOTIFICATIONS_INVALID_LIMIT` in `example_errors/co
 For manual notification title validation, see
 `/example_errors/data_product/create_data_product_notification_invalid_title.py`
 and enable `CREATE_DATA_PRODUCT_NOTIFICATION_INVALID_TITLE` in `example_errors/config.ini`.
+For notification UUID validation before deletion, see
+`/example_errors/data_product/delete_data_product_notification_invalid_id.py`
+and enable `DELETE_DATA_PRODUCT_NOTIFICATION_INVALID_ID` in `example_errors/config.ini`.
 For blank product ID validation when fetching notification settings, see
 `/example_errors/data_product/get_data_product_notification_settings_invalid_id.py`
 and enable `FETCH_DATA_PRODUCT_NOTIFICATION_SETTINGS_INVALID_ID` in `example_errors/config.ini`.

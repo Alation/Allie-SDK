@@ -4,7 +4,7 @@ Configure ``config.ini`` before running this file from the examples directory:
 
 - ``[api]``: ALATION_BASE_URL and either refresh-token or OAuth credentials.
 - ``[data_product]``: schema and example item types, product/version/marketplace IDs, JSON spec definitions,
-  update values, report values, search text, pagination, bookmark filters, notification content, filters, and settings, review and workflow filters,
+  update values, report values, search text, pagination, bookmark filters, notification ID, content, filters, and settings, review and workflow filters,
   marketplace listing filters, approval request ID and comment, and permission subject.
 - ``[data_product_examples]``: switches selecting the examples to run.
 
@@ -12,8 +12,8 @@ All switches in config.ini.sample are disabled initially. Enable create switches
 for new objects, or supply existing IDs for individual get/update examples.
 Publishing and bulk updating require a ready product version. Permission
 examples require an existing test user or group with the configured subject ID.
-Cleanup runs last: unpublish, delete permission, delete version, delete product,
-and delete marketplace. Enable cleanup switches only for disposable objects.
+Cleanup runs last and includes notification deletion, unpublishing, and deleting
+permissions, versions, products, and marketplaces. Enable cleanup switches only for disposable objects.
 """
 
 import configparser
@@ -168,6 +168,7 @@ if example_switches.getboolean("FETCH_A_SINGLE_DATA_PRODUCT"):
 # CREATE A MANUAL DATA PRODUCT NOTIFICATION
 # ================================
 
+notification_id = data_product_settings.get("NOTIFICATION_ID")
 if example_switches.getboolean("CREATE_DATA_PRODUCT_NOTIFICATION", fallback=False):
     notification_job = alation.data_product.create_data_product_notification(
         product_id=DATA_PRODUCT_ID,
@@ -181,6 +182,7 @@ if example_switches.getboolean("CREATE_DATA_PRODUCT_NOTIFICATION", fallback=Fals
         ),
     )
     created_notification = notification_job.result
+    notification_id = created_notification.id
     logging.info(f"Created notification {created_notification.id} for {DATA_PRODUCT_ID} with status {created_notification.status}.")
 
 # ================================
@@ -578,6 +580,20 @@ if example_switches.getboolean("VIEW_EFFECTIVE_PERMISSIONS"):
 # ================================
 # CLEANUP AFTER ALL CREATE, GET, AND UPDATE EXAMPLES
 # ================================
+
+remove_notification = example_switches.getboolean("DELETE_DATA_PRODUCT_NOTIFICATION", fallback=False)
+purge_notification = example_switches.getboolean("PERMANENTLY_DELETE_DATA_PRODUCT_NOTIFICATION", fallback=False)
+if remove_notification or purge_notification:
+    if not notification_id:
+        message = "Set NOTIFICATION_ID or enable CREATE_DATA_PRODUCT_NOTIFICATION to run the deletion examples."
+        logging.error(message)
+        raise ValueError(message)
+    if remove_notification:
+        deletion_job = alation.data_product.delete_data_product_notification(DATA_PRODUCT_ID, notification_id)
+        logging.info(f"Soft deletion of notification {notification_id}: {deletion_job.status}.")
+    if purge_notification:
+        deletion_job = alation.data_product.delete_data_product_notification(DATA_PRODUCT_ID, notification_id, permanent=True)
+        logging.info(f"Permanent deletion of notification {notification_id}: {deletion_job.status}.")
 
 if example_switches.getboolean("UNPUBLISH_PRODUCT_FROM_MARKETPLACE"):
     unpublication_job = alation.data_product.unpublish_data_product(
