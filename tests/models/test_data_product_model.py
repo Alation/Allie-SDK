@@ -180,6 +180,37 @@ class TestDataProductModels:
         with pytest.raises(ValueError, match=setting):
             allie.DataProductNotificationSettings.from_api_response(payload)
 
+    def test_notification_settings_update_serializes_explicit_settings(self) -> None:
+        """Omit unset fields and include all supplied boolean settings.
+
+        Returns:
+            None. Checks empty, partial, and complete update payloads.
+        """
+        assert allie.DataProductNotificationSettingsUpdate().generate_api_payload() == {}
+        assert allie.DataProductNotificationSettingsUpdate(email_on_drift=False, email_on_version=None).generate_api_payload() == {"email_on_drift": False}
+        settings = {"auto_email_enabled": False, "email_on_drift": True, "email_on_version": False, "email_on_status_change": True}
+        assert allie.DataProductNotificationSettingsUpdate(**settings).generate_api_payload() == settings
+
+    @pytest.mark.parametrize(
+        ("setting", "value"),
+        [("auto_email_enabled", 1), ("email_on_drift", "false"), ("email_on_version", 0), ("email_on_status_change", [])],
+    )
+    def test_notification_settings_update_rejects_invalid_values(self, setting: str, value: object) -> None:
+        """Require true booleans for settings included in the request.
+
+        Args:
+            setting: Field to set on the update model.
+            value: Invalid value to assign to the field.
+
+        Returns:
+            None. Checks that the validation error identifies the field.
+        """
+        settings = allie.DataProductNotificationSettingsUpdate()
+        setattr(settings, setting, value)
+
+        with pytest.raises(InvalidPostBody, match=setting):
+            settings.generate_api_payload()
+
     def test_bookmark_parameters_serialize_explicit_values(self) -> None:
         """Send documented parameter names and preserve False and zero values.
 

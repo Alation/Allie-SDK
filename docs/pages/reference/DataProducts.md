@@ -15,7 +15,7 @@ The Data Products methods use the `/dps/integration/data-products/v1/` API names
 - JSON Schemas for products, marketplaces, and UI page templates
 - Example YAML definitions for products and marketplaces
 - Bookmarked data product listing
-- Manual notification creation and data product notification listing
+- Manual notification creation, notification listing, and notification settings
 - Data product version management
 - Marketplace CRUD
 - Publishing
@@ -70,6 +70,7 @@ Use `DataMarketplaceSpec` when creating or updating a marketplace.
 | `BookmarkedDataProduct` | A `DataProduct` with the current user's bookmark details, tenant-wide bookmark count, and optional pending review count. |
 | `DataProductNotificationsResponse` | Data product notifications, total matching count, and optional unread count. |
 | `DataProductNotification` | Notification entry returned in list results and in `JobDetails.result` after creation. It includes content, visibility, read state, email delivery fields, and timestamps. |
+| `DataProductNotificationSettings` | Complete notification and email settings returned by the get method and in `JobDetails.result` after an update. |
 | `DataProductSourceInfo` | Catalog object or semantic source linked to a product version. |
 | `DataProductWithMarketplaceInfo` | Data product response with `marketplace_context` and an optional marketplace page-visit `count`. |
 | `MarketplaceFilterOptions` | Ordered enabled filter groups and the deprecated `badges` and `owners` lists. |
@@ -99,6 +100,7 @@ Use `DataMarketplaceSpec` when creating or updating a marketplace.
 | `BookmarkedDataProductParams` | Optional marketplace context, pagination, and pending review flag for `get_bookmarked_data_products`. |
 | `DataProductNotificationCreate` | Request body for `create_data_product_notification`. |
 | `DataProductNotificationParams` | Optional visibility, entry type, status, read state, and pagination for `get_data_product_notifications`. |
+| `DataProductNotificationSettingsUpdate` | Optional boolean settings for `update_data_product_notification_settings`. |
 | `DataProductReviewsParams` | Optional product pagination, per-product item limit, and contract alert filter for `get_data_product_reviews`. |
 | `DataMarketplaceParams` | Optional query parameters for `get_data_marketplaces` and `get_data_marketplace`. |
 | `PublishedDataProductParams` | Pagination, badge, owner, pick-list custom field, and visit count options for `get_published_data_products`. |
@@ -360,6 +362,33 @@ The caller needs `view` permission on the data product.
 ```python
 settings = alation.data_product.get_data_product_notification_settings(product_id="finance:last-quarter-sales")
 print(settings.auto_email_enabled, settings.email_on_drift)
+```
+
+#### Update Notification Settings
+
+```python
+update_data_product_notification_settings(
+    product_id: str,
+    settings: DataProductNotificationSettingsUpdate,
+) -> JobDetails
+```
+
+Updates notification and email settings for an external data product ID using
+`PATCH /dps/integration/data-products/v1/data-product/{product_id}/notification-settings`.
+The caller needs `update` permission on the data product. Each of the four fields
+in the settings table above accepts `True` or `False`. Fields set to `None` are
+omitted from the request. `JobDetails.result` contains all four settings as a
+`DataProductNotificationSettings` instance.
+[Official Alation endpoint documentation](https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/data-products/update_notification_settings.md)
+
+```python
+from allie_sdk import DataProductNotificationSettingsUpdate
+
+job = alation.data_product.update_data_product_notification_settings(
+    product_id="finance:last-quarter-sales",
+    settings=DataProductNotificationSettingsUpdate(email_on_version=False),
+)
+print(job.status, job.result)
 ```
 
 ### Pending Product Reviews
@@ -788,6 +817,12 @@ after creation, also enable `LIST_DATA_PRODUCT_NOTIFICATIONS` and set
 Enable `FETCH_DATA_PRODUCT_NOTIFICATION_SETTINGS` in `[data_product_examples]` of
 `examples/config.ini` to fetch the email settings for `DATA_PRODUCT_ID`.
 
+Enable `UPDATE_DATA_PRODUCT_NOTIFICATION_SETTINGS` in the same section to update
+the settings for `DATA_PRODUCT_ID`. Set the desired `NOTIFICATION_SETTINGS_*`
+values in `[data_product]` and leave unused fields blank. The sample disables version
+emails. When both switches are enabled, the example fetches the current settings
+before applying the update.
+
 Enable `LIST_DATA_PRODUCT_REVIEWS` in `[data_product_examples]` of
 `examples/config.ini` to list pending reviews for the authenticated user's
 products. Set `REVIEWS_ITEMS_LIMIT` and `REVIEWS_INCLUDE_CONTRACT_ALERTS` in
@@ -822,6 +857,9 @@ and enable `CREATE_DATA_PRODUCT_NOTIFICATION_INVALID_TITLE` in `example_errors/c
 For blank product ID validation when fetching notification settings, see
 `/example_errors/data_product/get_data_product_notification_settings_invalid_id.py`
 and enable `FETCH_DATA_PRODUCT_NOTIFICATION_SETTINGS_INVALID_ID` in `example_errors/config.ini`.
+For invalid notification setting value validation, see
+`/example_errors/data_product/update_data_product_notification_settings_invalid_value.py`
+and enable `UPDATE_DATA_PRODUCT_NOTIFICATION_SETTINGS_INVALID_VALUE` in `example_errors/config.ini`.
 For invalid review item limit validation, see
 `/example_errors/data_product/get_data_product_reviews_invalid_items_limit.py`
 and enable `LIST_DATA_PRODUCT_REVIEWS_INVALID_ITEMS_LIMIT` in `example_errors/config.ini`.

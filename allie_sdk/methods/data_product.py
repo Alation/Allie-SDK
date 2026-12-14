@@ -29,6 +29,7 @@ from ..models.data_product_model import (
     DataProductNotificationCreate,
     DataProductNotificationParams,
     DataProductNotificationSettings,
+    DataProductNotificationSettingsUpdate,
     DataProductNotificationsResponse,
     DataProductParams,
     DataProductPermission,
@@ -646,6 +647,28 @@ class AlationDataProduct(RequestHandler):
             params["offset"] = len(notifications.data)
             LOGGER.debug("Fetching more data product notifications at offset %s.", params["offset"])
 
+    @staticmethod
+    def _parse_notification_settings_response(response: object) -> DataProductNotificationSettings:
+        """Parse the response shared by the get and update notification settings endpoints.
+
+        Args:
+            response: Decoded response from Alation.
+
+        Returns:
+            Notification settings with all four boolean fields.
+
+        Raises:
+            ValueError: If the response does not contain valid notification settings.
+        """
+        try:
+            if not isinstance(response, dict):
+                raise ValueError("Expected a JSON object.")
+            return DataProductNotificationSettings.from_api_response(response)
+        except (TypeError, ValueError) as error:
+            message = f"Invalid data product notification settings response: {error}"
+            LOGGER.error(message)
+            raise ValueError(message) from error
+
     def get_data_product_notification_settings(self, product_id: str) -> DataProductNotificationSettings:
         """Get notification and email settings for a data product you can view.
 
@@ -664,16 +687,40 @@ class AlationDataProduct(RequestHandler):
         """
         url = self._notification_path(product_id, "notification-settings")
         LOGGER.info(f"Fetching notification settings for data product {product_id!r}.")
-        response = self.get(url=url, pagination=False)
+        return self._parse_notification_settings_response(self.get(url=url, pagination=False))
 
-        try:
-            if not isinstance(response, dict):
-                raise ValueError("Expected a JSON object.")
-            return DataProductNotificationSettings.from_api_response(response)
-        except (TypeError, ValueError) as error:
-            message = f"Invalid data product notification settings response: {error}"
-            LOGGER.error(message)
-            raise ValueError(message) from error
+    def update_data_product_notification_settings(
+        self,
+        product_id: str,
+        settings: DataProductNotificationSettingsUpdate,
+    ) -> JobDetails:
+        """Update selected notification and email settings for a data product.
+
+        Requires update permission on the data product.
+
+        Args:
+            product_id: External identifier of the data product.
+            settings: Boolean settings to change. Fields set to None are omitted.
+
+        Returns:
+            Successful JobDetails with the complete DataProductNotificationSettings in result.
+
+        Raises:
+            InvalidPostBody: If the product identifier or a setting is invalid.
+            UnsupportedPostBody: If settings is not a DataProductNotificationSettingsUpdate.
+            ValueError: If Alation returns malformed notification settings.
+            requests.HTTPError: If the update request fails.
+
+        Official documentation: https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/data-products/update_notification_settings.md
+        """
+        url = self._notification_path(product_id, "notification-settings")
+        validate_rest_payload(payload=[settings], expected_types=(DataProductNotificationSettingsUpdate,))
+        body = settings.generate_api_payload()
+
+        LOGGER.info(f"Updating notification settings for data product {product_id!r}.")
+        response = self.patch(url=url, body=body)
+        updated_settings = self._parse_notification_settings_response(response)
+        return JobDetails.from_api_response(self._map_request_success_to_job_details(response_data=updated_settings))
 
     def get_spec(self, item_type: Literal["product", "marketplace", "template"]) -> str:
         """Get the JSON Schema that describes an item type.

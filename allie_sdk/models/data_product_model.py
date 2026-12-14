@@ -1406,6 +1406,54 @@ class DataProductNotificationsResponse(BaseClass):
 
 
 @dataclass(kw_only=True)
+class DataProductNotificationSettingsUpdate(BaseClass):
+    """Partial update to the notification and email settings for a data product.
+
+    Attributes:
+        auto_email_enabled: Enable or disable automatic notification emails.
+        email_on_drift: Enable or disable email notifications for drift events.
+        email_on_version: Enable or disable email notifications for version events.
+        email_on_status_change: Enable or disable email notifications for status changes.
+
+    Each field defaults to None and is omitted from the request when unset.
+
+    Official documentation: https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/data-products/update_notification_settings.md
+    """
+
+    auto_email_enabled: bool | None = None
+    email_on_drift: bool | None = None
+    email_on_version: bool | None = None
+    email_on_status_change: bool | None = None
+
+    def generate_api_payload(self) -> dict[str, bool]:
+        """Validate and serialize the settings included in the update.
+
+        Args:
+            self: Notification settings update to serialize.
+
+        Returns:
+            The supplied boolean settings, including explicit False values.
+
+        Raises:
+            InvalidPostBody: If a setting is neither a boolean nor None.
+
+        Official documentation: https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/data-products/update_notification_settings.md
+        """
+        LOGGER.debug("Generating a data product notification settings update payload.")
+        payload: dict[str, bool] = {}
+        for setting in fields(self):
+            value = getattr(self, setting.name)
+            if value is None:
+                continue
+            if not isinstance(value, bool):
+                message = f"Notification setting '{setting.name}' must be a boolean or None."
+                LOGGER.error(message)
+                raise InvalidPostBody(message)
+            payload[setting.name] = value
+        return payload
+
+
+@dataclass(kw_only=True)
 class DataProductNotificationSettings(BaseClass):
     """Notification and email settings for a data product.
 

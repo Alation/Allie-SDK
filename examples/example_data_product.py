@@ -4,7 +4,7 @@ Configure ``config.ini`` before running this file from the examples directory:
 
 - ``[api]``: ALATION_BASE_URL and either refresh-token or OAuth credentials.
 - ``[data_product]``: schema and example item types, product/version/marketplace IDs, JSON spec definitions,
-  update values, report values, search text, pagination, bookmark filters, notification content and filters, review and workflow filters,
+  update values, report values, search text, pagination, bookmark filters, notification content, filters, and settings, review and workflow filters,
   marketplace listing filters, approval request ID and comment, and permission subject.
 - ``[data_product_examples]``: switches selecting the examples to run.
 
@@ -212,6 +212,24 @@ if example_switches.getboolean("LIST_DATA_PRODUCT_NOTIFICATIONS", fallback=False
 if example_switches.getboolean("FETCH_DATA_PRODUCT_NOTIFICATION_SETTINGS", fallback=False):
     notification_settings = alation.data_product.get_data_product_notification_settings(product_id=DATA_PRODUCT_ID)
     logging.info(f"Notification settings for {DATA_PRODUCT_ID} are {notification_settings}.")
+
+# ================================
+# UPDATE DATA PRODUCT NOTIFICATION SETTINGS
+# ================================
+
+if example_switches.getboolean("UPDATE_DATA_PRODUCT_NOTIFICATION_SETTINGS", fallback=False):
+    settings_update = allie.DataProductNotificationSettingsUpdate(
+        auto_email_enabled=data_product_settings.getboolean("NOTIFICATION_SETTINGS_AUTO_EMAIL_ENABLED")
+        if data_product_settings.get("NOTIFICATION_SETTINGS_AUTO_EMAIL_ENABLED") else None,
+        email_on_drift=data_product_settings.getboolean("NOTIFICATION_SETTINGS_EMAIL_ON_DRIFT")
+        if data_product_settings.get("NOTIFICATION_SETTINGS_EMAIL_ON_DRIFT") else None,
+        email_on_version=data_product_settings.getboolean("NOTIFICATION_SETTINGS_EMAIL_ON_VERSION")
+        if data_product_settings.get("NOTIFICATION_SETTINGS_EMAIL_ON_VERSION") else None,
+        email_on_status_change=data_product_settings.getboolean("NOTIFICATION_SETTINGS_EMAIL_ON_STATUS_CHANGE")
+        if data_product_settings.get("NOTIFICATION_SETTINGS_EMAIL_ON_STATUS_CHANGE") else None,
+    )
+    settings_job = alation.data_product.update_data_product_notification_settings(product_id=DATA_PRODUCT_ID, settings=settings_update)
+    logging.info(f"Updated notification settings for {DATA_PRODUCT_ID} to {settings_job.result}.")
 
 # ================================
 # LIST DATA PRODUCTS
