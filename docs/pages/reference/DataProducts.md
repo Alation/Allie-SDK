@@ -15,6 +15,10 @@ The Data Products methods use the `/dps/integration/data-products/v1/` API names
 - JSON Schemas for products, marketplaces, and UI page templates
 - Example YAML definitions for products and marketplaces
 - Data product bookmark listing and removal
+- Bookmarking and listing bookmarked data products
+- Bookmarked data product listing
+- Active-draft candidates for a data product
+- Feeds linked to a data product
 - Data product version management
 - Marketplace CRUD
 - Publishing
@@ -65,8 +69,16 @@ Use `DataMarketplaceSpec` when creating or updating a marketplace.
 | Model | Purpose |
 |------|------|
 | `DataProduct` | Data product returned by list, get, create, update, and version endpoints. |
+| `DataProductActiveDraftsResponse` | Marketplace scope, resolved version ID, and ordered list of active-draft candidates. |
 | `BookmarkedDataProductsResponse` | Bookmarked product versions, total count, and page links. |
 | `BookmarkedDataProduct` | A `DataProduct` with the current user's bookmark details, tenant-wide bookmark count, and optional pending review count. |
+| `DataProductRelatedFeedsResponse` | Linked feeds, total match count, and page links. |
+| `DataProductRelatedFeed` | Feed metadata, visibility, schedule, creator, pages, latest chart, linked objects, and caller permissions. |
+| `DataProductFeedScheduleOwner` | User whose data-source credentials are used by a feed's schedule, with the schedule's start time. |
+| `DataProductFeedComponentCounts` | Counts of charts, individual metric cards, insights, and tables across a feed. |
+| `DataProductFeedPageSummary` | Feed tab label, position, latest run status, and component counts. |
+| `DataProductFeedRunChart` | Latest run metadata and the main component's rendering payload. |
+| `DataProductFeedLinkedObject` | Linked object's type, external ID, display name, and optional metadata. |
 | `DataProductSourceInfo` | Catalog object or semantic source linked to a product version. |
 | `DataProductWithMarketplaceInfo` | Data product response with `marketplace_context` and an optional marketplace page-visit `count`. |
 | `MarketplaceFilterOptions` | Ordered enabled filter groups and the deprecated `badges` and `owners` lists. |
@@ -80,13 +92,13 @@ Use `DataMarketplaceSpec` when creating or updating a marketplace.
 | `DataProductPublicationResponse` | API `message` and `workflow_request_id` stored in `JobDetails.result` by publish, update-published, and unpublish methods. |
 | `DataProductWorkflowRequest` | Approval request with status, approval counts, action payload, timestamps, and nested target/initiator details. Returned by listing and stored in `JobDetails.result` by approval. |
 | `DataProductWorkflowProductInfo` | External product ID, version, name, contact details, and chat flag on a workflow request. |
-| `DataProductWorkflowUserInfo` | Hydrated user identity used for the workflow initiator and feed creator (API `CreatorRef`). |
+| `DataProductWorkflowUserInfo` | Hydrated user identity used for workflow initiators, feed creators, and schedule owners (API `CreatorRef`). |
 | `DataProductWorkflowAgentSummary` | Agent identity, prompt, tags, owner, and timestamps for agent targets. |
 | `DataProductWorkflowFeedSummary` | Feed identity, page count, creator details, and timestamps for feed targets. |
 | `DataMarketplace` | Marketplace returned by list and get endpoints, and stored in `JobDetails.result` by marketplace updates. |
 | `JobDetails` | Operation status returned by version status updates, marketplace creation and updates, publication, workflow approval, deletion, and permission methods. Version status updates store a `DataProduct` in `result`; marketplace updates store a `DataMarketplace`; workflow approval stores a `DataProductWorkflowRequest`. Marketplace creation stores the API's success message in `msg`. |
 | `DataProductMarketplaceAssociation` | Marketplace association entry attached to a `DataProduct`. |
-| `DataProductVersionSummary` | Version summary returned when `group_by_product=True`. |
+| `DataProductVersionSummary` | Version summary returned by active-draft resolution or when `group_by_product=True`. |
 
 ### Helper Models
 
@@ -94,6 +106,7 @@ Use `DataMarketplaceSpec` when creating or updating a marketplace.
 |------|------|
 | `DataProductParams` | Optional query parameters for `get_data_products`. |
 | `BookmarkedDataProductParams` | Optional marketplace context, pagination, and pending review flag for `get_bookmarked_data_products`. |
+| `DataProductRelatedFeedsParams` | Optional page bounds for `get_related_feeds`. |
 | `DataProductReviewsParams` | Optional product pagination, per-product item limit, and contract alert filter for `get_data_product_reviews`. |
 | `DataMarketplaceParams` | Optional query parameters for `get_data_marketplaces` and `get_data_marketplace`. |
 | `PublishedDataProductParams` | Pagination, badge, owner, pick-list custom field, and visit count options for `get_published_data_products`. |
@@ -206,6 +219,24 @@ print(data_product_json["product"]["productId"])
 ### Bookmarked Data Products
 
 ```python
+bookmark_data_product(product_id: str) -> JobDetails
+```
+
+Bookmark a data product for the authenticated user by passing its external
+product ID. The SDK sends a bodyless
+`POST /dps/integration/data-products/v1/data-product/{external_product_id}/bookmark/`.
+The operation is idempotent, so repeating it leaves the product bookmarked.
+The API confirmation is available in `JobDetails.result["message"]`.
+An invalid identifier raises `InvalidPostBody`, a malformed success response
+raises `ValueError`, and a failed HTTP request raises `requests.HTTPError`.
+[Official Alation endpoint documentation](https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/data-products/bookmark_data_product.md)
+
+```python
+job = alation.data_product.bookmark_data_product(product_id="finance:last_quarter_sales")
+print(job.result["message"])
+```
+
+```python
 get_bookmarked_data_products(
     query_params: BookmarkedDataProductParams | None = None,
 ) -> BookmarkedDataProductsResponse
@@ -264,6 +295,45 @@ dictionary at `JobDetails.result["message"]`. An unknown product raises a
 ```python
 job = alation.data_product.unbookmark_data_product(product_id="finance:last_quarter_sales")
 print(job.msg)
+### Feeds Linked to a Data Product
+
+```python
+get_related_feeds(
+    external_product_id: str,
+    query_params: DataProductRelatedFeedsParams | None = None,
+) -> DataProductRelatedFeedsResponse
+```
+
+Lists active feeds linked to a product using
+`GET /dps/integration/data-products/v1/data-product/{external_product_id}/related-feeds/`.
+The API returns public feeds and feeds for which the caller has at least viewer access.
+[Official Alation endpoint documentation](https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/data-products/get_related_feeds.md)
+
+| Parameter | Meaning |
+|-----------|---------|
+| `external_product_id` | Required external data product ID, such as the `productId` in the product spec. |
+| `limit` | Maximum feeds per page, from 1 to 200. The API defaults to 50. |
+| `offset` | Number of feeds to skip, starting at 0. The API defaults to 0. |
+
+Setting either bound returns one page with its `next` and `previous` links. When
+both are omitted, the SDK follows `next` links on the same endpoint and advances
+the offset if the API omits `next` while more results remain. With automatic pagination,
+`count` and `previous` come from the first page and `next` is `None`.
+
+`results` contains `DataProductRelatedFeed` instances in API order. Feed, schedule,
+and run timestamps are `datetime` values when present. A run's
+`latest_main_component` retains the API JSON, including chart specs and rendered
+HTML when available. If there are no visible linked feeds, `results` is empty.
+
+```python
+from allie_sdk import DataProductRelatedFeedsParams
+
+page = alation.data_product.get_related_feeds(
+    external_product_id="last-quarter-sales",
+    query_params=DataProductRelatedFeedsParams(limit=25, offset=0),
+)
+for feed in page.results:
+    print(feed.external_feed_id, feed.first_page_title, feed.page_count)
 ```
 
 ### Pending Product Reviews
@@ -318,6 +388,38 @@ page = alation.data_product.get_data_product_reviews(
 )
 for product in page.data:
     print(product.external_product_id, product.count, product.total_count)
+```
+
+### Active-Draft Candidates
+
+```python
+get_data_product_active_drafts(
+    product_id: str,
+    marketplace_id: str | None = None,
+) -> DataProductActiveDraftsResponse
+```
+
+Lists unlisted, in-flight versions eligible to become the product's next listing.
+The method takes an external `product_id` and an optional external `marketplace_id`.
+Alation uses the tenant's sole marketplace when `marketplace_id` is omitted. It
+returns HTTP 422 if the tenant has multiple marketplaces and the ID is omitted,
+or if the specified marketplace cannot resolve active drafts.
+[Official Alation endpoint documentation](https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/data-products/list_active_drafts.md)
+
+The response includes the `marketplace_id` used for resolution, the
+`resolved_version_id` Alation would select, and a list of `DataProductVersionSummary`
+objects in resolver priority order. Semantic versions appear highest first,
+followed by other version labels ordered by creation time. When Alation finds no
+eligible version, `resolved_version_id` is `None` and `candidates` is empty.
+
+```python
+active_drafts = alation.data_product.get_data_product_active_drafts(
+    product_id="finance:last_quarter_sales",
+    marketplace_id="finance:public",
+)
+print(active_drafts.resolved_version_id)
+for candidate in active_drafts.candidates:
+    print(candidate.version_id, candidate.status)
 ```
 
 ### Versions
@@ -672,6 +774,11 @@ Enable `DOWNLOAD_SPEC` in the same section to save the selected schema to
 Enable `FETCH_EXAMPLE` in `[data_product_examples]` of `examples/config.ini` and set
 `EXAMPLE_ITEM_TYPE` in `[data_product]` to print a product or marketplace example.
 
+Enable `BOOKMARK_DATA_PRODUCT` in `[data_product_examples]` of
+`examples/config.ini` and set `DATA_PRODUCT_ID` in `[data_product]` to bookmark
+a product. Enable `LIST_BOOKMARKED_DATA_PRODUCTS` in the same run to see the
+current user's bookmarks after the POST.
+
 Enable `LIST_BOOKMARKED_DATA_PRODUCTS` in `[data_product_examples]` of
 `examples/config.ini` to list the authenticated user's bookmarked products.
 Use `BOOKMARKS_MARKETPLACE_ID` and `BOOKMARKS_SHOW_PENDING_REVIEWS` in
@@ -680,6 +787,12 @@ Use `BOOKMARKS_MARKETPLACE_ID` and `BOOKMARKS_SHOW_PENDING_REVIEWS` in
 Enable `UNBOOKMARK_DATA_PRODUCT` in `[data_product_examples]` to remove the
 authenticated user's bookmark for the product specified by `DATA_PRODUCT_ID`
 in `[data_product]`.
+Enable `LIST_DATA_PRODUCT_ACTIVE_DRAFTS` in `[data_product_examples]` of
+`examples/config.ini` and set `DATA_PRODUCT_ID` in `[data_product]`. Set
+`ACTIVE_DRAFTS_MARKETPLACE_ID` when the tenant has multiple marketplaces.
+Enable `LIST_RELATED_FEEDS` in `[data_product_examples]` of `examples/config.ini`
+and set `DATA_PRODUCT_ID` in `[data_product]` to list that product's linked feeds.
+Set `RELATED_FEEDS_LIMIT` or `RELATED_FEEDS_OFFSET` to request a single page.
 
 Enable `LIST_DATA_PRODUCT_REVIEWS` in `[data_product_examples]` of
 `examples/config.ini` to list pending reviews for the authenticated user's
@@ -703,11 +816,20 @@ For the corresponding download error example, see
 To demonstrate validation of the example item type, see
 `/example_errors/data_product/get_example_invalid_item_type.py` and enable
 `FETCH_EXAMPLE_INVALID_ITEM_TYPE` in `example_errors/config.ini`.
+For invalid bookmark identifier validation, see
+`/example_errors/data_product/bookmark_data_product_invalid_id.py` and enable
+`BOOKMARK_DATA_PRODUCT_INVALID_ID` in `example_errors/config.ini`.
 For invalid bookmark page size validation, see
 `/example_errors/data_product/get_bookmarked_data_products_invalid_limit.py`
 and enable `LIST_BOOKMARKED_DATA_PRODUCTS_INVALID_LIMIT` in `example_errors/config.ini`.
 For a missing product ID, see `/example_errors/data_product/unbookmark_data_product_missing_id.py`
 and enable `UNBOOKMARK_DATA_PRODUCT_MISSING_ID` in `example_errors/config.ini`.
+For an empty active-draft product ID, see
+`/example_errors/data_product/get_data_product_active_drafts_invalid_product_id.py`
+and enable `LIST_DATA_PRODUCT_ACTIVE_DRAFTS_INVALID_PRODUCT_ID` in `example_errors/config.ini`.
+For invalid related feed page size validation, see
+`/example_errors/data_product/get_related_feeds_invalid_limit.py`
+and enable `LIST_RELATED_FEEDS_INVALID_LIMIT` in `example_errors/config.ini`.
 For invalid review item limit validation, see
 `/example_errors/data_product/get_data_product_reviews_invalid_items_limit.py`
 and enable `LIST_DATA_PRODUCT_REVIEWS_INVALID_ITEMS_LIMIT` in `example_errors/config.ini`.
