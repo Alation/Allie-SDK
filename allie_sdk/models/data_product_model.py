@@ -3,7 +3,8 @@
 import logging
 from dataclasses import dataclass, field, fields
 from datetime import datetime
-from typing import Any, Literal
+from enum import Enum
+from typing import Any, Literal, Self
 
 from ..core.custom_exceptions import InvalidPostBody, validate_rest_payload
 from ..core.data_structures import BaseClass, BaseParams
@@ -1767,6 +1768,93 @@ class DataProductPublishParams(BaseParams):
         if self.version is not None:
             params["version"] = self.version
         return params
+
+
+class _SyncConfigFieldState(Enum):
+    """Represent a setting omitted from the sync configuration update."""
+
+    OMITTED = "omitted"
+
+
+@dataclass(kw_only=True)
+class DataProductSyncConfigUpdate(BaseClass):
+    """Partial update to a data product's sync configuration.
+
+    Attributes:
+        auto_sync_on_mde: Enable or disable sync when metadata extraction runs.
+        auto_export_on_publish: Enable or disable export when a listing is approved.
+
+    Omitted settings are left out of the request. Explicit None values are
+    serialized as JSON null.
+
+    Official documentation: https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/data-products/update_sync_config.md
+    """
+
+    auto_sync_on_mde: bool | _SyncConfigFieldState | None = _SyncConfigFieldState.OMITTED
+    auto_export_on_publish: bool | _SyncConfigFieldState | None = _SyncConfigFieldState.OMITTED
+
+    def generate_api_payload(self) -> dict[str, bool | None]:
+        """Build the JSON payload from the provided sync settings.
+
+        Returns:
+            dict[str, bool | None]: Sync settings supplied by the caller.
+
+        Raises:
+            InvalidPostBody: If a provided setting is neither a boolean nor None.
+        """
+        payload: dict[str, bool | None] = {}
+        for name, value in (
+            ("auto_sync_on_mde", self.auto_sync_on_mde),
+            ("auto_export_on_publish", self.auto_export_on_publish),
+        ):
+            if value is _SyncConfigFieldState.OMITTED:
+                continue
+            if value is not None and not isinstance(value, bool):
+                message = f"'{name}' must be a boolean or None."
+                LOGGER.error(message)
+                raise InvalidPostBody(message)
+            payload[name] = value
+        LOGGER.debug("Generated data product sync configuration payload.")
+        return payload
+
+
+@dataclass(kw_only=True)
+class DataProductSyncConfigResponse(BaseClass):
+    """Current sync configuration returned after an update.
+
+    Attributes:
+        auto_sync_on_mde: Whether metadata extraction triggers sync from the source.
+        auto_export_on_publish: Whether listing approval triggers export to the target.
+
+    Official documentation: https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/data-products/update_sync_config.md
+    """
+
+    auto_sync_on_mde: bool
+    auto_export_on_publish: bool
+
+    @classmethod
+    def from_api_response(cls, body_params: dict[str, Any]) -> Self:
+        """Validate the two sync settings returned by Alation before mapping them.
+
+        Args:
+            body_params (dict[str, Any]): JSON response object from Alation.
+
+        Returns:
+            DataProductSyncConfigResponse: The current sync settings.
+
+        Raises:
+            ValueError: If the response is not an object or either boolean is invalid or absent.
+        """
+        if not isinstance(body_params, dict):
+            message = "Data product sync configuration responses must be objects."
+            LOGGER.error(message)
+            raise ValueError(message)
+        for name in ("auto_sync_on_mde", "auto_export_on_publish"):
+            if not isinstance(body_params.get(name), bool):
+                message = f"Data product sync configuration responses must contain a boolean '{name}'."
+                LOGGER.error(message)
+                raise ValueError(message)
+        return super().from_api_response(body_params)
 
 
 @dataclass(kw_only=True)

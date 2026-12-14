@@ -119,6 +119,8 @@ from .models import (
     DataProductSpecDefinition,
     DataProductStandard,
     DataProductStandardDisplayName,
+    DataProductSyncConfigResponse as DataProductSyncConfigResponse,
+    DataProductSyncConfigUpdate as DataProductSyncConfigUpdate,
     DataProductVersionSummary,
     DataProductVersionStatusUpdate,
     DataProductWithMarketplaceInfo,

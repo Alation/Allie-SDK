@@ -2,6 +2,7 @@
 import json
 import logging
 from typing import Any, Literal, overload
+from urllib.parse import quote
 from uuid import UUID
 
 import requests
@@ -34,6 +35,8 @@ from ..models.data_product_model import (
     DataProductSearchQuery,
     DataProductSearchResponse,
     DataProductSpec,
+    DataProductSyncConfigResponse,
+    DataProductSyncConfigUpdate,
     DataProductVersionStatusUpdate,
     DataProductWithMarketplaceInfo,
     DataProductWorkflowActionRequest,
@@ -707,6 +710,45 @@ class AlationDataProduct(RequestHandler):
             return JobDetails.from_api_response(mapped_response)
         else:
             return None
+
+    def update_data_product_sync_config(
+        self,
+        product_id: str,
+        sync_config: DataProductSyncConfigUpdate,
+    ) -> JobDetails:
+        """Update automatic sync and export settings for a data product.
+
+        Args:
+            product_id (str): External ID of the data product.
+            sync_config (DataProductSyncConfigUpdate): Settings to include in the update.
+
+        Returns:
+            JobDetails: Successful operation with a DataProductSyncConfigResponse
+            containing both current settings in result.
+
+        Raises:
+            InvalidPostBody: If the product ID is blank or invalid, or a setting has an invalid value.
+            UnsupportedPostBody: If sync_config is not a DataProductSyncConfigUpdate.
+            ValueError: If the response does not contain both required boolean settings.
+            requests.HTTPError: If the update request fails.
+
+        Official documentation: https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/data-products/update_sync_config.md
+        """
+        if not isinstance(product_id, str) or not product_id.strip():
+            message = "'product_id' must be a non-empty external data product ID string."
+            LOGGER.error(message)
+            raise InvalidPostBody(message)
+        validate_rest_payload(payload=[sync_config], expected_types=(DataProductSyncConfigUpdate,))
+        payload = sync_config.generate_api_payload()
+
+        LOGGER.info(f"Updating sync configuration for data product '{product_id}'.")
+        encoded_product_id = quote(product_id, safe=":")
+        response = self.patch(
+            url=f"/dps/integration/data-products/v1/data-product/{encoded_product_id}/sync-config",
+            body=payload,
+        )
+        updated_config = DataProductSyncConfigResponse.from_api_response(response)
+        return JobDetails.from_api_response(self._map_request_success_to_job_details(response_data=updated_config))
 
     @overload
     def get_data_product(self, data_product_id: str, output_format: Literal["dataproduct"] = "dataproduct") -> DataProduct:

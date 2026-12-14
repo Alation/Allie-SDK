@@ -4,7 +4,7 @@ Configure ``config.ini`` before running this file from the examples directory:
 
 - ``[api]``: ALATION_BASE_URL and either refresh-token or OAuth credentials.
 - ``[data_product]``: schema and example item types, product/version/marketplace IDs, JSON spec definitions,
-  update values, report values, search text, pagination, bookmark, review and workflow filters,
+  update values, sync settings, report values, search text, pagination, bookmark, review and workflow filters,
   marketplace listing filters, approval request ID and comment, and permission subject.
 - ``[data_product_examples]``: switches selecting the examples to run.
 
@@ -427,6 +427,21 @@ if example_switches.getboolean("UPDATE_DATA_PRODUCT"):
     data_product_spec.product.version = data_product_settings["UPDATED_DATA_PRODUCT_VERSION"]
     updated_data_product = alation.data_product.update_data_product(data_product_spec=data_product_spec)
     logging.info(f"Update data product result: {updated_data_product}")
+
+
+# ================================
+# UPDATE DATA PRODUCT SYNC CONFIGURATION
+# ================================
+
+if example_switches.getboolean("UPDATE_DATA_PRODUCT_SYNC_CONFIG", fallback=False):
+    sync_config_job = alation.data_product.update_data_product_sync_config(
+        product_id=DATA_PRODUCT_ID,
+        sync_config=allie.DataProductSyncConfigUpdate(
+            auto_sync_on_mde=data_product_settings.getboolean("AUTO_SYNC_ON_MDE", fallback=True),
+            auto_export_on_publish=data_product_settings.getboolean("AUTO_EXPORT_ON_PUBLISH", fallback=False),
+        ),
+    )
+    logging.info(f"Updated sync configuration for {DATA_PRODUCT_ID}: {sync_config_job.result}")
 
 
 # ================================

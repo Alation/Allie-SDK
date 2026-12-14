@@ -29,6 +29,7 @@ from allie_sdk.models.data_product_model import (
     DataProductSpecDefinition,
     DataProductStandard,
     DataProductStandardDisplayName,
+    DataProductSyncConfigUpdate,
     DataProductVersionStatusUpdate,
     DataProductWithMarketplaceInfo,
     DataProductWorkflowActionRequest,
@@ -42,6 +43,47 @@ from allie_sdk.models.data_product_model import (
 
 
 class TestDataProductModels:
+    @pytest.mark.parametrize(
+        "settings",
+        [
+            {},
+            {"auto_sync_on_mde": False},
+            {"auto_export_on_publish": True},
+            {"auto_sync_on_mde": None, "auto_export_on_publish": False},
+            {"auto_export_on_publish": None},
+        ],
+    )
+    def test_sync_config_update_payload(self, settings: dict[str, Any]) -> None:
+        """Serialize the supplied settings and preserve False and explicit null.
+
+        Args:
+            settings (dict[str, Any]): Values to pass to the sync update model.
+
+        Returns:
+            None: Assertions verify the payload and public model export.
+        """
+        assert allie.DataProductSyncConfigUpdate is DataProductSyncConfigUpdate
+        assert DataProductSyncConfigUpdate(**settings).generate_api_payload() == settings
+
+    @pytest.mark.parametrize(
+        ("name", "value"),
+        [("auto_sync_on_mde", 0), ("auto_export_on_publish", "false")],
+    )
+    def test_sync_config_update_rejects_invalid_setting(self, name: str, value: object) -> None:
+        """Reject values that cannot be represented as a boolean or null.
+
+        Args:
+            name (str): Sync configuration field to validate.
+            value (object): Invalid value to assign to the field.
+
+        Returns:
+            None: An assertion verifies that validation names the invalid field.
+        """
+        sync_config = DataProductSyncConfigUpdate()
+        setattr(sync_config, name, value)
+        with pytest.raises(InvalidPostBody, match=name):
+            sync_config.generate_api_payload()
+
     def test_bookmark_parameters_serialize_explicit_values(self) -> None:
         """Send documented parameter names and preserve False and zero values.
 
