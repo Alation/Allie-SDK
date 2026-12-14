@@ -132,6 +132,17 @@ if example_switches.getboolean("CREATE_DATA_PRODUCT"):
     logging.info(f"Create data product result: {created_data_product}")
 
 # ================================
+# ADD A SOURCE TO A DATA PRODUCT
+# ================================
+
+if example_switches.getboolean("CREATE_DATA_PRODUCT_SOURCE", fallback=False):
+    source_job = alation.data_product.create_data_product_source(
+        product_id=DATA_PRODUCT_ID,
+        source=allie.DataProductSourceCreate(**json.loads(data_product_settings["DATA_PRODUCT_SOURCE"])),
+    )
+    logging.info(f"Added a source to data product '{DATA_PRODUCT_ID}'. Result is {source_job.result}.")
+
+# ================================
 # CHECK DATA PRODUCT
 # ================================
 

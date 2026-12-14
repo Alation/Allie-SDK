@@ -11,6 +11,7 @@ from .alation_ai_data_product_model import (
     AlationAIGenerateRelationshipsResponse,
     AlationAIReviseDataProductResponse,
 )
+
 from .data_product_model import (
     DataMarketplace,
     DataProduct,
@@ -18,9 +19,11 @@ from .data_product_model import (
     DataProductNotificationSettings,
     DataProductDriftCheckResponse,
     DataProductPublicationResponse,
+    DataProductSourceResponse, 
     DataProductSyncConfigResponse,
     DataProductWorkflowRequest,
 )
+
 
 @dataclass
 class AsyncJobDetails(BaseClass):
@@ -52,6 +55,7 @@ class JobDetails(BaseClass):
     msg: str = field(default = None)
     result: (
         str | dict | list | DataMarketplace | DataProduct | DataProductDriftCheckResponse | DataProductPublicationResponse 
+        | DataProductSourceResponse 
         | DataProductNotification | DataProductNotificationSettings
         | DataProductSyncConfigResponse | DataProductWorkflowRequest
         | AlationAIDataProductTask | AlationAIGenerateRelationshipsResponse | AlationAIReviseDataProductResponse

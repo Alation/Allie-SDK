@@ -173,6 +173,125 @@ class TestDataProductMethods:
         )
 
     @pytest.mark.parametrize(
+        "catalog_fields",
+        [{}, {"catalog_object_id": 42, "catalog_object_type": "semantic_model", "ds_id": 7}],
+    )
+    def test_create_data_product_source(self, requests_mock: Mocker, catalog_fields: dict[str, Any]) -> None:
+        """Send the source payload and map the HTTP 201 response to a job result.
+
+        Args:
+            requests_mock: Fixture intercepting requests to Alation.
+            catalog_fields: Optional linkage fields to include in the request.
+
+        Returns:
+            None. Checks the exact URL, authentication, JSON body, and typed result.
+        """
+        source_fields = {"source_name": "SV_SALES_ANALYSIS", "source_provider": "snowflake", "source_type": "semantic_view"}
+        payload = {**source_fields, **catalog_fields}
+        source_id = "4459bebd-7f92-443d-b216-289148606301"
+        internal_product_id = "87738a62-e0c6-4968-85f8-ee51a69bb4ca"
+        response_fields = {
+            "id": source_id,
+            "data_product_id": internal_product_id,
+            "catalog_object_id": None,
+            "catalog_object_type": None,
+            "ds_id": None,
+            **payload,
+        }
+        url = "https://test.com/dps/integration/data-products/v1/data-product/finance:sales%231/sources"
+        request = requests_mock.post(
+            url,
+            status_code=201,
+            json={**response_fields, "ts_created": "2026-12-14T10:00:00.123456Z", "ts_updated": "2026-12-14T11:00:00+01:00"},
+        )
+
+        job = self.mock_data_product.create_data_product_source("finance:sales#1", allie.DataProductSourceCreate(**payload))
+
+        assert job == JobDetails(
+            status="successful",
+            msg="",
+            result=allie.DataProductSourceResponse(
+                **response_fields,
+                ts_created=datetime.fromisoformat("2026-12-14T10:00:00.123456+00:00"),
+                ts_updated=datetime.fromisoformat("2026-12-14T11:00:00+01:00"),
+            ),
+        )
+        assert job.result.ts_updated.isoformat() == "2026-12-14T11:00:00+01:00"
+        assert request.call_count == 1
+        assert request.last_request.url == url
+        assert request.last_request.headers["TOKEN"] == "test-token"
+        assert request.last_request.headers["Content-Type"].startswith("application/json")
+        assert request.last_request.json() == payload
+
+    @pytest.mark.parametrize("product_id", [None, "", " ", 42])
+    def test_create_data_product_source_rejects_invalid_product_id(self, requests_mock: Mocker, product_id: object) -> None:
+        """Reject invalid external product IDs before sending a request.
+
+        Args:
+            requests_mock: Fixture that records outgoing requests.
+            product_id: Invalid external product identifier.
+
+        Returns:
+            None. Checks for a local validation error and no HTTP calls.
+        """
+        source = allie.DataProductSourceCreate(source_name="SV_SALES_ANALYSIS", source_provider="snowflake", source_type="semantic_view")
+        with pytest.raises(InvalidPostBody, match="product_id"):
+            self.mock_data_product.create_data_product_source(product_id, source)
+        assert not requests_mock.called
+
+    def test_create_data_product_source_rejects_wrong_body(self, requests_mock: Mocker) -> None:
+        """Require a source creation model before sending the request.
+
+        Args:
+            requests_mock: Fixture that records outgoing requests.
+
+        Returns:
+            None. Checks for an unsupported body error and no HTTP calls.
+        """
+        with pytest.raises(UnsupportedPostBody, match="DataProductSourceCreate"):
+            self.mock_data_product.create_data_product_source("finance:sales", {})
+        assert not requests_mock.called
+
+    @pytest.mark.parametrize("status_code", [403, 404, 422, 429])
+    def test_create_data_product_source_propagates_http_errors(self, requests_mock: Mocker, status_code: int) -> None:
+        """Keep HTTP failures available to callers.
+
+        Args:
+            requests_mock: Fixture intercepting requests to Alation.
+            status_code: Error status returned by the endpoint.
+
+        Returns:
+            None. Confirms the response is available on the HTTP error.
+        """
+        requests_mock.post(
+            "/dps/integration/data-products/v1/data-product/finance:sales/sources",
+            status_code=status_code,
+            json={"detail": [{"loc": ["body", "source_name"], "msg": "Invalid", "type": "value_error"}]} if status_code == 422 else {"detail": "Rejected"},
+        )
+        source = allie.DataProductSourceCreate(source_name="SV_SALES_ANALYSIS", source_provider="snowflake", source_type="semantic_view")
+
+        with pytest.raises(requests.HTTPError) as error:
+            self.mock_data_product.create_data_product_source("finance:sales", source)
+        assert error.value.response.status_code == status_code
+
+    @pytest.mark.parametrize("response", ["", "[]", '{"source_name": "SV_SALES_ANALYSIS"}'])
+    def test_create_data_product_source_rejects_malformed_response(self, requests_mock: Mocker, response: str) -> None:
+        """Reject a successful HTTP response whose body cannot describe a source.
+
+        Args:
+            requests_mock: Fixture intercepting requests to Alation.
+            response: Empty, non-object, or incomplete response body.
+
+        Returns:
+            None. Confirms a malformed response does not produce a successful job.
+        """
+        requests_mock.post("/dps/integration/data-products/v1/data-product/finance:sales/sources", status_code=201, text=response)
+        source = allie.DataProductSourceCreate(source_name="SV_SALES_ANALYSIS", source_provider="snowflake", source_type="semantic_view")
+
+        with pytest.raises(ValueError, match="Invalid data product source response"):
+            self.mock_data_product.create_data_product_source("finance:sales", source)
+
+    @pytest.mark.parametrize(
         ("product_id", "path_id", "settings"),
         [
             ("finance:sales", "finance:sales", {"auto_sync_on_mde": False}),
