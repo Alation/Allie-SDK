@@ -35,7 +35,7 @@ uv sync
 - When creating the examples:
   - Add switches for each example in `examples/config.sample.ini` and mirror them in `examples/config.ini`. Keep credentials in the Git-ignored `examples/config.ini`. See `example_data_product.py` for an example.
   - if possible, create the examples in such a way that tehy go through the whole life cycle: So you utilise first the post method, then get, then put and finally delete.
-
+  - make sure `examples/config.ini` and `examples/config.sample.ini` are in sync. `examples/config.sample.ini` should not include any sensitive passwords or tokens.
 # Code Standards
 
 - always add logging

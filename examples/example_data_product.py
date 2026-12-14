@@ -4,14 +4,14 @@ Configure ``config.ini`` before running this file from the examples directory:
 
 - ``[api]``: ALATION_BASE_URL and either refresh-token or OAuth credentials.
 - ``[data_product]``: schema and example item types, product/version/marketplace IDs, JSON spec definitions,
-  update values, report values, search text, pagination, bookmark, review and workflow filters,
+  update values, search text, pagination, bookmark, review and workflow filters,
   marketplace listing filters, approval request ID and comment, and permission subject.
 - ``[data_product_examples]``: switches selecting the examples to run.
 
 All switches in config.sample.ini are disabled initially. Enable create switches
 for new objects, or supply existing IDs for individual get/update examples.
-Publishing and bulk updating require a ready product version. Permission
-examples require an existing test user or group with the configured subject ID.
+Publishing requires a ready product version. Permission examples require an
+existing test user or group with the configured subject ID.
 Cleanup runs last: unpublish, delete permission, delete version, delete product,
 and delete marketplace. Enable cleanup switches only for disposable objects.
 """
@@ -428,6 +428,8 @@ if example_switches.getboolean("UPDATE_DATA_PRODUCT"):
     updated_data_product = alation.data_product.update_data_product(data_product_spec=data_product_spec)
     logging.info(f"Update data product result: {updated_data_product}")
 
+# enable Chat with Data
+# for this set DATA_PRODUCT_PARTIAL_UPDATE to {"chat_enabled": true}
 if example_switches.getboolean("PARTIAL_UPDATE_DATA_PRODUCT", fallback=False):
     partial_update = allie.DataProductVersionPartialUpdate(**json.loads(data_product_settings["DATA_PRODUCT_PARTIAL_UPDATE"]))
     partial_update_job = alation.data_product.partial_update_data_product(product_id=DATA_PRODUCT_ID, update=partial_update)
