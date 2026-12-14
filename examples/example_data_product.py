@@ -4,7 +4,7 @@ Configure ``config.ini`` before running this file from the examples directory:
 
 - ``[api]``: ALATION_BASE_URL and either refresh-token or OAuth credentials.
 - ``[data_product]``: schema and example item types, product/version/marketplace IDs, JSON spec definitions,
-  update values, report values, search text, pagination, bookmark, review and workflow filters,
+  update values, report values, search text, pagination, bookmark, notification, review and workflow filters,
   marketplace listing filters, approval request ID and comment, and permission subject.
 - ``[data_product_examples]``: switches selecting the examples to run.
 
@@ -163,6 +163,28 @@ if example_switches.getboolean("FETCH_A_SINGLE_DATA_PRODUCT"):
         output_format="json",
     )
     logging.info(f"Data product specification as JSON:\n{json.dumps(data_product_json, indent=2, ensure_ascii=False)}")
+
+# ================================
+# LIST DATA PRODUCT NOTIFICATIONS
+# ================================
+
+if example_switches.getboolean("LIST_DATA_PRODUCT_NOTIFICATIONS", fallback=False):
+    notifications = alation.data_product.get_data_product_notifications(
+        product_id=DATA_PRODUCT_ID,
+        query_params=allie.DataProductNotificationParams(
+            visibility=data_product_settings.get("NOTIFICATIONS_VISIBILITY") or None,
+            entry_type=data_product_settings.get("NOTIFICATIONS_ENTRY_TYPE") or None,
+            status=data_product_settings.get("NOTIFICATIONS_STATUS") or None,
+            read=data_product_settings.getboolean("NOTIFICATIONS_READ") if data_product_settings.get("NOTIFICATIONS_READ") else None,
+            limit=data_product_settings.getint("NOTIFICATIONS_LIMIT") if data_product_settings.get("NOTIFICATIONS_LIMIT") else None,
+            offset=data_product_settings.getint("NOTIFICATIONS_OFFSET") if data_product_settings.get("NOTIFICATIONS_OFFSET") else None,
+        ),
+    )
+    logging.info(f"Fetched {len(notifications.data)} of {notifications.total} matching notification(s) for {DATA_PRODUCT_ID}.")
+    if notifications.unread_count is not None:
+        logging.info(f"Unread notifications: {notifications.unread_count}.")
+    for notification in notifications.data:
+        logging.info(f"{notification.ts_created}: {notification.title} ({notification.entry_type}, {notification.status})")
 
 # ================================
 # LIST DATA PRODUCTS

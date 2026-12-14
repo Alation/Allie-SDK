@@ -15,6 +15,7 @@ The Data Products methods use the `/dps/integration/data-products/v1/` API names
 - JSON Schemas for products, marketplaces, and UI page templates
 - Example YAML definitions for products and marketplaces
 - Bookmarked data product listing
+- Data product notifications
 - Data product version management
 - Marketplace CRUD
 - Publishing
@@ -67,6 +68,8 @@ Use `DataMarketplaceSpec` when creating or updating a marketplace.
 | `DataProduct` | Data product returned by list, get, create, update, and version endpoints. |
 | `BookmarkedDataProductsResponse` | Bookmarked product versions, total count, and page links. |
 | `BookmarkedDataProduct` | A `DataProduct` with the current user's bookmark details, tenant-wide bookmark count, and optional pending review count. |
+| `DataProductNotificationsResponse` | Data product notifications, total matching count, and optional unread count. |
+| `DataProductNotification` | A notification with its event type, content, visibility, read state, email delivery fields, and timestamps. |
 | `DataProductSourceInfo` | Catalog object or semantic source linked to a product version. |
 | `DataProductWithMarketplaceInfo` | Data product response with `marketplace_context` and an optional marketplace page-visit `count`. |
 | `MarketplaceFilterOptions` | Ordered enabled filter groups and the deprecated `badges` and `owners` lists. |
@@ -94,6 +97,7 @@ Use `DataMarketplaceSpec` when creating or updating a marketplace.
 |------|------|
 | `DataProductParams` | Optional query parameters for `get_data_products`. |
 | `BookmarkedDataProductParams` | Optional marketplace context, pagination, and pending review flag for `get_bookmarked_data_products`. |
+| `DataProductNotificationParams` | Optional visibility, entry type, status, read state, and pagination for `get_data_product_notifications`. |
 | `DataProductReviewsParams` | Optional product pagination, per-product item limit, and contract alert filter for `get_data_product_reviews`. |
 | `DataMarketplaceParams` | Optional query parameters for `get_data_marketplaces` and `get_data_marketplace`. |
 | `PublishedDataProductParams` | Pagination, badge, owner, pick-list custom field, and visit count options for `get_published_data_products`. |
@@ -245,6 +249,48 @@ page = alation.data_product.get_bookmarked_data_products(
 )
 for product in page.results:
     print(product.product_id, product.version_id, product.bookmarked_at, product.bookmark_count)
+```
+
+### Data Product Notifications
+
+```python
+get_data_product_notifications(
+    product_id: str,
+    query_params: DataProductNotificationParams | None = None,
+) -> DataProductNotificationsResponse
+```
+
+Lists notifications for an external data product ID using
+`GET /dps/integration/data-products/v1/data-product/{external_product_id}/notifications`.
+[Official Alation endpoint documentation](https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/data-products/list_notifications.md)
+
+| Parameter | Meaning |
+|-----------|---------|
+| `visibility` | `consumer`, `internal`, or `all`. Omitting it or passing `internal` selects the editor view for callers with product update permission. Other callers get the consumer view. |
+| `entry_type` | Notification event type, such as `version_published`, `manual`, or `listing_resumed`. The official endpoint documentation lists all supported values. |
+| `status` | `draft`, `active`, `removed`, or `all`. |
+| `read` | `True` for read notifications or `False` for unread notifications. Applies in the consumer view. |
+| `limit` | Notifications per page, from 1 to 500. The API default for a single page is 50. |
+| `offset` | Number of notifications to skip, starting at 0. |
+
+Omit both `limit` and `offset` to fetch all matching pages. The SDK advances
+`offset` by the number of notifications returned and retains the first page's
+counts. Set either bound to fetch a single page.
+
+`data` contains typed notifications in API order. `total` counts matching
+notifications before pagination. `unread_count` is `None` when Alation does not
+report an unread count. Notification timestamps are returned as `datetime`
+values, and `email_sent_at` can be `None`.
+
+```python
+from allie_sdk import DataProductNotificationParams
+
+page = alation.data_product.get_data_product_notifications(
+    product_id="finance:last-quarter-sales",
+    query_params=DataProductNotificationParams(visibility="consumer", read=False, limit=25, offset=0),
+)
+for notification in page.data:
+    print(notification.ts_created, notification.title)
 ```
 
 ### Pending Product Reviews
@@ -658,6 +704,10 @@ Enable `LIST_BOOKMARKED_DATA_PRODUCTS` in `[data_product_examples]` of
 Use `BOOKMARKS_MARKETPLACE_ID` and `BOOKMARKS_SHOW_PENDING_REVIEWS` in
 `[data_product]` to request marketplace context and pending review counts.
 
+Enable `LIST_DATA_PRODUCT_NOTIFICATIONS` in `[data_product_examples]` of
+`examples/config.ini` to list notifications for `DATA_PRODUCT_ID`. Use the
+`NOTIFICATIONS_*` settings in `[data_product]` to choose filters and page bounds.
+
 Enable `LIST_DATA_PRODUCT_REVIEWS` in `[data_product_examples]` of
 `examples/config.ini` to list pending reviews for the authenticated user's
 products. Set `REVIEWS_ITEMS_LIMIT` and `REVIEWS_INCLUDE_CONTRACT_ALERTS` in
@@ -683,6 +733,9 @@ To demonstrate validation of the example item type, see
 For invalid bookmark page size validation, see
 `/example_errors/data_product/get_bookmarked_data_products_invalid_limit.py`
 and enable `LIST_BOOKMARKED_DATA_PRODUCTS_INVALID_LIMIT` in `example_errors/config.ini`.
+For invalid notification page size validation, see
+`/example_errors/data_product/get_data_product_notifications_invalid_limit.py`
+and enable `LIST_DATA_PRODUCT_NOTIFICATIONS_INVALID_LIMIT` in `example_errors/config.ini`.
 For invalid review item limit validation, see
 `/example_errors/data_product/get_data_product_reviews_invalid_items_limit.py`
 and enable `LIST_DATA_PRODUCT_REVIEWS_INVALID_ITEMS_LIMIT` in `example_errors/config.ini`.

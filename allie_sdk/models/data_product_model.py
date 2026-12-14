@@ -1164,6 +1164,183 @@ def _convert_data_product_timestamp(value: str | datetime | None) -> datetime | 
 
 
 @dataclass(kw_only=True)
+class DataProductNotificationParams(BaseParams):
+    """Optional filters and pagination bounds for data product notifications.
+
+    Attributes:
+        visibility: Consumer, internal, or all. Alation uses the editor view
+            for an omitted value or internal when the caller can update the product.
+        entry_type: Notification event type, such as version_published or manual.
+        status: Draft, active, removed, or all.
+        read: Read-state filter for the consumer view.
+        limit: Notifications per page, from 1 to 500. The API defaults to 50.
+        offset: Number of notifications to skip. The API defaults to 0.
+
+    Official documentation: https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/data-products/list_notifications.md
+    """
+
+    visibility: str | None = None
+    entry_type: str | None = None
+    status: str | None = None
+    read: bool | None = None
+    limit: int | None = None
+    offset: int | None = None
+
+    def generate_params_dict(self) -> dict[str, str | int | bool]:
+        """Validate and serialize the notification filters and page bounds.
+
+        Args:
+            self: Notification query parameters to serialize.
+
+        Returns:
+            Explicit query parameters, including False and zero values.
+
+        Raises:
+            ValueError: If a parameter falls outside the documented options.
+        """
+        message = None
+        if self.visibility is not None and self.visibility not in ("consumer", "internal", "all"):
+            message = "Notification 'visibility' must be 'consumer', 'internal', or 'all'."
+        elif self.entry_type is not None and self.entry_type not in (
+            "version_published",
+            "drift_detected",
+            "drift_approved",
+            "drift_dismissed",
+            "dq_stale",
+            "manual",
+            "feed_approval_needed",
+            "feed_published",
+            "feed_subscribed",
+            "peer_accepted",
+            "peer_dismissed",
+            "dp_export_failed",
+            "enrichment_completed",
+            "enrichment_failed",
+            "listing_suspended",
+            "listing_resumed",
+        ):
+            message = f"Unsupported notification 'entry_type': {self.entry_type!r}."
+        elif self.status is not None and self.status not in ("draft", "active", "removed", "all"):
+            message = "Notification 'status' must be 'draft', 'active', 'removed', or 'all'."
+        elif self.read is not None and not isinstance(self.read, bool):
+            message = "Notification 'read' must be a boolean."
+        elif self.limit is not None and (type(self.limit) is not int or not 1 <= self.limit <= 500):
+            message = "Notification 'limit' must be an integer between 1 and 500."
+        elif self.offset is not None and (type(self.offset) is not int or self.offset < 0):
+            message = "Notification 'offset' must be a non-negative integer."
+        if message:
+            LOGGER.error(message)
+            raise ValueError(message)
+
+        return {item.name: getattr(self, item.name) for item in fields(self) if getattr(self, item.name) is not None}
+
+
+@dataclass(kw_only=True)
+class DataProductNotification(BaseClass):
+    """Notification entry returned for a data product.
+
+    Attributes:
+        id: Notification UUID.
+        external_version_id: External product version ID when present.
+        peer_id: Related peer revision UUID when present.
+        entry_type: Notification event type.
+        title: Notification title.
+        body: Notification body when present.
+        visibility: Audience for the notification.
+        source: Origin of the notification.
+        status: Notification lifecycle status.
+        send_email: Whether email delivery was requested, when specified.
+        urgent: Whether the notification is urgent.
+        email_sent: Whether the notification email was sent.
+        email_sent_at: Timestamp of email delivery when present.
+        is_read: Read state reported by Alation.
+        created_by: ID of the user who created the notification when present.
+        ts_created: Notification creation timestamp.
+        ts_updated: Notification update timestamp.
+
+    Official documentation: https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/data-products/list_notifications.md
+    """
+
+    id: str
+    external_version_id: str | None
+    peer_id: str | None
+    entry_type: str
+    title: str
+    body: str | None
+    visibility: str
+    source: str
+    status: str
+    send_email: bool | None
+    urgent: bool
+    email_sent: bool
+    email_sent_at: datetime | None
+    is_read: bool
+    created_by: int | None
+    ts_created: datetime
+    ts_updated: datetime
+
+    def __post_init__(self) -> None:
+        """Convert notification timestamps to datetime objects.
+
+        Args:
+            self: Notification to normalize.
+
+        Returns:
+            None. Updates the timestamp fields in place.
+
+        Raises:
+            ValueError: If a timestamp is invalid or a required timestamp is null.
+        """
+        created = _convert_data_product_timestamp(self.ts_created)
+        updated = _convert_data_product_timestamp(self.ts_updated)
+        email_sent = _convert_data_product_timestamp(self.email_sent_at)
+        if not isinstance(created, datetime) or not isinstance(updated, datetime):
+            raise ValueError("Notification 'ts_created' and 'ts_updated' must be timestamps.")
+        if email_sent is not None and not isinstance(email_sent, datetime):
+            raise ValueError("Notification 'email_sent_at' must be a timestamp or null.")
+        self.ts_created = created
+        self.ts_updated = updated
+        self.email_sent_at = email_sent
+
+
+@dataclass(kw_only=True)
+class DataProductNotificationsResponse(BaseClass):
+    """Data product notifications and counts returned by Alation.
+
+    Attributes:
+        data: Notifications in the order returned by Alation.
+        total: Number of matching notifications before pagination.
+        unread_count: Unread count reported by Alation, or None when unavailable.
+
+    Official documentation: https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/data-products/list_notifications.md
+    """
+
+    data: list[DataProductNotification]
+    total: int
+    unread_count: int | None
+
+    def __post_init__(self) -> None:
+        """Validate the response counts and convert nested notifications.
+
+        Args:
+            self: Notification response to normalize.
+
+        Returns:
+            None. Replaces notification dictionaries with typed models.
+
+        Raises:
+            ValueError: If data or counts are malformed.
+        """
+        if not isinstance(self.data, list) or any(not isinstance(notification, (dict, DataProductNotification)) for notification in self.data):
+            raise ValueError("Notification response 'data' must be a list of objects.")
+        if type(self.total) is not int or self.total < 0:
+            raise ValueError("Notification response 'total' must be a non-negative integer.")
+        if self.unread_count is not None and (type(self.unread_count) is not int or self.unread_count < 0):
+            raise ValueError("Notification response 'unread_count' must be a non-negative integer or null.")
+        self.data = _map_list(self.data, DataProductNotification)
+
+
+@dataclass(kw_only=True)
 class DataProductReviewsParams(BaseParams):
     """Optional parameters for listing owned products with pending reviews.
 

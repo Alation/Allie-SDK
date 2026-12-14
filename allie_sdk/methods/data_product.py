@@ -2,6 +2,7 @@
 import json
 import logging
 from typing import Any, Literal, overload
+from urllib.parse import quote
 from uuid import UUID
 
 import requests
@@ -24,6 +25,8 @@ from ..models.data_product_model import (
     DataProduct,
     DataProductCheck,
     DataProductCheckResultItem,
+    DataProductNotificationParams,
+    DataProductNotificationsResponse,
     DataProductParams,
     DataProductPermission,
     DataProductPermissionParams,
@@ -215,7 +218,13 @@ class AlationDataProduct(RequestHandler):
     @staticmethod
     def _paginate_when_unbounded(
         query_params: (
-            BookmarkedDataProductParams | DataProductParams | DataMarketplaceParams | PublishedDataProductParams | DataProductReviewsParams | None
+            BookmarkedDataProductParams
+            | DataProductParams
+            | DataMarketplaceParams
+            | PublishedDataProductParams
+            | DataProductReviewsParams
+            | DataProductNotificationParams
+            | None
         ),
     ) -> bool:
         """Determine whether a list request should automatically fetch more pages.
@@ -509,6 +518,75 @@ class AlationDataProduct(RequestHandler):
             LOGGER.error("Invalid product reviews response: %s", error)
             raise ValueError(f"Invalid product reviews response: {error}") from error
         return reviews
+
+    def get_data_product_notifications(
+        self,
+        product_id: str,
+        query_params: DataProductNotificationParams | None = None,
+    ) -> DataProductNotificationsResponse:
+        """List notifications for a data product with optional consumer read state.
+
+        Fetch all matching pages by offset unless limit or offset is explicitly set.
+
+        Args:
+            product_id: External identifier of the data product.
+            query_params: Optional visibility, entry type, status, read state, and
+                pagination bounds.
+
+        Returns:
+            Notifications and the API's total and unread counts. Automatic
+            pagination retains the counts from the first page.
+
+        Raises:
+            InvalidPostBody: If the product identifier is missing or invalid.
+            UnsupportedQueryParams: If query_params has the wrong model type.
+            ValueError: If parameters or a response are invalid, or pagination
+                returns an empty page before reaching the total.
+            requests.HTTPError: If any page request fails.
+
+        Official documentation: https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/data-products/list_notifications.md
+        """
+        if not isinstance(product_id, str) or not product_id.strip():
+            message = "'product_id' must be a non-empty external data product identifier."
+            LOGGER.error(message)
+            raise InvalidPostBody(message)
+        if query_params is not None and not isinstance(query_params, DataProductNotificationParams):
+            message = "'query_params' must be a DataProductNotificationParams instance or None."
+            LOGGER.error(message)
+            raise UnsupportedQueryParams(message)
+
+        params = query_params.generate_params_dict() if query_params is not None else {}
+        paginate = self._paginate_when_unbounded(query_params)
+        if paginate:
+            params["limit"] = min(self.page_size, 500)
+
+        encoded_product_id = quote(product_id, safe=":")
+        url = f"/dps/integration/data-products/v1/data-product/{encoded_product_id}/notifications"
+        LOGGER.info("Fetching notifications for data product %r.", product_id)
+        notifications: DataProductNotificationsResponse | None = None
+        while True:
+            response = self.get(url=url, query_params=params, pagination=False)
+            try:
+                if not isinstance(response, dict):
+                    raise ValueError("Expected a JSON object.")
+                page = DataProductNotificationsResponse.from_api_response(response)
+            except (TypeError, ValueError) as error:
+                LOGGER.error("Invalid data product notifications response: %s", error)
+                raise ValueError(f"Invalid data product notifications response: {error}") from error
+
+            if notifications is None:
+                notifications = page
+            else:
+                notifications.data.extend(page.data)
+            if not paginate or len(notifications.data) >= notifications.total:
+                return notifications
+            if not page.data:
+                message = "Notification pagination returned an empty page before reaching 'total'."
+                LOGGER.error(message)
+                raise ValueError(message)
+
+            params["offset"] = len(notifications.data)
+            LOGGER.debug("Fetching more data product notifications at offset %s.", params["offset"])
 
     def get_spec(self, item_type: Literal["product", "marketplace", "template"]) -> str:
         """Get the JSON Schema that describes an item type.

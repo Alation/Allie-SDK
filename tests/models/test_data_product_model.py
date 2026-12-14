@@ -42,6 +42,68 @@ from allie_sdk.models.data_product_model import (
 
 
 class TestDataProductModels:
+    def test_notification_parameters_serialize_explicit_values(self) -> None:
+        """Check omitted defaults and preserve explicit zero and false values.
+
+        Returns:
+            None. Checks the generated notification query parameters.
+        """
+        assert allie.DataProductNotificationParams().generate_params_dict() == {}
+        params = allie.DataProductNotificationParams(visibility="all", entry_type="listing_resumed", status="all", read=False, limit=500, offset=0)
+        assert params.generate_params_dict() == {
+            "visibility": "all",
+            "entry_type": "listing_resumed",
+            "status": "all",
+            "read": False,
+            "limit": 500,
+            "offset": 0,
+        }
+
+    @pytest.mark.parametrize(
+        ("parameter", "value"),
+        [
+            ("visibility", "public"),
+            ("entry_type", "unknown"),
+            ("status", "published"),
+            ("read", "false"),
+            ("limit", 0),
+            ("limit", 501),
+            ("limit", True),
+            ("offset", -1),
+            ("offset", 1.5),
+            ("offset", False),
+        ],
+    )
+    def test_notification_parameters_reject_invalid_values(self, parameter: str, value: object) -> None:
+        """Reject invalid notification filters and pagination bounds.
+
+        Args:
+            parameter: Name of the parameter being tested.
+            value: Invalid value to assign.
+
+        Returns:
+            None. Checks that serialization raises ValueError.
+        """
+        params = allie.DataProductNotificationParams()
+        setattr(params, parameter, value)
+
+        with pytest.raises(ValueError, match=parameter):
+            params.generate_params_dict()
+
+    @pytest.mark.parametrize(("field", "value"), [("data", [None]), ("total", True), ("unread_count", -1)])
+    def test_notifications_response_rejects_invalid_page_data(self, field: str, value: object) -> None:
+        """Validate the notification list and counters in a response.
+
+        Args:
+            field: Name of the response field being tested.
+            value: Invalid field value.
+
+        Returns:
+            None. Checks that mapping raises ValueError.
+        """
+        with pytest.raises(ValueError, match=field):
+            allie.DataProductNotificationsResponse.from_api_response({"data": [], "total": 0, "unread_count": None, field: value})
+
     def test_bookmark_parameters_serialize_explicit_values(self) -> None:
         """Send documented parameter names and preserve False and zero values.
 

@@ -42,6 +42,7 @@ from allie_sdk.models.data_product_model import (
 from allie_sdk.models.job_model import JobDetails
 
 PRODUCT_REVIEWS_PATH = "/dps/integration/data-products/v1/data-product/review"
+NOTIFICATIONS_PATH = "/dps/integration/data-products/v1/data-product/finance:sales/notifications"
 BOOKMARKS_PATH = "/dps/integration/data-products/v1/data-product/bookmarks/"
 SPEC_PATH = "/dps/integration/data-products/v1/specs/"
 EXAMPLE_PATH = "/dps/integration/data-products/v1/tools/examples/"
@@ -72,6 +73,36 @@ def build_product_review_summary(external_product_id: str) -> dict[str, Any]:
                 "external_version_id": "1.0.0",
             }
         ],
+    }
+
+
+def build_notification(notification_id: str) -> dict[str, Any]:
+    """Build an API notification with nullable fields and ISO timestamps.
+
+    Args:
+        notification_id: UUID to return in the response.
+
+    Returns:
+        Notification response fields.
+    """
+    return {
+        "id": notification_id,
+        "external_version_id": "1.0.0",
+        "peer_id": None,
+        "entry_type": "version_published",
+        "title": "New version available",
+        "body": None,
+        "visibility": "consumer",
+        "source": "system",
+        "status": "active",
+        "send_email": None,
+        "urgent": True,
+        "email_sent": True,
+        "email_sent_at": "2026-11-30T10:30:00+01:00",
+        "is_read": False,
+        "created_by": None,
+        "ts_created": "2026-11-30T09:00:00Z",
+        "ts_updated": "2026-11-30T09:30:00.123Z",
     }
 
 
@@ -435,6 +466,161 @@ class TestDataProductMethods:
             self.mock_data_product.get_example("marketplace")
         assert error.value.response.status_code == status_code
         assert error.value.response.json() == {"detail": "Rejected"}
+
+    @pytest.mark.parametrize("bounds", [{"limit": 1}, {"offset": 0}, {"limit": 1, "offset": 0}])
+    def test_get_data_product_notifications_returns_one_page(self, requests_mock: Mocker, bounds: dict[str, int]) -> None:
+        """Send all provided filters and map notification fields and counts.
+
+        Args:
+            requests_mock: Fixture intercepting requests to Alation.
+            bounds: Explicit bounds that select a single page.
+
+        Returns:
+            None. Checks the query string, authentication, and typed response.
+        """
+        notification_id = "4459bebd-7f92-443d-b216-289148606301"
+        response_item = build_notification(notification_id)
+        requests_mock.get(NOTIFICATIONS_PATH, json={"data": [response_item], "total": 9, "unread_count": 3})
+
+        response = self.mock_data_product.get_data_product_notifications(
+            "finance:sales",
+            query_params=allie.DataProductNotificationParams(
+                visibility="consumer", entry_type="version_published", status="active", read=False, **bounds
+            ),
+        )
+
+        assert requests_mock.call_count == 1
+        assert parse_qs(urlsplit(requests_mock.last_request.url).query) == {
+            "visibility": ["consumer"],
+            "entry_type": ["version_published"],
+            "status": ["active"],
+            "read": ["False"],
+            **{name: [str(value)] for name, value in bounds.items()},
+        }
+        assert requests_mock.last_request.headers["TOKEN"] == self.mock_data_product.access_token
+        assert isinstance(response, allie.DataProductNotificationsResponse)
+        assert (response.total, response.unread_count) == (9, 3)
+        (notification,) = response.data
+        assert isinstance(notification, allie.DataProductNotification)
+        assert vars(notification) == {
+            **response_item,
+            "email_sent_at": datetime(2026, 11, 30, 9, 30, tzinfo=timezone.utc),
+            "ts_created": datetime(2026, 11, 30, 9, tzinfo=timezone.utc),
+            "ts_updated": datetime(2026, 11, 30, 9, 30, 0, 123000, tzinfo=timezone.utc),
+        }
+        assert notification.email_sent_at is not None and notification.email_sent_at.isoformat() == "2026-11-30T10:30:00+01:00"
+
+    def test_get_data_product_notifications_paginates_by_offset(self, requests_mock: Mocker) -> None:
+        """Advance by the returned item count and preserve filters and first-page counts.
+
+        Args:
+            requests_mock: Fixture intercepting requests to Alation.
+
+        Returns:
+            None. Checks both requests and the combined results.
+        """
+        first = build_notification("4459bebd-7f92-443d-b216-289148606301")
+        second = build_notification("87738a62-e0c6-4968-85f8-ee51a69bb4ca")
+        second["email_sent"] = False
+        second["email_sent_at"] = None
+        requests_mock.get(f"{NOTIFICATIONS_PATH}?visibility=consumer&read=False&limit=500", complete_qs=True, json={"data": [first], "total": 2, "unread_count": 2})
+        requests_mock.get(
+            f"{NOTIFICATIONS_PATH}?visibility=consumer&read=False&limit=500&offset=1", complete_qs=True, json={"data": [second], "total": 2, "unread_count": 1}
+        )
+
+        response = self.mock_data_product.get_data_product_notifications(
+            "finance:sales", query_params=allie.DataProductNotificationParams(visibility="consumer", read=False)
+        )
+
+        assert requests_mock.call_count == 2
+        assert [notification.id for notification in response.data] == [first["id"], second["id"]]
+        assert response.data[1].email_sent_at is None
+        assert (response.total, response.unread_count) == (2, 2)
+
+    def test_get_data_product_notifications_returns_empty_page(self, requests_mock: Mocker) -> None:
+        """Return an empty result with a nullable unread count and encode the product ID.
+
+        Args:
+            requests_mock: Fixture intercepting requests to Alation.
+
+        Returns:
+            None. Checks the escaped path and empty result.
+        """
+        requests_mock.get(NOTIFICATIONS_PATH.replace("finance:sales", "finance:sales%20%3F%23"), json={"data": [], "total": 0, "unread_count": None})
+
+        response = self.mock_data_product.get_data_product_notifications("finance:sales ?#")
+
+        assert requests_mock.call_count == 1
+        assert response == allie.DataProductNotificationsResponse(data=[], total=0, unread_count=None)
+
+    @pytest.mark.parametrize("status_code", [200, 403, 404, 422])
+    def test_get_data_product_notifications_propagates_page_errors(self, requests_mock: Mocker, status_code: int) -> None:
+        """Reject an incomplete result when a later page fails or is unexpectedly empty.
+
+        Args:
+            requests_mock: Fixture intercepting requests to Alation.
+            status_code: HTTP status for the second page.
+
+        Returns:
+            None. Checks that the SDK raises the applicable exception.
+        """
+        first = build_notification("4459bebd-7f92-443d-b216-289148606301")
+        requests_mock.get(f"{NOTIFICATIONS_PATH}?limit=500", complete_qs=True, json={"data": [first], "total": 2, "unread_count": None})
+        requests_mock.get(f"{NOTIFICATIONS_PATH}?limit=500&offset=1", complete_qs=True, status_code=status_code, json={"data": [], "total": 2, "unread_count": None})
+
+        if status_code == 200:
+            with pytest.raises(ValueError, match="empty page before reaching 'total'"):
+                self.mock_data_product.get_data_product_notifications("finance:sales")
+        else:
+            with pytest.raises(requests.HTTPError) as error:
+                self.mock_data_product.get_data_product_notifications("finance:sales")
+            assert error.value.response.status_code == status_code
+        assert requests_mock.call_count == 2
+
+    @pytest.mark.parametrize(
+        "body",
+        [
+            [],
+            {"data": [], "total": 0},
+            {"data": [{}], "total": 1, "unread_count": None},
+            {
+                "data": [{**build_notification("4459bebd-7f92-443d-b216-289148606301"), "ts_created": None}],
+                "total": 1,
+                "unread_count": None,
+            },
+        ],
+    )
+    def test_get_data_product_notifications_rejects_malformed_response(self, requests_mock: Mocker, body: object) -> None:
+        """Reject invalid envelopes and notification objects missing required fields.
+
+        Args:
+            requests_mock: Fixture intercepting requests to Alation.
+            body: Malformed response body.
+
+        Returns:
+            None. Checks that the successful HTTP response raises ValueError.
+        """
+        requests_mock.get(NOTIFICATIONS_PATH, json=body)
+
+        with pytest.raises(ValueError, match="Invalid data product notifications response"):
+            self.mock_data_product.get_data_product_notifications("finance:sales")
+
+    def test_get_data_product_notifications_validates_arguments(self, requests_mock: Mocker) -> None:
+        """Validate arguments before making the request.
+
+        Args:
+            requests_mock: Fixture intercepting requests to Alation.
+
+        Returns:
+            None. Checks the exceptions and absence of HTTP requests.
+        """
+        with pytest.raises(InvalidPostBody, match="product_id"):
+            self.mock_data_product.get_data_product_notifications(" ")
+        with pytest.raises(UnsupportedQueryParams, match="DataProductNotificationParams"):
+            self.mock_data_product.get_data_product_notifications("finance:sales", DataProductParams())  # type: ignore[arg-type]
+        with pytest.raises(ValueError, match="'limit'"):
+            self.mock_data_product.get_data_product_notifications("finance:sales", allie.DataProductNotificationParams(limit=501))
+        assert requests_mock.call_count == 0
 
     @pytest.mark.parametrize("bound", [{"limit": 1}, {"offset": 0}])
     def test_get_bookmarked_data_products_returns_one_page(self, requests_mock: Mocker, bound: dict[str, int]) -> None:
