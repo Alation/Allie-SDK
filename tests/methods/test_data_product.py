@@ -290,6 +290,8 @@ class TestDataProductMethods:
 
         with pytest.raises(ValueError, match="Invalid data product source response"):
             self.mock_data_product.create_data_product_source("finance:sales", source)
+
+    @pytest.mark.parametrize(
         ("product_id", "path_id", "settings"),
         [
             ("finance:sales", "finance:sales", {"auto_sync_on_mde": False}),
