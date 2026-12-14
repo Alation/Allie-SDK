@@ -42,6 +42,53 @@ from allie_sdk.models.data_product_model import (
 
 
 class TestDataProductModels:
+    def test_data_product_source_serializes_supported_limits(self) -> None:
+        """Preserve strings at their maximum lengths and integer IDs of zero.
+
+        Returns:
+            None. Checks that the complete request payload is preserved.
+        """
+        source_fields = {
+            "source_name": "n" * 500,
+            "source_provider": "p" * 100,
+            "source_type": "t" * 100,
+            "catalog_object_type": "c" * 100,
+            "catalog_object_id": 0,
+            "ds_id": 0,
+        }
+        source = allie.DataProductSourceCreate(**source_fields)
+
+        assert source.generate_api_payload() == source_fields
+
+    @pytest.mark.parametrize(
+        ("field_name", "value"),
+        [
+            ("source_name", "n" * 501),
+            ("source_name", None),
+            ("source_provider", "p" * 101),
+            ("source_type", "t" * 101),
+            ("catalog_object_type", "c" * 101),
+            ("catalog_object_type", 1),
+            ("catalog_object_id", True),
+            ("ds_id", "7"),
+        ],
+    )
+    def test_data_product_source_rejects_invalid_fields(self, field_name: str, value: object) -> None:
+        """Reject unsupported types and strings that exceed the endpoint limits.
+
+        Args:
+            field_name: Source field to set to an invalid value.
+            value: Invalid field value.
+
+        Returns:
+            None. Checks that the error identifies the invalid field.
+        """
+        source_fields = {"source_name": "SV_SALES_ANALYSIS", "source_provider": "snowflake", "source_type": "semantic_view", field_name: value}
+        source = allie.DataProductSourceCreate(**source_fields)
+
+        with pytest.raises(InvalidPostBody, match=field_name):
+            source.generate_api_payload()
+
     def test_bookmark_parameters_serialize_explicit_values(self) -> None:
         """Send documented parameter names and preserve False and zero values.
 

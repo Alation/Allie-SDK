@@ -972,6 +972,117 @@ class DataProductSourceInfo(BaseClass):
 
 
 @dataclass(kw_only=True)
+class DataProductSourceCreate(BaseClass):
+    """Source details to attach to a data product.
+
+    Attributes:
+        source_name: Name of the source object.
+        source_provider: Provider such as snowflake, databricks, or looker.
+        source_type: Object type such as semantic_view, bi_report, or metric_view.
+        catalog_object_id: Optional Alation ID of the catalog object.
+        catalog_object_type: Optional Alation object type such as semantic_model.
+        ds_id: Optional Alation data source ID that contains the object.
+
+    Official documentation: https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/data-products/create_source.md
+    """
+
+    source_name: str
+    source_provider: str
+    source_type: str
+    catalog_object_id: int | None = None
+    catalog_object_type: str | None = None
+    ds_id: int | None = None
+
+    def generate_api_payload(self) -> dict[str, str | int]:
+        """Validate and serialize the source details for the create request.
+
+        Args:
+            self: Source details to serialize.
+
+        Returns:
+            JSON payload containing the required fields and any set catalog fields.
+
+        Raises:
+            InvalidPostBody: If a field has an invalid type or exceeds its maximum length.
+        """
+        text_fields = {
+            "source_name": (self.source_name, 500),
+            "source_provider": (self.source_provider, 100),
+            "source_type": (self.source_type, 100),
+        }
+        if self.catalog_object_type is not None:
+            text_fields["catalog_object_type"] = (self.catalog_object_type, 100)
+
+        payload: dict[str, str | int] = {}
+        for field_name, (value, max_length) in text_fields.items():
+            if not isinstance(value, str) or len(value) > max_length:
+                message = f"'{field_name}' must be a string of at most {max_length} characters."
+                LOGGER.error(message)
+                raise InvalidPostBody(message)
+            payload[field_name] = value
+
+        for field_name, identifier in (("catalog_object_id", self.catalog_object_id), ("ds_id", self.ds_id)):
+            if identifier is None:
+                continue
+            if not isinstance(identifier, int) or isinstance(identifier, bool):
+                message = f"'{field_name}' must be an integer or None."
+                LOGGER.error(message)
+                raise InvalidPostBody(message)
+            payload[field_name] = identifier
+
+        return payload
+
+
+@dataclass(kw_only=True)
+class DataProductSourceResponse(BaseClass):
+    """Source returned by Alation after it is added to a data product.
+
+    Attributes:
+        id: UUID of the source.
+        data_product_id: Internal UUID of the associated product.
+        source_name: Name of the source object.
+        source_provider: Provider of the source object.
+        source_type: Type of the source object.
+        catalog_object_id: Alation catalog object ID, if recorded.
+        catalog_object_type: Alation catalog object type, if recorded.
+        ds_id: Alation data source ID, if recorded.
+        ts_created: Creation timestamp.
+        ts_updated: Last update timestamp.
+
+    Official documentation: https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/data-products/create_source.md
+    """
+
+    id: str
+    data_product_id: str
+    source_name: str
+    source_provider: str
+    source_type: str
+    catalog_object_id: int | None
+    catalog_object_type: str | None
+    ds_id: int | None
+    ts_created: datetime
+    ts_updated: datetime
+
+    def __post_init__(self) -> None:
+        """Parse API timestamps while preserving their timezone offsets.
+
+        Args:
+            self: Source response to normalize.
+
+        Returns:
+            None. Updates the timestamps in place.
+
+        Raises:
+            ValueError: If a timestamp is invalid.
+        """
+        for field_name in ("ts_created", "ts_updated"):
+            timestamp = _convert_data_product_timestamp(getattr(self, field_name))
+            if not isinstance(timestamp, datetime):
+                raise ValueError(f"Data product source '{field_name}' must be a timestamp.")
+            setattr(self, field_name, timestamp)
+
+
+@dataclass(kw_only=True)
 class BookmarkedDataProduct(DataProduct):
     """Latest product version with the current user's bookmark details.
 

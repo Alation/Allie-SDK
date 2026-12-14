@@ -2,6 +2,7 @@
 import json
 import logging
 from typing import Any, Literal, overload
+from urllib.parse import quote
 from uuid import UUID
 
 import requests
@@ -33,6 +34,8 @@ from ..models.data_product_model import (
     DataProductReviewsResponse,
     DataProductSearchQuery,
     DataProductSearchResponse,
+    DataProductSourceCreate,
+    DataProductSourceResponse,
     DataProductSpec,
     DataProductVersionStatusUpdate,
     DataProductWithMarketplaceInfo,
@@ -661,6 +664,49 @@ class AlationDataProduct(RequestHandler):
             return JobDetails.from_api_response(mapped_response)
         else:
             return None
+
+    def create_data_product_source(self, product_id: str, source: DataProductSourceCreate) -> JobDetails:
+        """Record the origin of a data product by adding a source.
+
+        Args:
+            product_id: External identifier of the data product.
+            source: Source details including its name, provider, and type.
+
+        Returns:
+            Successful JobDetails with the DataProductSourceResponse in result.
+
+        Raises:
+            InvalidPostBody: If the product ID or source fields are invalid.
+            UnsupportedPostBody: If source is not a DataProductSourceCreate.
+            ValueError: If the API response cannot be mapped to a source.
+            requests.HTTPError: If Alation rejects the request.
+
+        Official documentation: https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/data-products/create_source.md
+        """
+        if not isinstance(product_id, str) or not product_id.strip():
+            message = "'product_id' must be a non-empty external data product ID."
+            LOGGER.error(message)
+            raise InvalidPostBody(message)
+
+        validate_rest_payload(payload=[source], expected_types=(DataProductSourceCreate,))
+        payload = source.generate_api_payload()
+        encoded_product_id = quote(product_id, safe=":")
+
+        LOGGER.info(f"Adding a source to data product '{product_id}'.")
+        response = self.post(
+            url=f"/dps/integration/data-products/v1/data-product/{encoded_product_id}/sources",
+            body=payload,
+        )
+        try:
+            if not isinstance(response, dict):
+                raise ValueError("Expected a JSON object.")
+            created_source = DataProductSourceResponse.from_api_response(response)
+        except (TypeError, ValueError) as error:
+            message = "Invalid data product source response."
+            LOGGER.error(f"{message} {error}")
+            raise ValueError(message) from error
+
+        return JobDetails.from_api_response(self._map_request_success_to_job_details(response_data=created_source))
 
     def update_data_product(
         self,

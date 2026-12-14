@@ -3,7 +3,7 @@
 Configure ``config.ini`` before running this file from the examples directory:
 
 - ``[api]``: ALATION_BASE_URL and either refresh-token or OAuth credentials.
-- ``[data_product]``: schema and example item types, product/version/marketplace IDs, JSON spec definitions,
+- ``[data_product]``: schema and example item types, product/version/marketplace IDs, JSON specs and source details,
   update values, report values, search text, pagination, bookmark, review and workflow filters,
   marketplace listing filters, approval request ID and comment, and permission subject.
 - ``[data_product_examples]``: switches selecting the examples to run.
@@ -130,6 +130,17 @@ marketplace_spec = allie.DataMarketplaceSpec(
 if example_switches.getboolean("CREATE_DATA_PRODUCT"):
     created_data_product = alation.data_product.create_data_product(data_product_spec=data_product_spec)
     logging.info(f"Create data product result: {created_data_product}")
+
+# ================================
+# ADD A SOURCE TO A DATA PRODUCT
+# ================================
+
+if example_switches.getboolean("CREATE_DATA_PRODUCT_SOURCE", fallback=False):
+    source_job = alation.data_product.create_data_product_source(
+        product_id=DATA_PRODUCT_ID,
+        source=allie.DataProductSourceCreate(**json.loads(data_product_settings["DATA_PRODUCT_SOURCE"])),
+    )
+    logging.info(f"Added a source to data product '{DATA_PRODUCT_ID}'. Result is {source_job.result}.")
 
 # ================================
 # CHECK DATA PRODUCT

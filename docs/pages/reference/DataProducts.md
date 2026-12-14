@@ -12,6 +12,7 @@ parent: SDK Reference
 The Data Products methods use the `/dps/integration/data-products/v1/` API namespace and cover:
 
 - Data product CRUD
+- Data product source creation
 - JSON Schemas for products, marketplaces, and UI page templates
 - Example YAML definitions for products and marketplaces
 - Bookmarked data product listing
@@ -68,6 +69,7 @@ Use `DataMarketplaceSpec` when creating or updating a marketplace.
 | `BookmarkedDataProductsResponse` | Bookmarked product versions, total count, and page links. |
 | `BookmarkedDataProduct` | A `DataProduct` with the current user's bookmark details, tenant-wide bookmark count, and optional pending review count. |
 | `DataProductSourceInfo` | Catalog object or semantic source linked to a product version. |
+| `DataProductSourceResponse` | Created source with its UUID, product UUID, catalog details, and timestamps. Stored in `JobDetails.result`. |
 | `DataProductWithMarketplaceInfo` | Data product response with `marketplace_context` and an optional marketplace page-visit `count`. |
 | `MarketplaceFilterOptions` | Ordered enabled filter groups and the deprecated `badges` and `owners` lists. |
 | `MarketplaceFilterGroup` | Badge, owner, or pick-list custom field group, with its options in display order. |
@@ -93,6 +95,7 @@ Use `DataMarketplaceSpec` when creating or updating a marketplace.
 | Model | Purpose |
 |------|------|
 | `DataProductParams` | Optional query parameters for `get_data_products`. |
+| `DataProductSourceCreate` | Source name, provider, type, and optional catalog details for `create_data_product_source`. |
 | `BookmarkedDataProductParams` | Optional marketplace context, pagination, and pending review flag for `get_bookmarked_data_products`. |
 | `DataProductReviewsParams` | Optional product pagination, per-product item limit, and contract alert filter for `get_data_product_reviews`. |
 | `DataMarketplaceParams` | Optional query parameters for `get_data_marketplaces` and `get_data_marketplace`. |
@@ -201,6 +204,43 @@ data_product_json = alation.data_product.get_data_product(
     output_format="json",
 )
 print(data_product_json["product"]["productId"])
+```
+
+### Add a Source to a Data Product
+
+```python
+create_data_product_source(product_id: str, source: DataProductSourceCreate) -> JobDetails
+```
+
+Use the product's external ID, such as `finance:last_quarter_sales`.
+The SDK sends `POST /dps/integration/data-products/v1/data-product/{external_product_id}/sources`
+to record the origin of an existing product. [Official Alation endpoint documentation](https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/data-products/create_source.md)
+
+| Source field | Description |
+|--------------|-------------|
+| `source_name` | Required source object name, up to 500 characters. |
+| `source_provider` | Required provider, up to 100 characters. For example, `snowflake`. |
+| `source_type` | Required source object type, up to 100 characters. For example, `semantic_view`. |
+| `catalog_object_id` | Optional integer ID of the Alation catalog object. |
+| `catalog_object_type` | Optional Alation object type, up to 100 characters. For example, `semantic_model`. |
+| `ds_id` | Optional integer ID of the Alation data source containing the object. |
+
+The successful job's `result` contains a `DataProductSourceResponse`. Its `id`
+is the new source's UUID, and `data_product_id` is the internal product UUID.
+The `ts_created` and `ts_updated` timestamps are returned as `datetime` objects.
+
+```python
+from allie_sdk import DataProductSourceCreate
+
+job = alation.data_product.create_data_product_source(
+    product_id="finance:last_quarter_sales",
+    source=DataProductSourceCreate(
+        source_name="SV_SALES_ANALYSIS",
+        source_provider="snowflake",
+        source_type="semantic_view",
+    ),
+)
+print(job.result.id)
 ```
 
 ### Bookmarked Data Products
@@ -653,6 +693,10 @@ Enable `DOWNLOAD_SPEC` in the same section to save the selected schema to
 Enable `FETCH_EXAMPLE` in `[data_product_examples]` of `examples/config.ini` and set
 `EXAMPLE_ITEM_TYPE` in `[data_product]` to print a product or marketplace example.
 
+Enable `CREATE_DATA_PRODUCT_SOURCE` in `[data_product_examples]` and set
+`DATA_PRODUCT_ID` and the `DATA_PRODUCT_SOURCE` JSON object in `[data_product]`.
+To create a product in the same run, also enable `CREATE_DATA_PRODUCT`.
+
 Enable `LIST_BOOKMARKED_DATA_PRODUCTS` in `[data_product_examples]` of
 `examples/config.ini` to list the authenticated user's bookmarked products.
 Use `BOOKMARKS_MARKETPLACE_ID` and `BOOKMARKS_SHOW_PENDING_REVIEWS` in
@@ -691,3 +735,6 @@ and enable `LIST_WORKFLOW_REQUESTS_INVALID_STATUS` in `example_errors/config.ini
 For invalid approval comment validation, see
 `/example_errors/data_product/approve_workflow_request_invalid_comment.py`
 and enable `APPROVE_WORKFLOW_REQUEST_INVALID_COMMENT` in `example_errors/config.ini`.
+For source name validation, see
+`/example_errors/data_product/create_data_product_source_invalid_name.py`
+and enable `CREATE_DATA_PRODUCT_SOURCE_INVALID_NAME` in `example_errors/config.ini`.
