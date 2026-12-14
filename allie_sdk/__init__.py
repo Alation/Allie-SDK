@@ -92,6 +92,7 @@ from .models import (
     DataProductDataAccess,
     DataProductDeliverySystem,
     DataProductDescription,
+    DataProductDriftCheckResponse as DataProductDriftCheckResponse,
     DataProductFeedComponentCounts as DataProductFeedComponentCounts,
     DataProductFeedLinkedObject as DataProductFeedLinkedObject,
     DataProductFeedPageSummary as DataProductFeedPageSummary,
