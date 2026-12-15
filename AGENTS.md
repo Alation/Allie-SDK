@@ -34,7 +34,7 @@ uv sync
 - The result of a POST, PUT or PATCH method should be of type `JobDetails` (or inherit from it). Any content from the response should be mapped to `JobDetails.result`.
 - When creating the examples:
   - add switches for each example which can be configured in `config.ini` (and mirror this in `config.ini.sample`).  Existing example that you can use as a reference: `example_data_product.py`.
-  - if possible, create the examples in such a way that tehy go through the whole life cycle: So you utilise first the post method, then get, then put and finally delete.
+  - if possible, create the examples in such a way that they go through the whole life cycle: So you utilise first the post method, then get, then put and finally delete.
 
 # Code Standards
 

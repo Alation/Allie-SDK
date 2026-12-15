@@ -9,11 +9,11 @@ Configure ``config.ini`` before running this file from the examples directory:
 - ``[data_product_examples]``: switches selecting the examples to run.
 
 All switches in config.ini.sample are disabled initially. Enable create switches
-for new objects, or supply existing IDs for individual get/update examples.
-Publishing and bulk updating require a ready product version. Permission
-examples require an existing test user or group with the configured subject ID.
-Cleanup runs last and includes notification deletion, unpublishing, and deleting
-permissions, versions, products, and marketplaces. Enable cleanup switches only for disposable objects.
+for new objects, or supply existing IDs to run individual examples. Publishing
+requires a ready product version. Permission examples require an existing test
+user or group with the configured subject ID. Later publication operations and
+parent deletions require any workflow started in this run to be approved.
+Cleanup runs last. Enable cleanup switches only for disposable objects.
 """
 
 import configparser
@@ -23,6 +23,52 @@ import sys
 from pathlib import Path
 
 import allie_sdk as allie
+
+
+def approve_workflow(alation: allie.Alation, workflow_request_id: str, comment: str) -> bool:
+    """Approve a workflow request and report whether all approvals are complete.
+
+    Args:
+        alation: Authenticated SDK client.
+        workflow_request_id: UUID of the workflow to approve.
+        comment: Approval comment, or an empty string to omit the request body.
+
+    Returns:
+        bool: Whether the workflow is approved after this request.
+
+    See https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/approval-workflows/approve_workflow_request.md
+    """
+    approval_job = alation.data_product.approve_workflow_request(
+        workflow_request_id=workflow_request_id,
+        action_request=allie.DataProductWorkflowActionRequest(comment=comment) if comment else None,
+    )
+    workflow = approval_job.result
+    logging.info(
+        f"Workflow request {workflow.id} is {workflow.status} with "
+        f"{workflow.current_approval_count}/{workflow.required_approval_count} approvals."
+    )
+    return workflow.status == "approved"
+
+
+def require_completed_publication_workflow(workflow_request_id: str | None) -> None:
+    """Keep dependent operations from running while a publication workflow is incomplete.
+
+    Args:
+        workflow_request_id: ID of an incomplete workflow, or None when the next step can proceed.
+
+    Returns:
+        None.
+
+    Raises:
+        RuntimeError: If the publication workflow still needs approval.
+
+    See https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/approval-workflows/approve_workflow_request.md
+    """
+    if workflow_request_id:
+        message = f"Publication workflow {workflow_request_id} must be approved before continuing the lifecycle."
+        logging.error(message)
+        raise RuntimeError(message)
+
 
 # ================================
 # Define Logging Config
@@ -49,6 +95,14 @@ ALATION_OAUTH_CLIENT_SECRET = config.get(section="api", option="ALATION_OAUTH_CL
 
 data_product_settings = config["data_product"]
 example_switches = config["data_product_examples"]
+
+create_notification = example_switches.getboolean("CREATE_DATA_PRODUCT_NOTIFICATION", fallback=False)
+remove_notification = example_switches.getboolean("DELETE_DATA_PRODUCT_NOTIFICATION", fallback=False)
+purge_notification = example_switches.getboolean("PERMANENTLY_DELETE_DATA_PRODUCT_NOTIFICATION", fallback=False)
+if create_notification and purge_notification and not remove_notification:
+    message = "Enable DELETE_DATA_PRODUCT_NOTIFICATION before permanently deleting a notification created in this run."
+    logging.error(message)
+    raise ValueError(message)
 
 DATA_PRODUCT_ID = data_product_settings["DATA_PRODUCT_ID"]
 DATA_PRODUCT_VERSION = data_product_settings["DATA_PRODUCT_VERSION"]
@@ -124,6 +178,17 @@ marketplace_spec = allie.DataMarketplaceSpec(
 )
 
 # ================================
+# CREATE DATA MARKETPLACE
+# ================================
+
+if example_switches.getboolean("CREATE_DATA_MARKETPLACE"):
+    create_marketplace_result = alation.data_product.create_data_marketplace(marketplace_spec=marketplace_spec)
+    if create_marketplace_result is not None:
+        logging.info(f"Create marketplace status: {create_marketplace_result.status}. Message: {create_marketplace_result.msg}")
+    else:
+        logging.info("Create marketplace request succeeded with an empty response.")
+
+# ================================
 # CREATE DATA PRODUCT
 # ================================
 
@@ -180,7 +245,7 @@ if example_switches.getboolean("FETCH_A_SINGLE_DATA_PRODUCT"):
 # ================================
 
 notification_id = data_product_settings.get("NOTIFICATION_ID")
-if example_switches.getboolean("CREATE_DATA_PRODUCT_NOTIFICATION", fallback=False):
+if create_notification:
     notification_job = alation.data_product.create_data_product_notification(
         product_id=DATA_PRODUCT_ID,
         notification=allie.DataProductNotificationCreate(
@@ -286,7 +351,7 @@ if example_switches.getboolean("BOOKMARK_DATA_PRODUCT", fallback=False):
 if example_switches.getboolean("LIST_BOOKMARKED_DATA_PRODUCTS", fallback=False):
     bookmarks = alation.data_product.get_bookmarked_data_products(
         query_params=allie.BookmarkedDataProductParams(
-            marketplace_id=data_product_settings.get("BOOKMARKS_MARKETPLACE_ID", fallback="").strip() or None,
+            marketplace_id=data_product_settings.get("MARKETPLACE_ID", fallback="").strip() or None,
             show_pending_reviews=data_product_settings.getboolean("BOOKMARKS_SHOW_PENDING_REVIEWS", fallback=False),
         )
     )
@@ -384,17 +449,6 @@ if example_switches.getboolean("TRIGGER_DRIFT_CHECK", fallback=False):
     logging.info(f"Drift check completed with status {drift_check_job.status}, peer_created={drift_check_job.result.peer_created}.")
 
 # ================================
-# CREATE DATA MARKETPLACE
-# ================================
-
-if example_switches.getboolean("CREATE_DATA_MARKETPLACE"):
-    create_marketplace_result = alation.data_product.create_data_marketplace(marketplace_spec=marketplace_spec)
-    if create_marketplace_result is not None:
-        logging.info(f"Create marketplace status: {create_marketplace_result.status}. Message: {create_marketplace_result.msg}")
-    else:
-        logging.info("Create marketplace request succeeded with an empty response.")
-
-# ================================
 # FETCH MARKETPLACE DETAILS
 # ================================
 
@@ -427,8 +481,9 @@ if example_switches.getboolean("UPDATE_DATA_MARKETPLACE"):
 # PUBLISH PRODUCT TO MARKETPLACE
 # ================================
 
-RETRIEVED_WORKFLOW_REQUEST_ID = None
-if example_switches.getboolean("PUBLISH_DATA_PRODUCT_TO_MARKETPLACE"):
+pending_publication_workflow_id = None
+publish_data_product = example_switches.getboolean("PUBLISH_DATA_PRODUCT_TO_MARKETPLACE")
+if publish_data_product:
     publication_job = alation.data_product.publish_data_product(
         marketplace_id=MARKETPLACE_ID,
         product_id=DATA_PRODUCT_ID,
@@ -436,24 +491,19 @@ if example_switches.getboolean("PUBLISH_DATA_PRODUCT_TO_MARKETPLACE"):
     )
     logging.info(f"Publish request status: {publication_job.status}")
     logging.info(f"Publish response: {publication_job.result.message}")
-    RETRIEVED_WORKFLOW_REQUEST_ID = publication_job.result.workflow_request_id
-    logging.info(f"Approval workflow request ID: {RETRIEVED_WORKFLOW_REQUEST_ID}")
+    pending_publication_workflow_id = publication_job.result.workflow_request_id
+    logging.info(f"Approval workflow request ID: {pending_publication_workflow_id}")
 
 # ================================
 # GET WORKFLOW REQUESTS
 # ================================
 
-# Publication responses expose the new request's ID in
-# publication_job.result.workflow_request_id. List requests to inspect approvals.
+workflow_requests: list[allie.DataProductWorkflowRequest] = []
 if example_switches.getboolean("LIST_WORKFLOW_REQUESTS", fallback=False):
-    WORKFLOW_REQUEST_ID_FROM_CONFIG = data_product_settings.get("WORKFLOW_REQUEST_ID", fallback=None)
-    WORKFLOW_REQUEST_ID = WORKFLOW_REQUEST_ID_FROM_CONFIG if RETRIEVED_WORKFLOW_REQUEST_ID is None else RETRIEVED_WORKFLOW_REQUEST_ID
-
     workflow_requests = alation.data_product.get_workflow_requests(
         query_params=allie.DataProductWorkflowRequestParams(
             data_product_id=DATA_PRODUCT_ID,
             marketplace_id=MARKETPLACE_ID,
-            target_id=WORKFLOW_REQUEST_ID or None,
             status=data_product_settings.get("WORKFLOW_STATUS", fallback="pending_approval") or None,
             created_by_me=data_product_settings.getboolean("WORKFLOW_CREATED_BY_ME", fallback=False),
             limit=data_product_settings.getint("LIST_LIMIT"),
@@ -466,52 +516,33 @@ if example_switches.getboolean("LIST_WORKFLOW_REQUESTS", fallback=False):
             f"Workflow request {workflow_request.id}: {workflow_request.status}; "
             f"approvals {workflow_request.current_approval_count}/{workflow_request.required_approval_count}; "
             f"target {workflow_request.target_kind} {workflow_request.target_id}."
-            f"workflow id {workflow_request.id}."
         )
 
 # ================================
 # APPROVE WORKFLOW REQUESTS
 # ================================
 
-# Set WORKFLOW_REQUEST_ID to publication_job.result.workflow_request_id or an id
-# returned by get_workflow_requests. The authenticated user must be an approver.
+# Set WORKFLOW_REQUEST_ID to approve an existing request by ID. The authenticated
+# user must be an approver.
 if example_switches.getboolean("APPROVE_WORKFLOW_REQUEST", fallback=False):
+    workflow_request_id = pending_publication_workflow_id or data_product_settings.get("WORKFLOW_REQUEST_ID", fallback="").strip()
+    if not workflow_request_id and not publish_data_product:
+        pending_workflow_ids = [
+            request.id for request in workflow_requests if request.id and request.status == "pending_approval"
+        ]
+        if len(pending_workflow_ids) != 1:
+            message = "Set WORKFLOW_REQUEST_ID or list a single pending workflow request for this product and marketplace."
+            logging.error(message)
+            raise ValueError(message)
+        workflow_request_id = pending_workflow_ids[0]
 
-    # There are several options where the workflow request ID can come from:
-    # This is a bit convoluted here but it allows maximum flexibility (with switching certain examples on or off)
-    # 1. The config.ini file
-    WORKFLOW_REQUEST_ID_FROM_CONFIG = data_product_settings.get("WORKFLOW_REQUEST_ID", fallback="")
-    # 2. From the Get workflow requests listing run above
-    if example_switches.getboolean("LIST_WORKFLOW_REQUESTS", fallback=False):
-        for workflow_request in workflow_requests:
-            if workflow_request.product.external_product_id == DATA_PRODUCT_ID:
-                WORKFLOW_REQUEST_ID_FROM_LISTING = workflow_request.id
-                continue
-
-    # 3. From the publish data product call early on (ran further up) => Check RETRIEVED_WORKFLOW_REQUEST_ID
-
-    # logic to figure out which one should be picked:
-    # prefer the workflow request id retrieved from the publish data product call
-    if RETRIEVED_WORKFLOW_REQUEST_ID is not None:
-        WORKFLOW_REQUEST_ID = RETRIEVED_WORKFLOW_REQUEST_ID
-    # otherwise we retrieve the workflow request id from the listing call
-    elif WORKFLOW_REQUEST_ID_FROM_LISTING is not None:
-        WORKFLOW_REQUEST_ID = WORKFLOW_REQUEST_ID_FROM_LISTING
-    # as the last option we choose the workflow request id from the config.ini file
+    if workflow_request_id:
+        approval_comment = data_product_settings.get("WORKFLOW_APPROVAL_COMMENT", fallback="")
+        workflow_approved = approve_workflow(alation, workflow_request_id, approval_comment)
+        if workflow_approved and workflow_request_id == pending_publication_workflow_id:
+            pending_publication_workflow_id = None
     else:
-        WORKFLOW_REQUEST_ID = WORKFLOW_REQUEST_ID_FROM_CONFIG
-
-    approval_comment = data_product_settings.get("WORKFLOW_APPROVAL_COMMENT", fallback="")
-    approval_job = alation.data_product.approve_workflow_request(
-        workflow_request_id=WORKFLOW_REQUEST_ID,
-        action_request=allie.DataProductWorkflowActionRequest(comment=approval_comment) if approval_comment else None,
-    )
-    approved_workflow = approval_job.result
-    logging.info(f"Approval operation status: {approval_job.status}.")
-    logging.info(
-        f"Workflow request {approved_workflow.id}: {approved_workflow.status}; "
-        f"approvals {approved_workflow.current_approval_count}/{approved_workflow.required_approval_count}."
-    )
+        logging.info("Publishing returned no approval workflow request.")
 
 # ================================
 # BROWSE MARKETPLACE FILTERS AND PUBLISHED DATA PRODUCTS
@@ -582,6 +613,7 @@ approved and only then the new data product version will show up in the data mar
 """
 
 if example_switches.getboolean("UPDATE_PUBLISHED_DATA_PRODUCT"):
+    require_completed_publication_workflow(pending_publication_workflow_id)
     publication_job = alation.data_product.update_published_data_product(
         marketplace_id=MARKETPLACE_ID,
         product_id=DATA_PRODUCT_ID,
@@ -589,16 +621,12 @@ if example_switches.getboolean("UPDATE_PUBLISHED_DATA_PRODUCT"):
         # this will automatically pick the latest version
     )
 
-    workflow_request_id = publication_job.result.workflow_request_id
-
+    pending_publication_workflow_id = publication_job.result.workflow_request_id
     logging.info(f"Publication update status: {publication_job.status}")
     logging.info(f"Publication update response: {publication_job.result.message}")
-    logging.info(f"Approval workflow request ID: {workflow_request_id}")
-    # Note: You can use the returned workflow_request_id to approve the publish request.
-    approve_publish_request_result = alation.data_product.approve_workflow_request(
-        workflow_request_id=workflow_request_id,
-        action_request=allie.DataProductWorkflowActionRequest(comment="Contact email address updated.")
-    )
+    logging.info(f"Approval workflow request ID: {pending_publication_workflow_id}")
+    if pending_publication_workflow_id and approve_workflow(alation, pending_publication_workflow_id, "Contact email address updated."):
+        pending_publication_workflow_id = None
 
 
 # ================================
@@ -655,8 +683,6 @@ if example_switches.getboolean("VIEW_EFFECTIVE_PERMISSIONS"):
 # CLEANUP AFTER ALL CREATE, GET, AND UPDATE EXAMPLES
 # ================================
 
-remove_notification = example_switches.getboolean("DELETE_DATA_PRODUCT_NOTIFICATION", fallback=False)
-purge_notification = example_switches.getboolean("PERMANENTLY_DELETE_DATA_PRODUCT_NOTIFICATION", fallback=False)
 if remove_notification or purge_notification:
     if not notification_id:
         message = "Set NOTIFICATION_ID or enable CREATE_DATA_PRODUCT_NOTIFICATION to run the deletion examples."
@@ -673,35 +699,40 @@ if example_switches.getboolean("UNBOOKMARK_DATA_PRODUCT", fallback=False):
     logging.info("Remove bookmark result for %s (%s) %s", DATA_PRODUCT_ID, unbookmark_job.status, unbookmark_job.msg)
 
 if example_switches.getboolean("UNPUBLISH_PRODUCT_FROM_MARKETPLACE"):
+    require_completed_publication_workflow(pending_publication_workflow_id)
     unpublication_job = alation.data_product.unpublish_data_product(
         marketplace_id=MARKETPLACE_ID,
         product_id=DATA_PRODUCT_ID,
     )
     logging.info(f"Unpublish request status: {unpublication_job.status}")
     logging.info(f"Unpublish response: {unpublication_job.result.message}")
-    logging.info(f"Approval workflow request ID: {unpublication_job.result.workflow_request_id}")
-    # Note: You can use the returned workflow_request_id to approve the unpublish request.
-    approve_unpublish_request_result = alation.data_product.approve_workflow_request(
-        workflow_request_id=unpublication_job.result.workflow_request_id,
-        action_request=allie.DataProductWorkflowActionRequest(comment="No longer needed.")
-    )
+    pending_publication_workflow_id = unpublication_job.result.workflow_request_id
+    logging.info(f"Approval workflow request ID: {pending_publication_workflow_id}")
+    if pending_publication_workflow_id and approve_workflow(alation, pending_publication_workflow_id, "No longer needed."):
+        pending_publication_workflow_id = None
 
 if example_switches.getboolean("DELETE_PERMISSION"):
     # Use the current role, including any change made by UPDATE_PERMISSION.
     deleted_permission = alation.data_product.delete_permission(permission=permission)
     logging.info(f"Delete permission result: {deleted_permission}")
 
-if example_switches.getboolean("DELETE_DATA_PRODUCT_VERSION"):
+delete_version = example_switches.getboolean("DELETE_DATA_PRODUCT_VERSION")
+delete_product = example_switches.getboolean("DELETE_DATA_PRODUCT")
+delete_marketplace = example_switches.getboolean("DELETE_DATA_MARKETPLACE")
+if delete_version or delete_product or delete_marketplace:
+    require_completed_publication_workflow(pending_publication_workflow_id)
+
+if delete_version:
     deleted_version = alation.data_product.delete_data_product_version(
         product_id=DATA_PRODUCT_ID,
         version_id=DATA_PRODUCT_VERSION,
     )
     logging.info(f"Delete product version result: {deleted_version}")
 
-if example_switches.getboolean("DELETE_DATA_PRODUCT"):
+if delete_product:
     deleted_product = alation.data_product.delete_data_product(product_id=DATA_PRODUCT_ID)
     logging.info(f"Delete product result: {deleted_product}")
 
-if example_switches.getboolean("DELETE_DATA_MARKETPLACE"):
+if delete_marketplace:
     deleted_marketplace = alation.data_product.delete_data_marketplace(marketplace_id=MARKETPLACE_ID)
     logging.info(f"Delete marketplace result: {deleted_marketplace}")
