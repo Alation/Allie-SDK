@@ -132,6 +132,17 @@ if example_switches.getboolean("CREATE_DATA_PRODUCT"):
     logging.info(f"Create data product result: {created_data_product}")
 
 # ================================
+# ADD A SOURCE TO A DATA PRODUCT
+# ================================
+
+if example_switches.getboolean("CREATE_DATA_PRODUCT_SOURCE", fallback=False):
+    source_job = alation.data_product.create_data_product_source(
+        product_id=DATA_PRODUCT_ID,
+        source=allie.DataProductSourceCreate(**json.loads(data_product_settings["DATA_PRODUCT_SOURCE"])),
+    )
+    logging.info(f"Added a source to data product '{DATA_PRODUCT_ID}'. Result is {source_job.result}.")
+
+# ================================
 # CHECK DATA PRODUCT
 # ================================
 
@@ -164,6 +175,93 @@ if example_switches.getboolean("FETCH_A_SINGLE_DATA_PRODUCT"):
     )
     logging.info(f"Data product specification as JSON:\n{json.dumps(data_product_json, indent=2, ensure_ascii=False)}")
 
+
+# ================================
+# CREATE A MANUAL DATA PRODUCT NOTIFICATION
+# ================================
+
+notification_id = data_product_settings.get("NOTIFICATION_ID")
+if example_switches.getboolean("CREATE_DATA_PRODUCT_NOTIFICATION", fallback=False):
+    notification_job = alation.data_product.create_data_product_notification(
+        product_id=DATA_PRODUCT_ID,
+        notification=allie.DataProductNotificationCreate(
+            title=data_product_settings["NOTIFICATION_TITLE"],
+            body=data_product_settings.get("NOTIFICATION_BODY") or None,
+            visibility=data_product_settings.get("NOTIFICATION_VISIBILITY", fallback="internal"),
+            urgent=data_product_settings.getboolean("NOTIFICATION_URGENT", fallback=False),
+            send_email=data_product_settings.getboolean("NOTIFICATION_SEND_EMAIL") if data_product_settings.get("NOTIFICATION_SEND_EMAIL") else None,
+            status=data_product_settings.get("NOTIFICATION_STATUS", fallback="draft"),
+        ),
+    )
+    created_notification = notification_job.result
+    notification_id = created_notification.id
+    logging.info(f"Created notification {created_notification.id} for {DATA_PRODUCT_ID} with status {created_notification.status}.")
+
+# ================================
+# LIST DATA PRODUCT NOTIFICATIONS
+# ================================
+
+if example_switches.getboolean("LIST_DATA_PRODUCT_NOTIFICATIONS", fallback=False):
+    notifications = alation.data_product.get_data_product_notifications(
+        product_id=DATA_PRODUCT_ID,
+        query_params=allie.DataProductNotificationParams(
+            visibility=data_product_settings.get("NOTIFICATIONS_VISIBILITY") or None,
+            entry_type=data_product_settings.get("NOTIFICATIONS_ENTRY_TYPE") or None,
+            status=data_product_settings.get("NOTIFICATIONS_STATUS") or None,
+            read=data_product_settings.getboolean("NOTIFICATIONS_READ") if data_product_settings.get("NOTIFICATIONS_READ") else None,
+            limit=data_product_settings.getint("NOTIFICATIONS_LIMIT") if data_product_settings.get("NOTIFICATIONS_LIMIT") else None,
+            offset=data_product_settings.getint("NOTIFICATIONS_OFFSET") if data_product_settings.get("NOTIFICATIONS_OFFSET") else None,
+        ),
+    )
+    logging.info(f"Fetched {len(notifications.data)} of {notifications.total} matching notification(s) for {DATA_PRODUCT_ID}.")
+    if notifications.unread_count is not None:
+        logging.info(f"Unread notifications: {notifications.unread_count}.")
+    for notification in notifications.data:
+        logging.info(f"{notification.ts_created}: {notification.title} ({notification.entry_type}, {notification.status})")
+
+# ================================
+# FETCH DATA PRODUCT NOTIFICATION SETTINGS
+# ================================
+
+if example_switches.getboolean("FETCH_DATA_PRODUCT_NOTIFICATION_SETTINGS", fallback=False):
+    notification_settings = alation.data_product.get_data_product_notification_settings(product_id=DATA_PRODUCT_ID)
+    logging.info(f"Notification settings for {DATA_PRODUCT_ID} are {notification_settings}.")
+
+# ================================
+# UPDATE DATA PRODUCT NOTIFICATION SETTINGS
+# ================================
+
+if example_switches.getboolean("UPDATE_DATA_PRODUCT_NOTIFICATION_SETTINGS", fallback=False):
+    settings_update = allie.DataProductNotificationSettingsUpdate(
+        auto_email_enabled=data_product_settings.getboolean("NOTIFICATION_SETTINGS_AUTO_EMAIL_ENABLED")
+        if data_product_settings.get("NOTIFICATION_SETTINGS_AUTO_EMAIL_ENABLED") else None,
+        email_on_drift=data_product_settings.getboolean("NOTIFICATION_SETTINGS_EMAIL_ON_DRIFT")
+        if data_product_settings.get("NOTIFICATION_SETTINGS_EMAIL_ON_DRIFT") else None,
+        email_on_version=data_product_settings.getboolean("NOTIFICATION_SETTINGS_EMAIL_ON_VERSION")
+        if data_product_settings.get("NOTIFICATION_SETTINGS_EMAIL_ON_VERSION") else None,
+        email_on_status_change=data_product_settings.getboolean("NOTIFICATION_SETTINGS_EMAIL_ON_STATUS_CHANGE")
+        if data_product_settings.get("NOTIFICATION_SETTINGS_EMAIL_ON_STATUS_CHANGE") else None,
+    )
+    settings_job = alation.data_product.update_data_product_notification_settings(product_id=DATA_PRODUCT_ID, settings=settings_update)
+    logging.info(f"Updated notification settings for {DATA_PRODUCT_ID} to {settings_job.result}.")
+
+# ================================
+# LIST FEEDS LINKED TO A DATA PRODUCT
+# ================================
+
+if example_switches.getboolean("LIST_RELATED_FEEDS", fallback=False):
+    related_feeds = alation.data_product.get_related_feeds(
+        external_product_id=DATA_PRODUCT_ID,
+        query_params=allie.DataProductRelatedFeedsParams(
+            limit=data_product_settings.getint("RELATED_FEEDS_LIMIT", fallback=None),
+            offset=data_product_settings.getint("RELATED_FEEDS_OFFSET", fallback=None),
+        ),
+    )
+    logging.info(f"Fetched {len(related_feeds.results)} of {related_feeds.count} visible feeds linked to {DATA_PRODUCT_ID}.")
+    for feed in related_feeds.results:
+        logging.info(f"Feed {feed.external_feed_id} has {feed.page_count} page(s).")
+
+
 # ================================
 # LIST DATA PRODUCTS
 # ================================
@@ -176,6 +274,16 @@ if example_switches.getboolean("LIST_DATA_PRODUCTS"):
         )
     )
     logging.info(f"Fetched {len(data_products)} data product row(s).")
+
+
+
+# ================================
+# BOOKMARK A DATA PRODUCT
+# ================================
+
+if example_switches.getboolean("BOOKMARK_DATA_PRODUCT", fallback=False):
+    bookmark_job = alation.data_product.bookmark_data_product(product_id=DATA_PRODUCT_ID)
+    logging.info(f"{DATA_PRODUCT_ID}: {bookmark_job.result['message']}")
 
 # ================================
 # LIST BOOKMARKED DATA PRODUCTS
@@ -216,6 +324,23 @@ if example_switches.getboolean("LIST_DATA_PRODUCT_REVIEWS", fallback=False):
             else:
                 logging.info(f"Version {review.external_version_id} has a pending {review.type} peer revision ({review.target_id}).")
 
+
+# ================================
+# LIST ACTIVE-DRAFT CANDIDATES
+# ================================
+
+if example_switches.getboolean("LIST_DATA_PRODUCT_ACTIVE_DRAFTS", fallback=False):
+    active_drafts = alation.data_product.get_data_product_active_drafts(
+        product_id=DATA_PRODUCT_ID,
+        marketplace_id=data_product_settings.get("ACTIVE_DRAFTS_MARKETPLACE_ID", fallback="") or None,
+    )
+    logging.info(f"Found {len(active_drafts.candidates)} active-draft candidate(s) in {active_drafts.marketplace_id}.")
+    if active_drafts.resolved_version_id is not None:
+        logging.info(f"Alation would select version {active_drafts.resolved_version_id}.")
+    for candidate in active_drafts.candidates:
+        logging.info(f"Candidate version {candidate.version_id} has status {candidate.status}.")
+
+
 # ================================
 # FETCH A DATA PRODUCT VERSION
 # ================================
@@ -254,6 +379,19 @@ if example_switches.getboolean("UPDATE_DATA_PRODUCT_VERSION_STATUS"):
     updated_version = update_result.result
     logging.info(f"Version status update: {update_result.status}.")
     logging.info(f"Updated version {updated_version.version_id} to status {updated_version.status}.")
+
+# ================================
+# TRIGGER A DATA PRODUCT VERSION DRIFT CHECK
+# ================================
+
+if example_switches.getboolean("TRIGGER_DRIFT_CHECK", fallback=False):
+    drift_check_job = alation.data_product.trigger_drift_check(
+        product_id=DATA_PRODUCT_ID,
+        version_id=DATA_PRODUCT_VERSION,
+    )
+    logging.info(f"Drift check completed with status {drift_check_job.status}, peer_created={drift_check_job.result.peer_created}.")
+
+
 
 # ================================
 # CREATE DATA MARKETPLACE
@@ -430,6 +568,20 @@ if example_switches.getboolean("UPDATE_DATA_PRODUCT"):
 
 
 # ================================
+# UPDATE DATA PRODUCT SYNC CONFIGURATION
+# ================================
+
+if example_switches.getboolean("UPDATE_DATA_PRODUCT_SYNC_CONFIG", fallback=False):
+    sync_config_job = alation.data_product.update_data_product_sync_config(
+        product_id=DATA_PRODUCT_ID,
+        sync_config=allie.DataProductSyncConfigUpdate(
+            auto_sync_on_mde=data_product_settings.getboolean("AUTO_SYNC_ON_MDE", fallback=True),
+            auto_export_on_publish=data_product_settings.getboolean("AUTO_EXPORT_ON_PUBLISH", fallback=False),
+        ),
+    )
+    logging.info(f"Updated sync configuration for {DATA_PRODUCT_ID}: {sync_config_job.result}")
+
+# ================================
 # UPDATE A PUBLISHED DATA PRODUCT
 # ================================
 
@@ -511,6 +663,24 @@ if example_switches.getboolean("VIEW_EFFECTIVE_PERMISSIONS"):
 # ================================
 # CLEANUP AFTER ALL CREATE, GET, AND UPDATE EXAMPLES
 # ================================
+
+
+remove_notification = example_switches.getboolean("DELETE_DATA_PRODUCT_NOTIFICATION", fallback=False)
+purge_notification = example_switches.getboolean("PERMANENTLY_DELETE_DATA_PRODUCT_NOTIFICATION", fallback=False)
+if remove_notification or purge_notification:
+    if not notification_id:
+        message = "Set NOTIFICATION_ID or enable CREATE_DATA_PRODUCT_NOTIFICATION to run the deletion examples."
+        logging.error(message)
+        raise ValueError(message)
+    if remove_notification:
+        deletion_job = alation.data_product.delete_data_product_notification(DATA_PRODUCT_ID, notification_id)
+        logging.info(f"Soft deletion of notification {notification_id}: {deletion_job.status}.")
+    if purge_notification:
+        deletion_job = alation.data_product.delete_data_product_notification(DATA_PRODUCT_ID, notification_id, permanent=True)
+        logging.info(f"Permanent deletion of notification {notification_id}: {deletion_job.status}.")
+if example_switches.getboolean("UNBOOKMARK_DATA_PRODUCT", fallback=False):
+    unbookmark_job = alation.data_product.unbookmark_data_product(product_id=DATA_PRODUCT_ID)
+    logging.info("Remove bookmark result for %s (%s) %s", DATA_PRODUCT_ID, unbookmark_job.status, unbookmark_job.msg)
 
 if example_switches.getboolean("UNPUBLISH_PRODUCT_FROM_MARKETPLACE"):
     unpublication_job = alation.data_product.unpublish_data_product(
