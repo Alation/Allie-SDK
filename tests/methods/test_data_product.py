@@ -2,7 +2,7 @@
 
 import json
 from datetime import datetime, timezone
-from typing import Any, Literal
+from typing import Any, Literal, cast
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
@@ -32,6 +32,7 @@ from allie_sdk.models.data_product_model import (
     DataProductSearchQuery,
     DataProductSpec,
     DataProductSpecDefinition,
+    DataProductSyncConfigUpdate,
     DataProductVersionStatusUpdate,
     DataProductWorkflowActionRequest,
     DataProductWorkflowFeedSummary,
@@ -41,10 +42,18 @@ from allie_sdk.models.data_product_model import (
 )
 from allie_sdk.models.job_model import JobDetails
 
+DATA_PRODUCT_PATH = "/dps/integration/data-products/v1/data-product"
 PRODUCT_REVIEWS_PATH = "/dps/integration/data-products/v1/data-product/review"
+NOTIFICATIONS_PATH = "/dps/integration/data-products/v1/data-product/finance:sales/notifications"
+NOTIFICATION_SETTINGS_PATH = "/dps/integration/data-products/v1/data-product/finance:sales/notification-settings"
+NOTIFICATION_ID = "4459bebd-7f92-443d-b216-289148606301"
 BOOKMARKS_PATH = "/dps/integration/data-products/v1/data-product/bookmarks/"
+ACTIVE_DRAFTS_PATH = "/dps/integration/data-products/v1/data-product/last-quarter-sales/active-drafts/"
+RELATED_FEEDS_PRODUCT_ID = "finance:sales#quarter"
+RELATED_FEEDS_PATH = "/dps/integration/data-products/v1/data-product/finance:sales%23quarter/related-feeds/"
 SPEC_PATH = "/dps/integration/data-products/v1/specs/"
 EXAMPLE_PATH = "/dps/integration/data-products/v1/tools/examples/"
+DRIFT_CHECK_PATH = "/dps/integration/data-products/v1/data-product/finance:last_quarter_sales/version/1.0.0/drift-check"
 
 
 def build_product_review_summary(external_product_id: str) -> dict[str, Any]:
@@ -72,6 +81,36 @@ def build_product_review_summary(external_product_id: str) -> dict[str, Any]:
                 "external_version_id": "1.0.0",
             }
         ],
+    }
+
+
+def build_notification(notification_id: str) -> dict[str, Any]:
+    """Build an API notification with nullable fields and ISO timestamps.
+
+    Args:
+        notification_id: UUID to return in the response.
+
+    Returns:
+        Notification response fields.
+    """
+    return {
+        "id": notification_id,
+        "external_version_id": "1.0.0",
+        "peer_id": None,
+        "entry_type": "version_published",
+        "title": "New version available",
+        "body": None,
+        "visibility": "consumer",
+        "source": "system",
+        "status": "active",
+        "send_email": None,
+        "urgent": True,
+        "email_sent": True,
+        "email_sent_at": "2026-11-30T10:30:00+01:00",
+        "is_read": False,
+        "created_by": None,
+        "ts_created": "2026-11-30T09:00:00Z",
+        "ts_updated": "2026-11-30T09:30:00.123Z",
     }
 
 
@@ -132,6 +171,235 @@ class TestDataProductMethods:
             session=requests.session(),
             host="https://test.com",
         )
+
+    @pytest.mark.parametrize(
+        "catalog_fields",
+        [{}, {"catalog_object_id": 42, "catalog_object_type": "semantic_model", "ds_id": 7}],
+    )
+    def test_create_data_product_source(self, requests_mock: Mocker, catalog_fields: dict[str, Any]) -> None:
+        """Send the source payload and map the HTTP 201 response to a job result.
+
+        Args:
+            requests_mock: Fixture intercepting requests to Alation.
+            catalog_fields: Optional linkage fields to include in the request.
+
+        Returns:
+            None. Checks the exact URL, authentication, JSON body, and typed result.
+        """
+        source_fields = {"source_name": "SV_SALES_ANALYSIS", "source_provider": "snowflake", "source_type": "semantic_view"}
+        payload = {**source_fields, **catalog_fields}
+        source_id = "4459bebd-7f92-443d-b216-289148606301"
+        internal_product_id = "87738a62-e0c6-4968-85f8-ee51a69bb4ca"
+        response_fields = {
+            "id": source_id,
+            "data_product_id": internal_product_id,
+            "catalog_object_id": None,
+            "catalog_object_type": None,
+            "ds_id": None,
+            **payload,
+        }
+        url = "https://test.com/dps/integration/data-products/v1/data-product/finance:sales%231/sources"
+        request = requests_mock.post(
+            url,
+            status_code=201,
+            json={**response_fields, "ts_created": "2026-12-14T10:00:00.123456Z", "ts_updated": "2026-12-14T11:00:00+01:00"},
+        )
+
+        job = self.mock_data_product.create_data_product_source("finance:sales#1", allie.DataProductSourceCreate(**payload))
+
+        assert job == JobDetails(
+            status="successful",
+            msg="",
+            result=allie.DataProductSourceResponse(
+                **response_fields,
+                ts_created=datetime.fromisoformat("2026-12-14T10:00:00.123456+00:00"),
+                ts_updated=datetime.fromisoformat("2026-12-14T11:00:00+01:00"),
+            ),
+        )
+        assert job.result.ts_updated.isoformat() == "2026-12-14T11:00:00+01:00"
+        assert request.call_count == 1
+        assert request.last_request.url == url
+        assert request.last_request.headers["TOKEN"] == "test-token"
+        assert request.last_request.headers["Content-Type"].startswith("application/json")
+        assert request.last_request.json() == payload
+
+    @pytest.mark.parametrize("product_id", [None, "", " ", 42])
+    def test_create_data_product_source_rejects_invalid_product_id(self, requests_mock: Mocker, product_id: object) -> None:
+        """Reject invalid external product IDs before sending a request.
+
+        Args:
+            requests_mock: Fixture that records outgoing requests.
+            product_id: Invalid external product identifier.
+
+        Returns:
+            None. Checks for a local validation error and no HTTP calls.
+        """
+        source = allie.DataProductSourceCreate(source_name="SV_SALES_ANALYSIS", source_provider="snowflake", source_type="semantic_view")
+        with pytest.raises(InvalidPostBody, match="product_id"):
+            self.mock_data_product.create_data_product_source(product_id, source)
+        assert not requests_mock.called
+
+    def test_create_data_product_source_rejects_wrong_body(self, requests_mock: Mocker) -> None:
+        """Require a source creation model before sending the request.
+
+        Args:
+            requests_mock: Fixture that records outgoing requests.
+
+        Returns:
+            None. Checks for an unsupported body error and no HTTP calls.
+        """
+        with pytest.raises(UnsupportedPostBody, match="DataProductSourceCreate"):
+            self.mock_data_product.create_data_product_source("finance:sales", {})
+        assert not requests_mock.called
+
+    @pytest.mark.parametrize("status_code", [403, 404, 422, 429])
+    def test_create_data_product_source_propagates_http_errors(self, requests_mock: Mocker, status_code: int) -> None:
+        """Keep HTTP failures available to callers.
+
+        Args:
+            requests_mock: Fixture intercepting requests to Alation.
+            status_code: Error status returned by the endpoint.
+
+        Returns:
+            None. Confirms the response is available on the HTTP error.
+        """
+        requests_mock.post(
+            "/dps/integration/data-products/v1/data-product/finance:sales/sources",
+            status_code=status_code,
+            json={"detail": [{"loc": ["body", "source_name"], "msg": "Invalid", "type": "value_error"}]} if status_code == 422 else {"detail": "Rejected"},
+        )
+        source = allie.DataProductSourceCreate(source_name="SV_SALES_ANALYSIS", source_provider="snowflake", source_type="semantic_view")
+
+        with pytest.raises(requests.HTTPError) as error:
+            self.mock_data_product.create_data_product_source("finance:sales", source)
+        assert error.value.response.status_code == status_code
+
+    @pytest.mark.parametrize("response", ["", "[]", '{"source_name": "SV_SALES_ANALYSIS"}'])
+    def test_create_data_product_source_rejects_malformed_response(self, requests_mock: Mocker, response: str) -> None:
+        """Reject a successful HTTP response whose body cannot describe a source.
+
+        Args:
+            requests_mock: Fixture intercepting requests to Alation.
+            response: Empty, non-object, or incomplete response body.
+
+        Returns:
+            None. Confirms a malformed response does not produce a successful job.
+        """
+        requests_mock.post("/dps/integration/data-products/v1/data-product/finance:sales/sources", status_code=201, text=response)
+        source = allie.DataProductSourceCreate(source_name="SV_SALES_ANALYSIS", source_provider="snowflake", source_type="semantic_view")
+
+        with pytest.raises(ValueError, match="Invalid data product source response"):
+            self.mock_data_product.create_data_product_source("finance:sales", source)
+
+    @pytest.mark.parametrize(
+        ("product_id", "path_id", "settings"),
+        [
+            ("finance:sales", "finance:sales", {"auto_sync_on_mde": False}),
+            ("finance:sales #1?", "finance:sales%20%231%3F", {"auto_export_on_publish": None}),
+        ],
+    )
+    def test_update_data_product_sync_config(self, requests_mock: Mocker, product_id: str, path_id: str, settings: dict[str, Any]) -> None:
+        """PATCH the exact endpoint and return both updated settings in the job.
+
+        Args:
+            requests_mock (Mocker): Fixture intercepting HTTP requests.
+            product_id (str): External product identifier.
+            path_id (str): Expected identifier in the request path.
+            settings (dict[str, Any]): Settings to send in the update.
+
+        Returns:
+            None: Assertions verify the request and mapped result.
+        """
+        url = f"https://test.com{DATA_PRODUCT_PATH}/{path_id}/sync-config"
+        response = {"auto_sync_on_mde": False, "auto_export_on_publish": True}
+        requests_mock.patch(url, json=response)
+
+        job = self.mock_data_product.update_data_product_sync_config(product_id, DataProductSyncConfigUpdate(**settings))
+
+        assert isinstance(job, JobDetails)
+        assert job.status == "successful"
+        assert job.result == allie.DataProductSyncConfigResponse(**response)
+        assert requests_mock.call_count == 1
+        request = requests_mock.last_request
+        assert request.method == "PATCH"
+        assert request.url == url
+        assert request.headers["Token"] == "test-token"
+        assert request.headers["Content-Type"].split(";")[0] == "application/json"
+        assert request.json() == settings
+
+    @pytest.mark.parametrize("product_id", [None, "", " ", 123])
+    def test_update_data_product_sync_config_rejects_invalid_id(self, requests_mock: Mocker, product_id: object) -> None:
+        """Reject invalid external product IDs before sending a request.
+
+        Args:
+            requests_mock (Mocker): Fixture intercepting HTTP requests.
+            product_id (object): Invalid external product identifier.
+
+        Returns:
+            None: Assertions verify the exception and absence of HTTP calls.
+        """
+        with pytest.raises(InvalidPostBody, match="product_id"):
+            self.mock_data_product.update_data_product_sync_config(cast(str, product_id), DataProductSyncConfigUpdate(auto_sync_on_mde=True))
+        assert not requests_mock.called
+
+    def test_update_data_product_sync_config_rejects_unsupported_body(self, requests_mock: Mocker) -> None:
+        """Require the sync configuration request model before sending a request.
+
+        Args:
+            requests_mock (Mocker): Fixture intercepting HTTP requests.
+
+        Returns:
+            None: Assertions verify the exception and absence of HTTP calls.
+        """
+        unsupported_body: Any = {"auto_sync_on_mde": True}
+        with pytest.raises(UnsupportedPostBody, match="DataProductSyncConfigUpdate"):
+            self.mock_data_product.update_data_product_sync_config("finance:sales", unsupported_body)
+        assert not requests_mock.called
+
+    @pytest.mark.parametrize("status_code", [401, 403, 404, 422, 429, 500])
+    def test_update_data_product_sync_config_propagates_http_errors(self, requests_mock: Mocker, status_code: int) -> None:
+        """Preserve Alation's status code and error body on a failed PATCH.
+
+        Args:
+            requests_mock (Mocker): Fixture intercepting HTTP requests.
+            status_code (int): HTTP error status to simulate.
+
+        Returns:
+            None: Assertions verify the original error response is still available.
+        """
+        error_detail = {"detail": "Rejected"}
+        requests_mock.patch(f"{DATA_PRODUCT_PATH}/finance:sales/sync-config", status_code=status_code, json=error_detail)
+
+        with pytest.raises(requests.HTTPError) as error:
+            self.mock_data_product.update_data_product_sync_config("finance:sales", DataProductSyncConfigUpdate(auto_sync_on_mde=True))
+
+        assert error.value.response.status_code == status_code
+        assert error.value.response.json() == error_detail
+
+    @pytest.mark.parametrize(
+        "response",
+        [
+            [],
+            "",
+            {},
+            {"auto_sync_on_mde": True},
+            {"auto_sync_on_mde": None, "auto_export_on_publish": False},
+            {"auto_sync_on_mde": True, "auto_export_on_publish": 0},
+        ],
+    )
+    def test_update_data_product_sync_config_rejects_malformed_response(self, requests_mock: Mocker, response: object) -> None:
+        """Reject successful responses missing either required boolean setting.
+
+        Args:
+            requests_mock (Mocker): Fixture intercepting HTTP requests.
+            response (object): Malformed successful response body.
+
+        Returns:
+            None: An assertion verifies that invalid responses raise ValueError.
+        """
+        requests_mock.patch(f"{DATA_PRODUCT_PATH}/finance:sales/sync-config", json=response)
+        with pytest.raises(ValueError, match="Data product sync configuration responses"):
+            self.mock_data_product.update_data_product_sync_config("finance:sales", DataProductSyncConfigUpdate(auto_sync_on_mde=True))
 
     @pytest.mark.parametrize("item_type", ["product", "marketplace", "template"])
     def test_get_spec_preserves_yaml(self, requests_mock: Mocker, item_type: Literal["product", "marketplace", "template"]) -> None:
@@ -436,6 +704,612 @@ class TestDataProductMethods:
         assert error.value.response.status_code == status_code
         assert error.value.response.json() == {"detail": "Rejected"}
 
+    def test_create_data_product_notification_returns_typed_result(self, requests_mock: Mocker) -> None:
+        """Post the notification fields and map the created entry into a job result.
+
+        Args:
+            requests_mock: Fixture intercepting requests to Alation.
+
+        Returns:
+            None. Checks the encoded path, JSON payload, and typed job result.
+        """
+        notification_id = "4459bebd-7f92-443d-b216-289148606301"
+        path = "/dps/integration/data-products/v1/data-product/finance:sales%2Fsummary%3F/notifications"
+        payload: dict[str, Any] = {
+            "title": "Planned maintenance",
+            "body": "Refreshes resume tomorrow.",
+            "visibility": "internal",
+            "urgent": True,
+            "send_email": False,
+            "status": "draft",
+        }
+        response = {
+            **build_notification(notification_id),
+            **payload,
+            "entry_type": "manual",
+            "source": "user",
+            "external_version_id": None,
+            "email_sent": False,
+            "email_sent_at": None,
+            "created_by": 42,
+        }
+        requests_mock.post(path, status_code=201, json=response)
+
+        job = self.mock_data_product.create_data_product_notification(
+            product_id="finance:sales/summary?",
+            notification=allie.DataProductNotificationCreate(**payload),
+        )
+
+        request = requests_mock.last_request
+        assert requests_mock.call_count == 1
+        assert urlsplit(request.url).path == path
+        assert request.headers["TOKEN"] == "test-token"
+        assert request.json() == payload
+        assert isinstance(job, JobDetails)
+        assert job.status == "successful"
+        assert isinstance(job.result, allie.DataProductNotification)
+        assert vars(job.result) == {
+            **response,
+            "ts_created": datetime(2026, 11, 30, 9, tzinfo=timezone.utc),
+            "ts_updated": datetime(2026, 11, 30, 9, 30, 0, 123000, tzinfo=timezone.utc),
+        }
+
+    def test_create_data_product_notification_validates_arguments(self, requests_mock: Mocker) -> None:
+        """Reject invalid product IDs and request bodies before calling Alation.
+
+        Args:
+            requests_mock: Fixture intercepting requests to Alation.
+
+        Returns:
+            None. Checks exception types and the absence of HTTP requests.
+        """
+        notification = allie.DataProductNotificationCreate(title="Maintenance")
+
+        with pytest.raises(InvalidPostBody, match="'product_id'"):
+            self.mock_data_product.create_data_product_notification(" ", notification)
+        with pytest.raises(UnsupportedPostBody, match="DataProductNotificationCreate"):
+            self.mock_data_product.create_data_product_notification("finance:sales", None)  # type: ignore[arg-type]
+        notification.title = "a" * 201
+        with pytest.raises(InvalidPostBody, match="'title'"):
+            self.mock_data_product.create_data_product_notification("finance:sales", notification)
+        assert requests_mock.call_count == 0
+
+    @pytest.mark.parametrize(
+        ("status_code", "response"),
+        [
+            (403, {"detail": "Forbidden"}),
+            (404, {"detail": "Product not found"}),
+            (422, {"detail": [{"loc": ["body", "title"], "msg": "Invalid title", "type": "value_error"}]}),
+        ],
+    )
+    def test_create_data_product_notification_propagates_http_errors(self, requests_mock: Mocker, status_code: int, response: dict[str, Any]) -> None:
+        """Propagate an unsuccessful creation response with its HTTP status.
+
+        Args:
+            requests_mock: Fixture intercepting requests to Alation.
+            status_code: Error status returned by the endpoint.
+            response: Alation error response body.
+
+        Returns:
+            None. Checks that the original HTTP response is attached to the error.
+        """
+        requests_mock.post(NOTIFICATIONS_PATH, status_code=status_code, json=response)
+
+        with pytest.raises(requests.HTTPError) as error:
+            self.mock_data_product.create_data_product_notification("finance:sales", allie.DataProductNotificationCreate(title="Maintenance"))
+        assert error.value.response.status_code == status_code
+        assert error.value.response.json() == response
+
+    @pytest.mark.parametrize("response", [[], {"id": "4459bebd-7f92-443d-b216-289148606301"}])
+    def test_create_data_product_notification_rejects_malformed_response(self, requests_mock: Mocker, response: object) -> None:
+        """Reject non-object and incomplete notification responses.
+
+        Args:
+            requests_mock: Fixture intercepting requests to Alation.
+            response: Malformed response returned with status 201.
+
+        Returns:
+            None. Checks that the response raises ValueError.
+        """
+        requests_mock.post(NOTIFICATIONS_PATH, status_code=201, json=response)
+
+        with pytest.raises(ValueError, match="Invalid created data product notification response"):
+            self.mock_data_product.create_data_product_notification("finance:sales", allie.DataProductNotificationCreate(title="Maintenance"))
+
+    @pytest.mark.parametrize("bounds", [{"limit": 1}, {"offset": 0}, {"limit": 1, "offset": 0}])
+    def test_get_data_product_notifications_returns_one_page(self, requests_mock: Mocker, bounds: dict[str, int]) -> None:
+        """Send all provided filters and map notification fields and counts.
+
+        Args:
+            requests_mock: Fixture intercepting requests to Alation.
+            bounds: Explicit bounds that select a single page.
+
+        Returns:
+            None. Checks the query string, authentication, and typed response.
+        """
+        notification_id = "4459bebd-7f92-443d-b216-289148606301"
+        response_item = build_notification(notification_id)
+        requests_mock.get(NOTIFICATIONS_PATH, json={"data": [response_item], "total": 9, "unread_count": 3})
+
+        response = self.mock_data_product.get_data_product_notifications(
+            "finance:sales",
+            query_params=allie.DataProductNotificationParams(
+                visibility="consumer", entry_type="version_published", status="active", read=False, **bounds
+            ),
+        )
+
+        assert requests_mock.call_count == 1
+        assert parse_qs(urlsplit(requests_mock.last_request.url).query) == {
+            "visibility": ["consumer"],
+            "entry_type": ["version_published"],
+            "status": ["active"],
+            "read": ["False"],
+            **{name: [str(value)] for name, value in bounds.items()},
+        }
+        assert requests_mock.last_request.headers["TOKEN"] == self.mock_data_product.access_token
+        assert isinstance(response, allie.DataProductNotificationsResponse)
+        assert (response.total, response.unread_count) == (9, 3)
+        (notification,) = response.data
+        assert isinstance(notification, allie.DataProductNotification)
+        assert vars(notification) == {
+            **response_item,
+            "email_sent_at": datetime(2026, 11, 30, 9, 30, tzinfo=timezone.utc),
+            "ts_created": datetime(2026, 11, 30, 9, tzinfo=timezone.utc),
+            "ts_updated": datetime(2026, 11, 30, 9, 30, 0, 123000, tzinfo=timezone.utc),
+        }
+        assert notification.email_sent_at is not None and notification.email_sent_at.isoformat() == "2026-11-30T10:30:00+01:00"
+
+    def test_get_data_product_notifications_paginates_by_offset(self, requests_mock: Mocker) -> None:
+        """Advance by the returned item count and preserve filters and first-page counts.
+
+        Args:
+            requests_mock: Fixture intercepting requests to Alation.
+
+        Returns:
+            None. Checks both requests and the combined results.
+        """
+        first = build_notification("4459bebd-7f92-443d-b216-289148606301")
+        second = build_notification("87738a62-e0c6-4968-85f8-ee51a69bb4ca")
+        second["email_sent"] = False
+        second["email_sent_at"] = None
+        requests_mock.get(f"{NOTIFICATIONS_PATH}?visibility=consumer&read=False&limit=500", complete_qs=True, json={"data": [first], "total": 2, "unread_count": 2})
+        requests_mock.get(
+            f"{NOTIFICATIONS_PATH}?visibility=consumer&read=False&limit=500&offset=1", complete_qs=True, json={"data": [second], "total": 2, "unread_count": 1}
+        )
+
+        response = self.mock_data_product.get_data_product_notifications(
+            "finance:sales", query_params=allie.DataProductNotificationParams(visibility="consumer", read=False)
+        )
+
+        assert requests_mock.call_count == 2
+        assert [notification.id for notification in response.data] == [first["id"], second["id"]]
+        assert response.data[1].email_sent_at is None
+        assert (response.total, response.unread_count) == (2, 2)
+
+    def test_get_data_product_notifications_returns_empty_page(self, requests_mock: Mocker) -> None:
+        """Return an empty result with a nullable unread count and encode the product ID.
+
+        Args:
+            requests_mock: Fixture intercepting requests to Alation.
+
+        Returns:
+            None. Checks the escaped path and empty result.
+        """
+        requests_mock.get(NOTIFICATIONS_PATH.replace("finance:sales", "finance:sales%20%3F%23"), json={"data": [], "total": 0, "unread_count": None})
+
+        response = self.mock_data_product.get_data_product_notifications("finance:sales ?#")
+
+        assert requests_mock.call_count == 1
+        assert response == allie.DataProductNotificationsResponse(data=[], total=0, unread_count=None)
+
+    @pytest.mark.parametrize("status_code", [200, 403, 404, 422])
+    def test_get_data_product_notifications_propagates_page_errors(self, requests_mock: Mocker, status_code: int) -> None:
+        """Reject an incomplete result when a later page fails or is unexpectedly empty.
+
+        Args:
+            requests_mock: Fixture intercepting requests to Alation.
+            status_code: HTTP status for the second page.
+
+        Returns:
+            None. Checks that the SDK raises the applicable exception.
+        """
+        first = build_notification("4459bebd-7f92-443d-b216-289148606301")
+        requests_mock.get(f"{NOTIFICATIONS_PATH}?limit=500", complete_qs=True, json={"data": [first], "total": 2, "unread_count": None})
+        requests_mock.get(f"{NOTIFICATIONS_PATH}?limit=500&offset=1", complete_qs=True, status_code=status_code, json={"data": [], "total": 2, "unread_count": None})
+
+        if status_code == 200:
+            with pytest.raises(ValueError, match="empty page before reaching 'total'"):
+                self.mock_data_product.get_data_product_notifications("finance:sales")
+        else:
+            with pytest.raises(requests.HTTPError) as error:
+                self.mock_data_product.get_data_product_notifications("finance:sales")
+            assert error.value.response.status_code == status_code
+        assert requests_mock.call_count == 2
+
+    @pytest.mark.parametrize(
+        "body",
+        [
+            [],
+            {"data": [], "total": 0},
+            {"data": [{}], "total": 1, "unread_count": None},
+            {
+                "data": [{**build_notification("4459bebd-7f92-443d-b216-289148606301"), "ts_created": None}],
+                "total": 1,
+                "unread_count": None,
+            },
+        ],
+    )
+    def test_get_data_product_notifications_rejects_malformed_response(self, requests_mock: Mocker, body: object) -> None:
+        """Reject invalid envelopes and notification objects missing required fields.
+
+        Args:
+            requests_mock: Fixture intercepting requests to Alation.
+            body: Malformed response body.
+
+        Returns:
+            None. Checks that the successful HTTP response raises ValueError.
+        """
+        requests_mock.get(NOTIFICATIONS_PATH, json=body)
+
+        with pytest.raises(ValueError, match="Invalid data product notifications response"):
+            self.mock_data_product.get_data_product_notifications("finance:sales")
+
+    def test_get_data_product_notifications_validates_arguments(self, requests_mock: Mocker) -> None:
+        """Validate arguments before making the request.
+
+        Args:
+            requests_mock: Fixture intercepting requests to Alation.
+
+        Returns:
+            None. Checks the exceptions and absence of HTTP requests.
+        """
+        with pytest.raises(InvalidPostBody, match="product_id"):
+            self.mock_data_product.get_data_product_notifications(" ")
+        with pytest.raises(UnsupportedQueryParams, match="DataProductNotificationParams"):
+            self.mock_data_product.get_data_product_notifications("finance:sales", DataProductParams())  # type: ignore[arg-type]
+        with pytest.raises(ValueError, match="'limit'"):
+            self.mock_data_product.get_data_product_notifications("finance:sales", allie.DataProductNotificationParams(limit=501))
+        assert requests_mock.call_count == 0
+
+    @pytest.mark.parametrize("options", [{}, {"permanent": False}, {"permanent": True}])
+    def test_delete_data_product_notification_returns_success(self, requests_mock: Mocker, options: dict[str, bool]) -> None:
+        """Send a bodyless DELETE and map a 204 response to a successful job.
+
+        Args:
+            requests_mock: Fixture intercepting requests to Alation.
+            options: Explicit permanent flag or no flag to exercise the default.
+
+        Returns:
+            None. Checks the URL, request body, and job result.
+        """
+        path = NOTIFICATIONS_PATH.replace("finance:sales", "finance:sales%2Fsummary%3F")
+        query = "?permanent=true" if options.get("permanent") else ""
+        requests_mock.delete(f"{path}/{NOTIFICATION_ID}{query}", complete_qs=True, status_code=204)
+
+        job = self.mock_data_product.delete_data_product_notification("finance:sales/summary?", NOTIFICATION_ID, **options)
+
+        assert job == JobDetails(status="successful", msg="")
+        assert requests_mock.call_count == 1
+        assert requests_mock.last_request.body is None
+        assert urlsplit(requests_mock.last_request.url).query == query.removeprefix("?")
+
+    @pytest.mark.parametrize("notification_id", ["", "not-a-uuid", None, 42])
+    def test_delete_data_product_notification_rejects_invalid_uuid(self, requests_mock: Mocker, notification_id: str | int | None) -> None:
+        """Reject missing or invalid notification UUIDs before making a request.
+
+        Args:
+            requests_mock: Fixture intercepting requests to Alation.
+            notification_id: Invalid path argument supplied by the caller.
+
+        Returns:
+            None. Checks the validation error and that no request was made.
+        """
+        with pytest.raises(InvalidPostBody, match="'notification_id'"):
+            self.mock_data_product.delete_data_product_notification("finance:sales", notification_id)  # type: ignore[arg-type]
+        assert requests_mock.call_count == 0
+
+    def test_delete_data_product_notification_validates_product_and_permanent(self, requests_mock: Mocker) -> None:
+        """Reject a blank product ID and an incorrectly typed permanent flag.
+
+        Args:
+            requests_mock: Fixture intercepting requests to Alation.
+
+        Returns:
+            None. Checks validation errors and that no request was made.
+        """
+        with pytest.raises(InvalidPostBody, match="'product_id'"):
+            self.mock_data_product.delete_data_product_notification(" ", NOTIFICATION_ID)
+        with pytest.raises(ValueError, match="'permanent'"):
+            self.mock_data_product.delete_data_product_notification("finance:sales", NOTIFICATION_ID, permanent="false")  # type: ignore[arg-type]
+        assert requests_mock.call_count == 0
+
+    @pytest.mark.parametrize(
+        ("status_code", "response"),
+        [
+            (403, {"detail": "Forbidden"}),
+            (404, {"detail": "Notification not found"}),
+            (422, {"detail": [{"loc": ["query", "permanent"], "msg": "Invalid request", "type": "value_error"}]}),
+        ],
+    )
+    def test_delete_data_product_notification_propagates_http_errors(self, requests_mock: Mocker, status_code: int, response: dict[str, Any]) -> None:
+        """Propagate an unsuccessful deletion response with its HTTP status and body.
+
+        Args:
+            requests_mock: Fixture intercepting requests to Alation.
+            status_code: Error status returned by the endpoint.
+            response: Alation error response body.
+
+        Returns:
+            None. Checks that the original HTTP response is attached to the error.
+        """
+        requests_mock.delete(f"{NOTIFICATIONS_PATH}/{NOTIFICATION_ID}?permanent=true", complete_qs=True, status_code=status_code, json=response)
+
+        with pytest.raises(requests.HTTPError) as error:
+            self.mock_data_product.delete_data_product_notification("finance:sales", NOTIFICATION_ID, permanent=True)
+        assert error.value.response.status_code == status_code
+        assert error.value.response.json() == response
+
+    def test_get_data_product_notification_settings_returns_typed_settings(self, requests_mock: Mocker) -> None:
+        """Fetch settings with an encoded product ID and preserve boolean values.
+
+        Args:
+            requests_mock: Fixture intercepting requests to Alation.
+
+        Returns:
+            None. Checks the authenticated request and all four settings.
+        """
+        path = NOTIFICATION_SETTINGS_PATH.replace("finance:sales", "finance:sales%2Fsummary%3F")
+        payload = {
+            "auto_email_enabled": True,
+            "email_on_drift": False,
+            "email_on_version": True,
+            "email_on_status_change": False,
+        }
+        requests_mock.get(path, complete_qs=True, json=payload)
+
+        settings = self.mock_data_product.get_data_product_notification_settings("finance:sales/summary?")
+
+        assert requests_mock.call_count == 1
+        assert requests_mock.last_request.headers["TOKEN"] == "test-token"
+        assert settings == allie.DataProductNotificationSettings(**payload)
+
+    def test_get_data_product_notification_settings_rejects_blank_id(self, requests_mock: Mocker) -> None:
+        """Reject a blank product ID before sending a request.
+
+        Args:
+            requests_mock: Fixture intercepting requests to Alation.
+
+        Returns:
+            None. Checks the exception and absence of HTTP requests.
+        """
+        with pytest.raises(InvalidPostBody, match="product_id"):
+            self.mock_data_product.get_data_product_notification_settings(" ")
+        assert requests_mock.call_count == 0
+
+    @pytest.mark.parametrize("status_code", [403, 404])
+    def test_get_data_product_notification_settings_propagates_http_errors(self, requests_mock: Mocker, status_code: int) -> None:
+        """Surface authorization or missing-product errors from Alation.
+
+        Args:
+            requests_mock: Fixture intercepting requests to Alation.
+            status_code: Error status returned by the endpoint.
+
+        Returns:
+            None. Checks that HTTPError retains the original response status.
+        """
+        requests_mock.get(NOTIFICATION_SETTINGS_PATH, status_code=status_code, json={"detail": "Settings unavailable"})
+
+        with pytest.raises(requests.HTTPError) as error:
+            self.mock_data_product.get_data_product_notification_settings("finance:sales")
+        assert error.value.response.status_code == status_code
+
+    @pytest.mark.parametrize("response", [[], {"auto_email_enabled": False}])
+    def test_get_data_product_notification_settings_rejects_malformed_response(self, requests_mock: Mocker, response: object) -> None:
+        """Reject non-object and incomplete notification settings responses.
+
+        Args:
+            requests_mock: Fixture intercepting requests to Alation.
+            response: Malformed response returned with status 200.
+
+        Returns:
+            None. Checks that the response raises ValueError.
+        """
+        requests_mock.get(NOTIFICATION_SETTINGS_PATH, json=response)
+
+        with pytest.raises(ValueError, match="Invalid data product notification settings response"):
+            self.mock_data_product.get_data_product_notification_settings("finance:sales")
+
+    @pytest.mark.parametrize("payload", [{"email_on_drift": False, "email_on_version": True}, {}])
+    def test_update_data_product_notification_settings_returns_typed_result(self, requests_mock: Mocker, payload: dict[str, bool]) -> None:
+        """Patch selected settings and return all settings in the job result.
+
+        Args:
+            requests_mock: Fixture intercepting requests to Alation.
+            payload: Selected notification settings, which can be empty.
+
+        Returns:
+            None. Checks the encoded path, partial JSON body, and typed job result.
+        """
+        path = NOTIFICATION_SETTINGS_PATH.replace("finance:sales", "finance:sales%2Fsummary%3F")
+        response = {"auto_email_enabled": True, "email_on_drift": True, "email_on_version": False, "email_on_status_change": False, **payload}
+        requests_mock.patch(path, complete_qs=True, json=response)
+
+        job = self.mock_data_product.update_data_product_notification_settings(
+            product_id="finance:sales/summary?",
+            settings=allie.DataProductNotificationSettingsUpdate(**payload),
+        )
+
+        request = requests_mock.last_request
+        assert requests_mock.call_count == 1
+        assert urlsplit(request.url).path == path
+        assert request.headers["TOKEN"] == "test-token"
+        assert request.headers["Content-Type"].partition(";")[0] == "application/json"
+        assert request.json() == payload
+        assert isinstance(job, JobDetails)
+        assert job.status == "successful"
+        assert job.result == allie.DataProductNotificationSettings(**response)
+
+    def test_update_data_product_notification_settings_validates_arguments(self, requests_mock: Mocker) -> None:
+        """Reject invalid identifiers and settings before issuing the PATCH request.
+
+        Args:
+            requests_mock: Fixture intercepting requests to Alation.
+
+        Returns:
+            None. Checks exception types and the absence of HTTP requests.
+        """
+        settings = allie.DataProductNotificationSettingsUpdate(email_on_version=True)
+        with pytest.raises(InvalidPostBody, match="'product_id'"):
+            self.mock_data_product.update_data_product_notification_settings(" ", settings)
+        with pytest.raises(UnsupportedPostBody, match="DataProductNotificationSettingsUpdate"):
+            self.mock_data_product.update_data_product_notification_settings("finance:sales", None)  # type: ignore[arg-type]
+        settings.email_on_version = "true"  # type: ignore[assignment]
+        with pytest.raises(InvalidPostBody, match="'email_on_version'"):
+            self.mock_data_product.update_data_product_notification_settings("finance:sales", settings)
+        assert requests_mock.call_count == 0
+
+    @pytest.mark.parametrize(
+        ("status_code", "response"),
+        [
+            (403, {"detail": "Forbidden"}),
+            (404, {"detail": "Product not found"}),
+            (422, {"detail": [{"loc": ["body", "email_on_version"], "msg": "Invalid value", "type": "value_error"}]}),
+        ],
+    )
+    def test_update_data_product_notification_settings_propagates_http_errors(
+        self, requests_mock: Mocker, status_code: int, response: dict[str, Any]
+    ) -> None:
+        """Surface update errors with their original HTTP responses.
+
+        Args:
+            requests_mock: Fixture intercepting requests to Alation.
+            status_code: Error status returned by the endpoint.
+            response: Alation error response body.
+
+        Returns:
+            None. Checks that HTTPError preserves the status and body.
+        """
+        requests_mock.patch(NOTIFICATION_SETTINGS_PATH, status_code=status_code, json=response)
+
+        with pytest.raises(requests.HTTPError) as error:
+            self.mock_data_product.update_data_product_notification_settings(
+                "finance:sales", allie.DataProductNotificationSettingsUpdate(email_on_version=True)
+            )
+        assert error.value.response.status_code == status_code
+        assert error.value.response.json() == response
+
+    @pytest.mark.parametrize(
+        "response",
+        [
+            [],
+            {"auto_email_enabled": False},
+            {"auto_email_enabled": True, "email_on_drift": "false", "email_on_version": True, "email_on_status_change": False},
+        ],
+    )
+    def test_update_data_product_notification_settings_rejects_malformed_response(self, requests_mock: Mocker, response: object) -> None:
+        """Reject non-object, incomplete, and non-boolean settings responses.
+
+        Args:
+            requests_mock: Fixture intercepting requests to Alation.
+            response: Malformed response returned with status 200.
+
+        Returns:
+            None. Checks that the response raises ValueError.
+        """
+        requests_mock.patch(NOTIFICATION_SETTINGS_PATH, json=response)
+
+        with pytest.raises(ValueError, match="Invalid data product notification settings response"):
+            self.mock_data_product.update_data_product_notification_settings(
+                "finance:sales", allie.DataProductNotificationSettingsUpdate(email_on_version=True)
+            )
+    @pytest.mark.parametrize(
+        ("product_id", "encoded_product_id", "message"),
+        [
+            ("finance:sales", "finance:sales", "Data product bookmarked."),
+            ("sales?region#uk", "sales%3Fregion%23uk", "Data product already bookmarked."),
+        ],
+    )
+    def test_bookmark_data_product(self, requests_mock: Mocker, product_id: str, encoded_product_id: str, message: str) -> None:
+        """Send an authenticated, bodyless POST and preserve Alation's confirmation.
+
+        Args:
+            requests_mock: Fixture intercepting HTTP requests.
+            product_id: External identifier passed to the SDK.
+            encoded_product_id: Identifier as it should appear in the request path.
+            message: Confirmation for a new or existing bookmark.
+
+        Returns:
+            None.
+        """
+        url = f"https://test.com/dps/integration/data-products/v1/data-product/{encoded_product_id}/bookmark/"
+        response = {"message": message}
+        requests_mock.post(url, json=response)
+
+        job = self.mock_data_product.bookmark_data_product(product_id=product_id)
+
+        assert isinstance(job, JobDetails)
+        assert job.status == "successful"
+        assert job.result == response
+        assert requests_mock.call_count == 1
+        request = requests_mock.last_request
+        assert request.url == url
+        assert request.qs == {}
+        assert request.body is None
+        assert request.headers["Token"] == "test-token"
+
+    @pytest.mark.parametrize("product_id", [None, "", " ", ".", "..", 42])
+    def test_bookmark_data_product_rejects_invalid_id(self, requests_mock: Mocker, product_id: object) -> None:
+        """Reject invalid identifiers before calling Alation.
+
+        Args:
+            requests_mock: Fixture intercepting HTTP requests.
+            product_id: Invalid external identifier.
+
+        Returns:
+            None.
+        """
+        with pytest.raises(InvalidPostBody, match="product_id"):
+            self.mock_data_product.bookmark_data_product(product_id=product_id)  # type: ignore[arg-type]
+
+        assert requests_mock.call_count == 0
+
+    @pytest.mark.parametrize("response", [None, [], {}, {"message": 42}])
+    def test_bookmark_data_product_rejects_invalid_response(self, requests_mock: Mocker, response: object) -> None:
+        """Reject successful responses that lack the documented message.
+
+        Args:
+            requests_mock: Fixture intercepting HTTP requests.
+            response: Malformed response body.
+
+        Returns:
+            None.
+        """
+        requests_mock.post("/dps/integration/data-products/v1/data-product/finance:sales/bookmark/", json=response)
+
+        with pytest.raises(ValueError, match="Invalid bookmark data product response"):
+            self.mock_data_product.bookmark_data_product(product_id="finance:sales")
+
+    @pytest.mark.parametrize("status_code", [401, 403, 404, 422, 429, 500])
+    def test_bookmark_data_product_propagates_http_errors(self, requests_mock: Mocker, status_code: int) -> None:
+        """Preserve the HTTP status and response details when bookmarking fails.
+
+        Args:
+            requests_mock: Fixture intercepting HTTP requests.
+            status_code: Error status returned by Alation.
+
+        Returns:
+            None.
+        """
+        response = {"detail": "Bookmark request failed."}
+        requests_mock.post("/dps/integration/data-products/v1/data-product/finance:sales/bookmark/", status_code=status_code, json=response)
+
+        with pytest.raises(requests.HTTPError) as error:
+            self.mock_data_product.bookmark_data_product(product_id="finance:sales")
+
+        assert error.value.response.status_code == status_code
+        assert error.value.response.json() == response
+        assert requests_mock.call_count == 1
+
     @pytest.mark.parametrize("bound", [{"limit": 1}, {"offset": 0}])
     def test_get_bookmarked_data_products_returns_one_page(self, requests_mock: Mocker, bound: dict[str, int]) -> None:
         """Keep page links when a bound is set and send all explicit parameters.
@@ -589,6 +1463,357 @@ class TestDataProductMethods:
         """
         with pytest.raises(UnsupportedQueryParams, match="BookmarkedDataProductParams"):
             self.mock_data_product.get_bookmarked_data_products(DataProductParams(limit=1))
+
+        assert requests_mock.call_count == 0
+
+    @pytest.mark.parametrize("product_id, path_id", [("finance:sales", "finance:sales"), ("finance:sales#daily", "finance:sales%23daily")])
+    def test_unbookmark_data_product(self, requests_mock: Mocker, product_id: str, path_id: str) -> None:
+        """Send an authenticated DELETE and preserve the API acknowledgement.
+
+        Args:
+            requests_mock: Fixture intercepting requests to Alation.
+            product_id: External product identifier passed to the method.
+            path_id: Expected URL representation of the product identifier.
+
+        Returns:
+            None. Checks the wire request and returned job.
+        """
+        response = {"message": "Bookmark removed successfully."}
+        endpoint = f"https://test.com/dps/integration/data-products/v1/data-product/{path_id}/bookmark/"
+        request_matcher = requests_mock.delete(endpoint, json=response, status_code=200, complete_qs=True)
+
+        job = self.mock_data_product.unbookmark_data_product(product_id=product_id)
+
+        assert job == JobDetails(status="successful", msg=response["message"], result=response)
+        assert request_matcher.call_count == 1
+        assert request_matcher.last_request.headers["TOKEN"] == "test-token"
+        assert request_matcher.last_request.body is None
+
+    @pytest.mark.parametrize("product_id", [None, ""])
+    def test_unbookmark_data_product_requires_id(self, requests_mock: Mocker, product_id: str | None) -> None:
+        """Reject a missing product ID before sending a request.
+
+        Args:
+            requests_mock: Fixture intercepting requests to Alation.
+            product_id: Missing identifier to validate.
+
+        Returns:
+            None. Checks the validation error and request count.
+        """
+        with pytest.raises(InvalidPostBody, match="'product_id' must be provided"):
+            self.mock_data_product.unbookmark_data_product(product_id=product_id)
+
+        assert requests_mock.call_count == 0
+
+    @pytest.mark.parametrize("status_code", [401, 403, 404, 429, 500])
+    def test_unbookmark_data_product_propagates_http_error(self, requests_mock: Mocker, status_code: int) -> None:
+        """Propagate failures from the bookmark removal endpoint.
+
+        Args:
+            requests_mock: Fixture intercepting requests to Alation.
+            status_code: Simulated HTTP error status from the endpoint.
+
+        Returns:
+            None. Checks the status on the propagated error.
+        """
+        requests_mock.delete(
+            "https://test.com/dps/integration/data-products/v1/data-product/finance:sales/bookmark/",
+            status_code=status_code,
+            json={"detail": "Bookmark removal failed."},
+        )
+
+        with pytest.raises(requests.HTTPError) as error:
+            self.mock_data_product.unbookmark_data_product(product_id="finance:sales")
+
+        assert error.value.response.status_code == status_code
+
+    @pytest.mark.parametrize("response_body", [[], {}, {"message": None}])
+    def test_unbookmark_data_product_requires_message(self, requests_mock: Mocker, response_body: object) -> None:
+        """Reject a successful HTTP response without a string confirmation.
+
+        Args:
+            requests_mock: Fixture intercepting requests to Alation.
+            response_body: Response body with a missing or invalid message.
+
+        Returns:
+            None. Checks the validation error for the response body.
+        """
+        requests_mock.delete(
+            "https://test.com/dps/integration/data-products/v1/data-product/finance:sales/bookmark/",
+            json=response_body,
+        )
+
+        with pytest.raises(ValueError, match="Expected a string 'message'"):
+            self.mock_data_product.unbookmark_data_product(product_id="finance:sales")
+    def test_get_data_product_active_drafts_with_marketplace(self, requests_mock: Mocker) -> None:
+        """Send the marketplace scope and preserve the API's candidate order.
+
+        Args:
+            requests_mock: Fixture intercepting requests to Alation.
+
+        Returns:
+            None. Checks the encoded request, authentication, and resolved candidates.
+        """
+        encoded_path = ACTIVE_DRAFTS_PATH.replace("last-quarter-sales", "finance%3Alast-quarter-sales")
+        version_ids = ["10.0.0", "2.0.0", "nightly"]
+        requests_mock.get(
+            f"https://test.com{encoded_path}",
+            json={
+                "marketplace_id": "finance:research & development",
+                "resolved_version_id": "10.0.0",
+                "candidates": [
+                    {
+                        "version_id": version_id,
+                        "name": "Last Quarter Sales",
+                        "status": 0,
+                        "ts_created": "2026-11-30T10:00:00Z",
+                        "ts_updated": "2026-11-30T10:00:00Z",
+                        "is_peer_minted": False,
+                        "marketplace_associations": [],
+                    }
+                    for version_id in version_ids
+                ],
+            },
+        )
+
+        response = self.mock_data_product.get_data_product_active_drafts(
+            product_id="finance:last-quarter-sales",
+            marketplace_id="finance:research & development",
+        )
+
+        assert isinstance(response, allie.DataProductActiveDraftsResponse)
+        assert response.marketplace_id == "finance:research & development"
+        assert response.resolved_version_id == "10.0.0"
+        assert [candidate.version_id for candidate in response.candidates] == version_ids
+        assert requests_mock.call_count == 1
+        request = requests_mock.last_request
+        assert request.headers["TOKEN"] == "test-token"
+        assert parse_qs(urlsplit(request.url).query) == {"marketplace_id": ["finance:research & development"]}
+
+    def test_get_data_product_active_drafts_without_marketplace(self, requests_mock: Mocker) -> None:
+        """Let Alation pick the marketplace and keep its empty resolution.
+
+        Args:
+            requests_mock: Fixture intercepting requests to Alation.
+
+        Returns:
+            None. Checks the default request and the empty typed response.
+        """
+        requests_mock.get(
+            f"https://test.com{ACTIVE_DRAFTS_PATH}",
+            json={"marketplace_id": "finance:public", "resolved_version_id": None, "candidates": []},
+        )
+
+        response = self.mock_data_product.get_data_product_active_drafts(product_id="last-quarter-sales")
+
+        assert response == allie.DataProductActiveDraftsResponse(marketplace_id="finance:public", resolved_version_id=None, candidates=[])
+        assert requests_mock.call_count == 1
+        assert requests_mock.last_request.url == f"https://test.com{ACTIVE_DRAFTS_PATH}"
+
+    @pytest.mark.parametrize("status_code", [403, 404, 422])
+    def test_get_data_product_active_drafts_propagates_http_errors(self, requests_mock: Mocker, status_code: int) -> None:
+        """Keep Alation's HTTP error and response available to callers.
+
+        Args:
+            requests_mock: Fixture intercepting requests to Alation.
+            status_code: Error status returned by the active-drafts endpoint.
+
+        Returns:
+            None. Checks the HTTP error carries the original status and body.
+        """
+        error_body = {"detail": "Active-draft resolution failed."}
+        requests_mock.get(f"https://test.com{ACTIVE_DRAFTS_PATH}", status_code=status_code, json=error_body)
+
+        with pytest.raises(requests.HTTPError) as error:
+            self.mock_data_product.get_data_product_active_drafts(product_id="last-quarter-sales")
+
+        assert error.value.response is not None
+        assert error.value.response.status_code == status_code
+        assert error.value.response.json() == error_body
+
+    @pytest.mark.parametrize("response_body", [[], {}, {"marketplace_id": "finance:public", "resolved_version_id": None, "candidates": [None]}])
+    def test_get_data_product_active_drafts_rejects_invalid_response(self, requests_mock: Mocker, response_body: object) -> None:
+        """Report malformed draft resolution responses as ValueError.
+
+        Args:
+            requests_mock: Fixture intercepting requests to Alation.
+            response_body: Malformed JSON returned by the endpoint.
+
+        Returns:
+            None. Checks that the exception identifies the active-drafts response.
+        """
+        matcher = requests_mock.get(f"https://test.com{ACTIVE_DRAFTS_PATH}", json=response_body)
+
+        with pytest.raises(ValueError, match="Invalid active-drafts response"):
+            self.mock_data_product.get_data_product_active_drafts(product_id="last-quarter-sales")
+
+        assert matcher.called_once
+
+    @pytest.mark.parametrize("product_id", ["", " ", "..", None, 123])
+    def test_get_data_product_active_drafts_rejects_invalid_product_id(self, requests_mock: Mocker, product_id: object) -> None:
+        """Check that invalid identifiers fail before a request is made.
+
+        Args:
+            requests_mock: Fixture intercepting requests to Alation.
+            product_id: Invalid product identifier supplied by the caller.
+
+        Returns:
+            None. Checks the validation error and absence of HTTP requests.
+        """
+        with pytest.raises(InvalidPostBody, match="product_id"):
+            self.mock_data_product.get_data_product_active_drafts(product_id=cast(str, product_id))
+
+        assert requests_mock.call_count == 0
+
+    def test_get_data_product_active_drafts_rejects_invalid_marketplace_id(self, requests_mock: Mocker) -> None:
+        """Check that an invalid marketplace identifier type fails locally.
+
+        Args:
+            requests_mock: Fixture intercepting requests to Alation.
+
+        Returns:
+            None. Checks the validation error and absence of HTTP requests.
+        """
+        with pytest.raises(ValueError, match="marketplace_id"):
+            self.mock_data_product.get_data_product_active_drafts(product_id="last-quarter-sales", marketplace_id=cast(str, 123))
+
+        assert requests_mock.call_count == 0
+
+    @pytest.mark.parametrize("bounds", [{"limit": 1}, {"offset": 0}, {"limit": 1, "offset": 0}])
+    def test_get_related_feeds_returns_one_page(self, requests_mock: Mocker, bounds: dict[str, int]) -> None:
+        """Use the encoded external ID and send explicit pagination bounds.
+
+        Args:
+            requests_mock: Fixture intercepting requests to Alation.
+            bounds: Explicit feed page bounds to serialize.
+
+        Returns:
+            None. Checks the route, query, and typed response.
+        """
+        requests_mock.get(
+            f"https://test.com{RELATED_FEEDS_PATH}",
+            json={"count": 2, "next": "?offset=1", "previous": None, "results": [{"id": "feed-uuid", "external_feed_id": "sales-feed"}]},
+        )
+
+        feeds = self.mock_data_product.get_related_feeds(RELATED_FEEDS_PRODUCT_ID, query_params=allie.DataProductRelatedFeedsParams(**bounds))
+
+        assert feeds == allie.DataProductRelatedFeedsResponse(
+            count=2, next="?offset=1", previous=None, results=[allie.DataProductRelatedFeed(id="feed-uuid", external_feed_id="sales-feed")]
+        )
+        assert requests_mock.call_count == 1
+        assert requests_mock.last_request.qs == {name: [str(value)] for name, value in bounds.items()}
+
+    @pytest.mark.parametrize("next_link", [None, "?limit=1&offset=1", f"https://test.com{RELATED_FEEDS_PATH}?limit=1&offset=1"])
+    def test_get_related_feeds_fetches_all_pages(self, requests_mock: Mocker, next_link: str | None) -> None:
+        """Follow page links or advance the offset when the API omits a link.
+
+        Args:
+            requests_mock: Fixture intercepting requests to Alation.
+            next_link: Page link to return for the first response, if any.
+
+        Returns:
+            None. Checks that all feeds are returned in server order.
+        """
+        requests_mock.get(
+            f"https://test.com{RELATED_FEEDS_PATH}",
+            [
+                {"json": {"count": 2, "next": next_link, "previous": None, "results": [{"id": "first-id", "external_feed_id": "first"}]}},
+                {"json": {"count": 2, "next": None, "previous": "?offset=0", "results": [{"id": "second-id", "external_feed_id": "second"}]}},
+            ],
+        )
+
+        feeds = self.mock_data_product.get_related_feeds(RELATED_FEEDS_PRODUCT_ID, query_params=allie.DataProductRelatedFeedsParams())
+
+        assert feeds.count == 2
+        assert feeds.next is None
+        assert feeds.previous is None
+        assert [feed.external_feed_id for feed in feeds.results] == ["first", "second"]
+        assert [request.qs for request in requests_mock.request_history] == [{}, parse_qs(urlsplit(next_link or "?offset=1").query)]
+
+    def test_get_related_feeds_returns_empty_page(self, requests_mock: Mocker) -> None:
+        """Return a typed empty response when no linked feeds are visible.
+
+        Args:
+            requests_mock: Fixture intercepting requests to Alation.
+
+        Returns:
+            None. Checks the empty page.
+        """
+        requests_mock.get(f"https://test.com{RELATED_FEEDS_PATH}", json={"count": 0, "next": None, "previous": None, "results": []})
+
+        assert self.mock_data_product.get_related_feeds(RELATED_FEEDS_PRODUCT_ID) == allie.DataProductRelatedFeedsResponse(
+            count=0, next=None, previous=None, results=[]
+        )
+
+    @pytest.mark.parametrize(
+        "response_body",
+        [[], {}, {"count": 1, "next": None, "previous": None, "results": [None]}, {"count": 1, "next": None, "previous": None, "results": []}],
+    )
+    def test_get_related_feeds_rejects_malformed_response(self, requests_mock: Mocker, response_body: object) -> None:
+        """Raise a contextual error for an invalid feed response.
+
+        Args:
+            requests_mock: Fixture intercepting requests to Alation.
+            response_body: Malformed response to return from Alation.
+
+        Returns:
+            None. Checks that the response raises ValueError.
+        """
+        requests_mock.get(f"https://test.com{RELATED_FEEDS_PATH}", json=response_body)
+
+        with pytest.raises(ValueError, match="Invalid related feeds response"):
+            self.mock_data_product.get_related_feeds(RELATED_FEEDS_PRODUCT_ID)
+
+    def test_get_related_feeds_rejects_off_endpoint_next_link(self, requests_mock: Mocker) -> None:
+        """Reject a page link that changes the requested product.
+
+        Args:
+            requests_mock: Fixture intercepting requests to Alation.
+
+        Returns:
+            None. Checks that the link is rejected before a second request is sent.
+        """
+        requests_mock.get(
+            f"https://test.com{RELATED_FEEDS_PATH}",
+            json={"count": 2, "next": RELATED_FEEDS_PATH.replace("finance:sales%23quarter", "another-product") + "?offset=1", "previous": None, "results": []},
+        )
+
+        with pytest.raises(ValueError, match="invalid or repeated next page link"):
+            self.mock_data_product.get_related_feeds(RELATED_FEEDS_PRODUCT_ID)
+
+        assert requests_mock.call_count == 1
+
+    def test_get_related_feeds_propagates_not_found(self, requests_mock: Mocker) -> None:
+        """Propagate the HTTP error for an unknown product.
+
+        Args:
+            requests_mock: Fixture intercepting requests to Alation.
+
+        Returns:
+            None. Checks the reported status code.
+        """
+        requests_mock.get(f"https://test.com{RELATED_FEEDS_PATH}", status_code=404, json={"detail": "Data product not found"})
+
+        with pytest.raises(requests.HTTPError) as error:
+            self.mock_data_product.get_related_feeds(RELATED_FEEDS_PRODUCT_ID)
+
+        assert error.value.response.status_code == 404
+
+    def test_get_related_feeds_rejects_invalid_inputs(self, requests_mock: Mocker) -> None:
+        """Reject missing identifiers, the wrong parameter model, and invalid limits locally.
+
+        Args:
+            requests_mock: Fixture intercepting requests to Alation.
+
+        Returns:
+            None. Checks that argument validation makes no requests.
+        """
+        with pytest.raises(ValueError, match="external_product_id"):
+            self.mock_data_product.get_related_feeds(" ")
+        with pytest.raises(UnsupportedQueryParams, match="DataProductRelatedFeedsParams"):
+            self.mock_data_product.get_related_feeds(RELATED_FEEDS_PRODUCT_ID, query_params=DataProductParams(limit=1))
+        with pytest.raises(ValueError, match="limit"):
+            self.mock_data_product.get_related_feeds(RELATED_FEEDS_PRODUCT_ID, query_params=allie.DataProductRelatedFeedsParams(limit=201))
 
         assert requests_mock.call_count == 0
 
@@ -1787,6 +3012,98 @@ product:
             )
 
         assert error.value.response.status_code == 403
+
+    @pytest.mark.parametrize(
+        ("version_id", "path", "peer_created"),
+        [("1.0.0", DRIFT_CHECK_PATH, True), ("1.0.0+metadata", DRIFT_CHECK_PATH.replace("1.0.0", "1.0.0%2Bmetadata"), False)],
+    )
+    def test_trigger_drift_check(self, requests_mock: Mocker, version_id: str, path: str, peer_created: bool) -> None:
+        """Send a bodyless POST and map both possible drift check outcomes.
+
+        Args:
+            requests_mock: Fixture intercepting HTTP requests.
+            version_id: External version identifier to check.
+            path: Expected path with the version identifier encoded.
+            peer_created: Boolean returned by Alation.
+
+        Returns:
+            None. Assertions verify the request and typed result.
+        """
+        url = f"https://test.com{path}"
+        request = requests_mock.post(url, json={"peer_created": peer_created})
+
+        job = self.mock_data_product.trigger_drift_check(product_id="finance:last_quarter_sales", version_id=version_id)
+
+        assert isinstance(job, JobDetails)
+        assert job.status == "successful"
+        assert isinstance(job.result, allie.DataProductDriftCheckResponse)
+        assert job.result.peer_created is peer_created
+        assert request.call_count == 1
+        assert request.last_request.url == url
+        assert request.last_request.headers["TOKEN"] == "test-token"
+        assert request.last_request.body is None
+
+    @pytest.mark.parametrize(
+        ("product_id", "version_id", "missing_field"),
+        [(None, "1.0.0", "product_id"), ("", "1.0.0", "product_id"), ("sales", None, "version_id"), ("sales", "", "version_id")],
+    )
+    def test_trigger_drift_check_requires_identifiers(
+        self, requests_mock: Mocker, product_id: str | None, version_id: str | None, missing_field: str
+    ) -> None:
+        """Reject missing external identifiers before sending the POST.
+
+        Args:
+            requests_mock: Fixture intercepting HTTP requests.
+            product_id: External product identifier or a missing value.
+            version_id: External version identifier or a missing value.
+            missing_field: Identifier expected in the validation error.
+
+        Returns:
+            None. Assertions verify the validation error and absence of HTTP requests.
+        """
+        with pytest.raises(InvalidPostBody, match=f"'{missing_field}' must be provided"):
+            self.mock_data_product.trigger_drift_check(product_id, version_id)
+
+        assert not requests_mock.called
+
+    @pytest.mark.parametrize(
+        ("status_code", "detail"),
+        [(403, "Update permission required"), (404, "Version not found"), (422, "The version is archived")],
+    )
+    def test_trigger_drift_check_propagates_http_errors(self, requests_mock: Mocker, status_code: int, detail: str) -> None:
+        """Preserve the HTTP status and details when Alation rejects the check.
+
+        Args:
+            requests_mock: Fixture intercepting HTTP requests.
+            status_code: Failed API response status.
+            detail: Error message sent by Alation.
+
+        Returns:
+            None. Assertions verify the original response is available on the error.
+        """
+        requests_mock.post(DRIFT_CHECK_PATH, json={"detail": detail}, status_code=status_code)
+
+        with pytest.raises(requests.HTTPError) as error:
+            self.mock_data_product.trigger_drift_check("finance:last_quarter_sales", "1.0.0")
+
+        assert error.value.response.status_code == status_code
+        assert error.value.response.json() == {"detail": detail}
+
+    @pytest.mark.parametrize("response", [[], {}, {"peer_created": "false"}, {"peer_created": 0}, {"peer_created": None}])
+    def test_trigger_drift_check_rejects_invalid_outcome(self, requests_mock: Mocker, response: object) -> None:
+        """Reject a success response with a missing or invalid drift outcome.
+
+        Args:
+            requests_mock: Fixture intercepting HTTP requests.
+            response: Malformed JSON response body.
+
+        Returns:
+            None. An assertion verifies the malformed response raises ValueError.
+        """
+        requests_mock.post(DRIFT_CHECK_PATH, json=response)
+
+        with pytest.raises(ValueError, match="boolean 'peer_created'"):
+            self.mock_data_product.trigger_drift_check("finance:last_quarter_sales", "1.0.0")
 
     def test_get_and_delete_marketplace(self, requests_mock: Mocker) -> None:
         """Verify marketplace listing and deletion.
