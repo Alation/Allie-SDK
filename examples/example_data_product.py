@@ -1,12 +1,14 @@
 """Examples for every public method in the Data Products API.
 
-Configure ``config.ini`` before running this file from the examples directory:
+Configure the ``config.ini`` file beside this script before running it:
 
 - ``[api]``: ALATION_BASE_URL and either refresh-token or OAuth credentials.
 - ``[data_product]``: schema and example item types, product/version/marketplace IDs, JSON spec definitions,
   update values, search text, pagination, bookmark, review and workflow filters,
   marketplace listing filters, approval request ID and comment, and permission subject.
 - ``[data_product_examples]``: switches selecting the examples to run.
+
+HTTPS requests use the operating system's trusted certificates through Truststore.
 
 All switches in config.sample.ini are disabled initially. Enable create switches
 for new objects, or supply existing IDs for individual get/update examples.
@@ -22,7 +24,12 @@ import logging
 import sys
 from pathlib import Path
 
-import allie_sdk as allie
+import truststore
+
+# Configure TLS before the SDK imports Requests.
+truststore.inject_into_ssl()
+
+import allie_sdk as allie  # noqa: E402
 
 
 def approve_workflow(alation: allie.Alation, workflow_request_id: str, comment: str) -> bool:
@@ -79,13 +86,17 @@ logging.basicConfig(
     stream=sys.stdout,
     format="%(asctime)s - %(levelname)s - %(message)s",
 )
+logging.debug("Using the operating system trust store for HTTPS requests.")
 
 # ================================
 # Source Global Config
 # ================================
 
+config_path = Path(__file__).resolve().with_name("config.ini")
 config = configparser.ConfigParser(interpolation=None)
-config.read("config.ini")
+logging.debug(f"Loading configuration from {config_path}.")
+with config_path.open(encoding="utf-8") as config_file:
+    config.read_file(config_file)
 
 ALATION_USER_ID = config.get(section="api", option="ALATION_USER_ID", fallback=None)
 ALATION_BASE_URL = config.get(section="api", option="ALATION_BASE_URL")
@@ -131,6 +142,8 @@ else:
 # FETCH ITEM TYPE SCHEMA
 # ================================
 
+# Get the Alation data product, marketplace or template specification/schema
+
 if example_switches.getboolean("FETCH_SPEC", fallback=False):
     item_type = data_product_settings.get("SPEC_ITEM_TYPE", fallback="product")
     schema_yaml = alation.data_product.get_spec(item_type=item_type)
@@ -139,6 +152,8 @@ if example_switches.getboolean("FETCH_SPEC", fallback=False):
 # ================================
 # DOWNLOAD ITEM TYPE SCHEMA
 # ================================
+
+# Download the Alation data product, marketplace or template specification/schema
 
 if example_switches.getboolean("DOWNLOAD_SPEC", fallback=False):
     item_type = data_product_settings.get("SPEC_ITEM_TYPE", fallback="product")
@@ -150,6 +165,8 @@ if example_switches.getboolean("DOWNLOAD_SPEC", fallback=False):
 # ================================
 # FETCH ITEM TYPE EXAMPLE
 # ================================
+
+# Get the Alation data product or marketplace example
 
 if example_switches.getboolean("FETCH_EXAMPLE", fallback=False):
     example_item_type = data_product_settings.get("EXAMPLE_ITEM_TYPE", fallback="product")
@@ -195,6 +212,9 @@ if example_switches.getboolean("CREATE_DATA_MARKETPLACE"):
 if example_switches.getboolean("CREATE_DATA_PRODUCT"):
     created_data_product = alation.data_product.create_data_product(data_product_spec=data_product_spec)
     logging.info(f"Create data product result: {created_data_product}")
+
+
+# TODO: Extract the data product ID so we can use it downstream
 
 # ================================
 # ADD A SOURCE TO A DATA PRODUCT
