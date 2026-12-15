@@ -109,7 +109,7 @@ Use `DataMarketplaceSpec` when creating or updating a marketplace.
 | `JobDetails` | Operation status returned by version status updates, marketplace creation and updates, publication, workflow approval, deletion, and permission methods. Version status updates store a `DataProduct` in `result`; marketplace updates store a `DataMarketplace`; workflow approval stores a `DataProductWorkflowRequest`. Marketplace creation stores the API's success message in `msg`. |
 | `DataProductMarketplaceAssociation` | Marketplace association entry attached to a `DataProduct`. |
 | `DataProductVersion` | Updated version returned in `JobDetails.result` by `partial_update_data_product`. Includes display settings and release notes. |
-| `DataProductVersionSummary` | Version summary returned when `group_by_product=True`. |
+| `DataProductVersionSummary` | Version summary returned by active-draft resolution or when `group_by_product=True`. |
 
 ### Helper Models
 
@@ -237,9 +237,10 @@ print(data_product_json["product"]["productId"])
 
 #### Partially update the latest version
 
-Pass the external product ID and the settings you want to send. The SDK omits
+Pass the external product ID and at least one field to update. The SDK omits
 unspecified fields and preserves `False`, empty strings, and explicit `None`
-values. `None` is sent as JSON `null`.
+values. `None` is sent as JSON `null`. An empty update raises `InvalidPostBody`
+before sending a request.
 
 | Fields | Scope |
 |------|------|
@@ -1150,7 +1151,7 @@ existing product and its archived or cancelled version.
 
 Enable `LIST_WORKFLOW_REQUESTS` in `[data_product_examples]` of `examples/config.ini`
 and configure the `WORKFLOW_*` filters in `[data_product]`. Defaults and available
-switches are listed in `examples/config.ini.sample`.
+switches are listed in `examples/config.sample.ini`.
 
 Enable `APPROVE_WORKFLOW_REQUEST` and set `WORKFLOW_REQUEST_ID` in `[data_product]`
 to run the approval example. Set `WORKFLOW_APPROVAL_COMMENT` to attach a comment,

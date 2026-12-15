@@ -5,6 +5,7 @@ Configure ``config.ini`` before running this file from the examples directory:
 - ``[api]``: ALATION_BASE_URL and either refresh-token or OAuth credentials.
 - ``[data_product]``: schema and example item types, product/version/marketplace IDs, JSON spec definitions,
   update values, search text, pagination, bookmark, review and workflow filters,
+  notification ID, content, creation options, list filters, and email settings,
   marketplace listing filters, approval request ID and comment, and permission subject.
 - ``[data_product_examples]``: switches selecting the examples to run.
 
@@ -12,8 +13,9 @@ All switches in config.sample.ini are disabled initially. Enable create switches
 for new objects, or supply existing IDs for individual get/update examples.
 Publishing requires a ready product version. Permission examples require an
 existing test user or group with the configured subject ID.
-Cleanup runs last: unpublish, delete permission, delete version, delete product,
-and delete marketplace. Enable cleanup switches only for disposable objects.
+Cleanup runs last. The cleanup switches control soft and permanent notification deletion,
+bookmark removal, unpublishing, and deletion of permissions, versions, products, and
+marketplaces. Enable cleanup switches only for disposable objects.
 """
 
 import configparser
@@ -370,7 +372,7 @@ if example_switches.getboolean("FETCH_DATA_PRODUCT_VERSION"):
 # UPDATE DATA PRODUCT VERSION STATUS
 # ================================
 
-if example_switches.getboolean("UPDATE_DATA_PRODUCT_VERSION_STATUS"):
+if example_switches.getboolean("UPDATE_DATA_PRODUCT_VERSION_STATUS", fallback=False):
     update_result = alation.data_product.update_data_product_version_status(
         product_id=DATA_PRODUCT_ID,
         version_id=DATA_PRODUCT_VERSION,
@@ -565,6 +567,17 @@ if example_switches.getboolean("UPDATE_DATA_PRODUCT"):
     data_product_spec.product.version = data_product_settings["UPDATED_DATA_PRODUCT_VERSION"]
     updated_data_product = alation.data_product.update_data_product(data_product_spec=data_product_spec)
     logging.info(f"Update data product result: {updated_data_product}")
+
+
+# ================================
+# PARTIALLY UPDATE THE LATEST DATA PRODUCT VERSION
+# ================================
+
+# To enable Chat with Data, set DATA_PRODUCT_PARTIAL_UPDATE to {"chat_enabled": true}.
+if example_switches.getboolean("PARTIAL_UPDATE_DATA_PRODUCT", fallback=False):
+    partial_update = allie.DataProductVersionPartialUpdate(**json.loads(data_product_settings["DATA_PRODUCT_PARTIAL_UPDATE"]))
+    partial_update_job = alation.data_product.partial_update_data_product(product_id=DATA_PRODUCT_ID, update=partial_update)
+    logging.info(f"Partial update of data product '{DATA_PRODUCT_ID}' version '{partial_update_job.result.version_id}': {partial_update_job.status}")
 
 
 # ================================
