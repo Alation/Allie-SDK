@@ -4,7 +4,7 @@ Prerequisites:
 
 - You adjusted the "config.ini" file with your settings.
 - Enable individual examples in ``[alation_ai_data_product_examples]`` using
-  the switches in config.ini.sample, which are all disabled initially.
+  the switches in config.sample.ini, which are all disabled initially.
 - Replace the data product, BI datasource, dashboard, and optional LookML folder
   IDs below with existing objects in Alation.
 - The data product has sample queries and downstream BI assets for metric extraction.

@@ -4,16 +4,16 @@ Configure ``config.ini`` before running this file from the examples directory:
 
 - ``[api]``: ALATION_BASE_URL and either refresh-token or OAuth credentials.
 - ``[data_product]``: schema and example item types, product/version/marketplace IDs, JSON spec definitions,
-  update values, report values, search text, pagination, bookmark filters, notification ID, content, filters, and settings, review and workflow filters,
+  update values, search text, pagination, bookmark, review and workflow filters,
   marketplace listing filters, approval request ID and comment, and permission subject.
 - ``[data_product_examples]``: switches selecting the examples to run.
 
-All switches in config.ini.sample are disabled initially. Enable create switches
-for new objects, or supply existing IDs to run individual examples. Publishing
-requires a ready product version. Permission examples require an existing test
-user or group with the configured subject ID. Later publication operations and
-parent deletions require any workflow started in this run to be approved.
-Cleanup runs last. Enable cleanup switches only for disposable objects.
+All switches in config.sample.ini are disabled initially. Enable create switches
+for new objects, or supply existing IDs for individual get/update examples.
+Publishing requires a ready product version. Permission examples require an
+existing test user or group with the configured subject ID.
+Cleanup runs last: unpublish, delete permission, delete version, delete product,
+and delete marketplace. Enable cleanup switches only for disposable objects.
 """
 
 import configparser
@@ -240,6 +240,7 @@ if example_switches.getboolean("FETCH_A_SINGLE_DATA_PRODUCT"):
     )
     logging.info(f"Data product specification as JSON:\n{json.dumps(data_product_json, indent=2, ensure_ascii=False)}")
 
+
 # ================================
 # CREATE A MANUAL DATA PRODUCT NOTIFICATION
 # ================================
@@ -308,6 +309,8 @@ if example_switches.getboolean("UPDATE_DATA_PRODUCT_NOTIFICATION_SETTINGS", fall
     )
     settings_job = alation.data_product.update_data_product_notification_settings(product_id=DATA_PRODUCT_ID, settings=settings_update)
     logging.info(f"Updated notification settings for {DATA_PRODUCT_ID} to {settings_job.result}.")
+
+# ================================
 # LIST FEEDS LINKED TO A DATA PRODUCT
 # ================================
 
@@ -323,6 +326,7 @@ if example_switches.getboolean("LIST_RELATED_FEEDS", fallback=False):
     for feed in related_feeds.results:
         logging.info(f"Feed {feed.external_feed_id} has {feed.page_count} page(s).")
 
+
 # ================================
 # LIST DATA PRODUCTS
 # ================================
@@ -335,6 +339,8 @@ if example_switches.getboolean("LIST_DATA_PRODUCTS"):
         )
     )
     logging.info(f"Fetched {len(data_products)} data product row(s).")
+
+
 
 # ================================
 # BOOKMARK A DATA PRODUCT
@@ -383,6 +389,7 @@ if example_switches.getboolean("LIST_DATA_PRODUCT_REVIEWS", fallback=False):
             else:
                 logging.info(f"Version {review.external_version_id} has a pending {review.type} peer revision ({review.target_id}).")
 
+
 # ================================
 # LIST ACTIVE-DRAFT CANDIDATES
 # ================================
@@ -397,6 +404,7 @@ if example_switches.getboolean("LIST_DATA_PRODUCT_ACTIVE_DRAFTS", fallback=False
         logging.info(f"Alation would select version {active_drafts.resolved_version_id}.")
     for candidate in active_drafts.candidates:
         logging.info(f"Candidate version {candidate.version_id} has status {candidate.status}.")
+
 
 # ================================
 # FETCH A DATA PRODUCT VERSION
@@ -427,7 +435,7 @@ if example_switches.getboolean("FETCH_DATA_PRODUCT_VERSION"):
 # UPDATE DATA PRODUCT VERSION STATUS
 # ================================
 
-if example_switches.getboolean("UPDATE_DATA_PRODUCT_VERSION_STATUS", fallback=False):
+if example_switches.getboolean("UPDATE_DATA_PRODUCT_VERSION_STATUS"):
     update_result = alation.data_product.update_data_product_version_status(
         product_id=DATA_PRODUCT_ID,
         version_id=DATA_PRODUCT_VERSION,
@@ -447,6 +455,8 @@ if example_switches.getboolean("TRIGGER_DRIFT_CHECK", fallback=False):
         version_id=DATA_PRODUCT_VERSION,
     )
     logging.info(f"Drift check completed with status {drift_check_job.status}, peer_created={drift_check_job.result.peer_created}.")
+
+
 
 # ================================
 # FETCH MARKETPLACE DETAILS
@@ -602,7 +612,6 @@ if example_switches.getboolean("UPDATE_DATA_PRODUCT_SYNC_CONFIG", fallback=False
     )
     logging.info(f"Updated sync configuration for {DATA_PRODUCT_ID}: {sync_config_job.result}")
 
-
 # ================================
 # UPDATE A PUBLISHED DATA PRODUCT
 # ================================
@@ -683,6 +692,9 @@ if example_switches.getboolean("VIEW_EFFECTIVE_PERMISSIONS"):
 # CLEANUP AFTER ALL CREATE, GET, AND UPDATE EXAMPLES
 # ================================
 
+
+remove_notification = example_switches.getboolean("DELETE_DATA_PRODUCT_NOTIFICATION", fallback=False)
+purge_notification = example_switches.getboolean("PERMANENTLY_DELETE_DATA_PRODUCT_NOTIFICATION", fallback=False)
 if remove_notification or purge_notification:
     if not notification_id:
         message = "Set NOTIFICATION_ID or enable CREATE_DATA_PRODUCT_NOTIFICATION to run the deletion examples."
