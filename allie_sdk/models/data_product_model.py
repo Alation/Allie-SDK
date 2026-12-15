@@ -1123,8 +1123,8 @@ class DataProductSourceResponse(BaseClass):
 
 
 @dataclass(kw_only=True)
-class BookmarkedDataProduct(DataProduct):
-    """Latest product version with the current user's bookmark details.
+class DataProductVersion(DataProduct):
+    """A single data product version with its settings and related metadata.
 
     Attributes:
         id: Internal UUID of the product version.
@@ -1140,7 +1140,7 @@ class BookmarkedDataProduct(DataProduct):
         pending_review_count: Pending peer revisions if requested and visible.
         ds_ids: Data source IDs referenced by the version's record sets.
         privacy_mode: Privacy mode derived from product permissions.
-        owner: Owner information, which Alation leaves null on this endpoint.
+        owner: Owner information when populated by Alation.
         release_notes: Release notes for the version.
         auto_improvements_enabled: Whether automatic improvements are enabled.
         auto_sync_on_mde: Whether to sync from the source on metadata extraction.
@@ -1148,8 +1148,6 @@ class BookmarkedDataProduct(DataProduct):
         has_unresolved_drift: Whether the product has open drift.
         latest_drift_summary: Summary of the most recent drift.
         sources: Sources linked to the product version.
-
-    Official documentation: https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/data-products/list_bookmarked_data_products.md
     """
 
     id: str | None = None
@@ -1175,13 +1173,13 @@ class BookmarkedDataProduct(DataProduct):
     sources: list[DataProductSourceInfo] = field(default_factory=list)
 
     def __post_init__(self) -> None:
-        """Normalize the product version and its bookmark details.
+        """Normalize product version timestamps and source information.
 
         Args:
-            self: Bookmarked product version to normalize.
+            self: Product version to normalize.
 
         Returns:
-            None. Updates the timestamp and nested models in place.
+            None. Updates timestamps and nested models in place.
 
         Raises:
             ValueError: If a timestamp is invalid.
