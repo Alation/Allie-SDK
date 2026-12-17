@@ -1,0 +1,74 @@
+name: Bug report
+description: Report something in Allie SDK that doesn't work as expected.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for taking the time to report a bug.
+
+        **This issue is public.** Don't include access tokens, refresh tokens, client secrets, passwords, the hostname of your Alation instance, or data from it (object names, user names, email addresses, query text). Replace them with placeholders such as `https://alation.example.com`.
+
+        **Security vulnerabilities** must not be reported here. Follow [SECURITY.md](https://github.com/Alation/Allie-SDK/blob/main/SECURITY.md) instead.
+  - type: input
+    id: sdk-version
+    attributes:
+      label: Allie SDK version
+      description: Run `pip show allie-sdk` (or `uv pip show allie-sdk`).
+      placeholder: "2.2.3"
+    validations:
+      required: true
+  - type: input
+    id: python-version
+    attributes:
+      label: Python version
+      placeholder: "3.13.1"
+    validations:
+      required: true
+  - type: input
+    id: alation-version
+    attributes:
+      label: Alation version
+      description: The version of the Alation instance you called. See [Finding your Alation version](https://developer.alation.com/dev/docs/finding-my-alation-version).
+    validations:
+      required: false
+  - type: input
+    id: method
+    attributes:
+      label: Affected method
+      description: The SDK method you called.
+      placeholder: "alation.data_product.get_data_products()"
+    validations:
+      required: true
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: What did you expect to happen, and what happened instead?
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: Steps to reproduce
+      description: A minimal code snippet that reproduces the problem. Use placeholder values for credentials, hostnames and IDs.
+      render: python
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Error message or log output
+      description: Paste the relevant part only. SDK logs include request URLs and API responses, so redact hostnames and data first.
+      render: shell
+    validations:
+      required: false
+  - type: checkboxes
+    id: public-content
+    attributes:
+      label: Before you submit
+      options:
+        - label: I have removed credentials, instance hostnames and data from my Alation instance from this report.
+          required: true
+        - label: I have searched the [existing issues](https://github.com/Alation/Allie-SDK/issues?q=is%3Aissue) and this hasn't been reported yet.
+          required: true

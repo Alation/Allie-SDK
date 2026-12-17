@@ -1,0 +1,51 @@
+name: Feature request
+description: Ask for support for an Alation API endpoint, or suggest an improvement to Allie SDK.
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Allie SDK supports endpoints that are documented in the public [Alation API reference](https://developer.alation.com/dev/reference).
+
+        **This issue is public.** Describe what you need in general terms: don't include credentials, the hostname of your Alation instance, or data from it.
+  - type: dropdown
+    id: request-type
+    attributes:
+      label: Type of request
+      options:
+        - Support for a new API endpoint
+        - Change to an existing method or model
+        - Documentation or examples
+        - Other
+    validations:
+      required: true
+  - type: input
+    id: api-reference
+    attributes:
+      label: API reference link
+      description: For endpoint requests, the page in the Alation API reference that documents the endpoint.
+      placeholder: "https://developer.alation.com/dev/reference/..."
+    validations:
+      required: false
+  - type: textarea
+    id: use-case
+    attributes:
+      label: What do you want to do?
+      description: Describe the task you want to automate and what is missing or difficult today.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed solution
+      description: Optional. How you would like the SDK to support it, for example a method signature.
+      render: python
+    validations:
+      required: false
+  - type: checkboxes
+    id: contribute
+    attributes:
+      label: Contributing
+      options:
+        - label: I'm willing to open a pull request for this (see [CONTRIBUTING.md](https://github.com/Alation/Allie-SDK/blob/main/CONTRIBUTING.md)).
+          required: false
