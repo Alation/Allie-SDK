@@ -1,0 +1,24 @@
+# Code owners for Allie SDK.
+#
+# Code owners are requested automatically as reviewers on pull requests that
+# change the files they own. Later rules take precedence over earlier ones.
+# See https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/customizing-your-repository/about-code-owners
+
+# Default owners: the Allie SDK maintainers.
+*                                   @diethard-at-alation @jonlanham-alation @ignaszewskir
+
+# Release, CI and packaging: these control what is built and published to PyPI.
+/.github/                           @diethard-at-alation @jonlanham-alation @ignaszewskir
+/pyproject.toml                     @diethard-at-alation @jonlanham-alation @ignaszewskir
+/uv.lock                            @diethard-at-alation @jonlanham-alation @ignaszewskir
+
+# Authentication and credential handling.
+/allie_sdk/core/                    @diethard-at-alation @jonlanham-alation @ignaszewskir
+/allie_sdk/methods/authentication.py      @diethard-at-alation @jonlanham-alation @ignaszewskir
+/allie_sdk/methods/cdm_authentication.py  @diethard-at-alation @jonlanham-alation @ignaszewskir
+
+# Project policies and contributor/agent guidance.
+/SECURITY.md                        @diethard-at-alation @jonlanham-alation @ignaszewskir
+/CONTRIBUTING.md                    @diethard-at-alation @jonlanham-alation @ignaszewskir
+/AGENTS.md                          @diethard-at-alation @jonlanham-alation @ignaszewskir
+/LICENSE                            @diethard-at-alation @jonlanham-alation @ignaszewskir

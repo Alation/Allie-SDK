@@ -1,0 +1,11 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Report a security vulnerability
+    url: https://github.com/Alation/Allie-SDK/security/policy
+    about: Please report vulnerabilities privately as described in our security policy, not in a public issue.
+  - name: Allie SDK documentation
+    url: https://alation.github.io/Allie-SDK/
+    about: Usage guides, authentication and the reference for every method.
+  - name: Alation API reference
+    url: https://developer.alation.com/dev/reference
+    about: The Alation REST APIs that Allie SDK supports.
