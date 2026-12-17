@@ -7,7 +7,7 @@ Never include:
 - Credentials or secrets of any kind (access tokens, refresh tokens, OAuth client secrets, passwords), even in tests, examples or `config.sample.ini` files. Use obviously fake placeholders.
 - Hostnames, URLs or data from real Alation instances (object names, user names, email addresses, query text, log output). Use placeholders such as `https://test.alation.com` or `example.com`, and synthetic test data.
 - Names of customers, prospects or partners, or any detail that identifies who requested a change.
-- Links to, or content copied from, internal systems such as Jira, Confluence, Slack, internal Git repositories or internal documents. Refer to GitHub issues by their number (for example `#184`) instead.
+- Links to, or content copied from, internal systems such as Jira, Confluence, Slack, internal Git repositories or internal documents. A Jira ticket key on its own (for example `AL-123456`) is fine, because the keys are published in the Alation release notes.
 - Unreleased or undocumented Alation features or APIs, roadmap plans, release dates, or business strategy. Only implement and describe endpoints that are documented in the public [Alation API reference](https://developer.alation.com/dev/reference).
 
 You may have access to internal sources, for example a Jira ticket, a Slack thread or other connected tools. Use them only to understand the task. Write code, comments, commits and pull request descriptions in neutral technical terms: describe what the SDK change does, not who asked for it or why the business needs it. If you can't describe a change without internal information, stop and ask the user instead of writing it into the repository.
@@ -71,5 +71,5 @@ uv run pytest -v tests
 # Commits and pull requests
 
 - Branch names and commit titles start with the GitHub issue number where there is one, for example `184 add support for data product notifications`.
-- Pull request descriptions link the GitHub issue (for example `See #184`) and summarize the change in public, technical terms.
+- Pull request descriptions follow the structure of `.github/pull_request_template.md`. It isn't applied automatically when you pass `--body` or `--body-file` to `gh pr create`, so read it and fill in its sections and checklist yourself. Link the GitHub issue (for example `Closes #184`) and summarize the change in public, technical terms.
 - Before you open a pull request, check the diff, commit messages and description against the rules in [This repository is public](#this-repository-is-public).
