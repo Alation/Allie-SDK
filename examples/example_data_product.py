@@ -194,7 +194,7 @@ marketplace_spec = allie.DataMarketplaceSpec(
     )
 )
 
-# ================================
+# ================================ TODO: Move this further down to where we start dealing with marketplace methods
 # CREATE DATA MARKETPLACE
 # ================================
 
@@ -214,7 +214,7 @@ if example_switches.getboolean("CREATE_DATA_PRODUCT"):
     logging.info(f"Create data product result: {created_data_product}")
 
 
-# TODO: Extract the data product ID so we can use it downstream
+
 
 # ================================
 # ADD A SOURCE TO A DATA PRODUCT
@@ -248,17 +248,12 @@ if example_switches.getboolean("FETCH_A_SINGLE_DATA_PRODUCT"):
     data_product = alation.data_product.get_data_product(data_product_id=DATA_PRODUCT_ID)
     logging.info(f"Fetched data product {data_product.product_id} version {data_product.version_id} with status {data_product.status}.")
 
-    data_product_yaml = alation.data_product.get_data_product(
-        data_product_id=DATA_PRODUCT_ID,
-        output_format="yaml",
-    )
-    logging.info(f"Data product specification as YAML:\n{data_product_yaml}")
-
-    data_product_json = alation.data_product.get_data_product(
-        data_product_id=DATA_PRODUCT_ID,
-        output_format="json",
-    )
-    logging.info(f"Data product specification as JSON:\n{json.dumps(data_product_json, indent=2, ensure_ascii=False)}")
+    if data_product.spec is not None and data_product.spec.product is not None:
+        logging.info(f"Product ID in the typed specification: {data_product.spec.product.productId}")
+    if data_product.spec_yaml is not None:
+        logging.info(f"Data product specification as YAML:\n{data_product.spec_yaml}")
+    if data_product.spec_json is not None:
+        logging.info(f"Data product specification as JSON:\n{json.dumps(data_product.spec_json, indent=2, ensure_ascii=False)}")
 
 
 # ================================
@@ -330,7 +325,7 @@ if example_switches.getboolean("UPDATE_DATA_PRODUCT_NOTIFICATION_SETTINGS", fall
     settings_job = alation.data_product.update_data_product_notification_settings(product_id=DATA_PRODUCT_ID, settings=settings_update)
     logging.info(f"Updated notification settings for {DATA_PRODUCT_ID} to {settings_job.result}.")
 
-# ================================
+# ================================ TODO: Move further down, at least after CwD is switched on?
 # LIST FEEDS LINKED TO A DATA PRODUCT
 # ================================
 
@@ -370,7 +365,7 @@ if example_switches.getboolean("BOOKMARK_DATA_PRODUCT", fallback=False):
     bookmark_job = alation.data_product.bookmark_data_product(product_id=DATA_PRODUCT_ID)
     logging.info(f"{DATA_PRODUCT_ID}: {bookmark_job.result['message']}")
 
-# ================================
+# ================================ TODO: Ideally this should be after we published the data product since we filter on the marketplace
 # LIST BOOKMARKED DATA PRODUCTS
 # ================================
 
@@ -381,15 +376,15 @@ if example_switches.getboolean("LIST_BOOKMARKED_DATA_PRODUCTS", fallback=False):
             show_pending_reviews=data_product_settings.getboolean("BOOKMARKS_SHOW_PENDING_REVIEWS", fallback=False),
         )
     )
-    logging.info(f"Found {bookmarks.count} bookmarked data product(s).")
-    for product in bookmarks.results:
+    logging.info(f"Found {len(bookmarks)} bookmarked data product(s).")
+    for product in bookmarks:
         logging.info(f"{product.product_id} version {product.version_id} was bookmarked on {product.bookmarked_at}.")
         if product.bookmark_count is not None:
             logging.info(f"{product.bookmark_count} user(s) in the tenant bookmarked this product.")
         if product.pending_review_count is not None:
             logging.info(f"This product has {product.pending_review_count} pending review(s).")
 
-# ================================
+# ================================ TODO: Move this further down after the publishing request review gets triggered
 # LIST OWNED PRODUCTS WITH PENDING REVIEWS
 # ================================
 
@@ -410,14 +405,14 @@ if example_switches.getboolean("LIST_DATA_PRODUCT_REVIEWS", fallback=False):
                 logging.info(f"Version {review.external_version_id} has a pending {review.type} peer revision ({review.target_id}).")
 
 
-# ================================
+# ================================ TODO: Move this further down. This kicks in when we change a data product that's already published.
 # LIST ACTIVE-DRAFT CANDIDATES
 # ================================
 
 if example_switches.getboolean("LIST_DATA_PRODUCT_ACTIVE_DRAFTS", fallback=False):
     active_drafts = alation.data_product.get_data_product_active_drafts(
         product_id=DATA_PRODUCT_ID,
-        marketplace_id=data_product_settings.get("ACTIVE_DRAFTS_MARKETPLACE_ID", fallback="") or None,
+        marketplace_id=MARKETPLACE_ID.strip() or None,
     )
     logging.info(f"Found {len(active_drafts.candidates)} active-draft candidate(s) in {active_drafts.marketplace_id}.")
     if active_drafts.resolved_version_id is not None:
@@ -437,19 +432,12 @@ if example_switches.getboolean("FETCH_DATA_PRODUCT_VERSION"):
     )
     logging.info(f"Fetched version {data_product_version.version_id} with status {data_product_version.status}.")
 
-    data_product_version_yaml = alation.data_product.get_data_product_version(
-        product_id=DATA_PRODUCT_ID,
-        version_id=DATA_PRODUCT_VERSION,
-        output_format="yaml",
-    )
-    logging.info(f"Data product version specification as YAML:\n{data_product_version_yaml}")
-
-    data_product_version_json = alation.data_product.get_data_product_version(
-        product_id=DATA_PRODUCT_ID,
-        version_id=DATA_PRODUCT_VERSION,
-        output_format="json",
-    )
-    logging.info(f"Data product version specification as JSON:\n{json.dumps(data_product_version_json, indent=2, ensure_ascii=False)}")
+    if data_product_version.spec is not None and data_product_version.spec.product is not None:
+        logging.info(f"Version in the typed specification: {data_product_version.spec.product.version}")
+    if data_product_version.spec_yaml is not None:
+        logging.info(f"Data product version specification as YAML:\n{data_product_version.spec_yaml}")
+    if data_product_version.spec_json is not None:
+        logging.info(f"Data product version specification as JSON:\n{json.dumps(data_product_version.spec_json, indent=2, ensure_ascii=False)}")
 
 # ================================
 # UPDATE DATA PRODUCT VERSION STATUS
@@ -618,6 +606,8 @@ if example_switches.getboolean("UPDATE_DATA_PRODUCT"):
     logging.info(f"Update data product result: {updated_data_product}")
 
 
+# TODO: Do we have an active draft at this stage? Can we use the active draft endpoint here?
+
 # ================================
 # UPDATE DATA PRODUCT SYNC CONFIGURATION
 # ================================
@@ -633,7 +623,7 @@ if example_switches.getboolean("UPDATE_DATA_PRODUCT_SYNC_CONFIG", fallback=False
     logging.info(f"Updated sync configuration for {DATA_PRODUCT_ID}: {sync_config_job.result}")
 
 # ================================
-# UPDATE A PUBLISHED DATA PRODUCT
+# UPDATE A PUBLISHED DATA PRODUCT (aka Publish Changes)
 # ================================
 
 r"""

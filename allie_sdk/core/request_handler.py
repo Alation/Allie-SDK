@@ -209,6 +209,8 @@ class RequestHandler(object):
             pagination: bool = True,
             body: RequestBody | None = None,
             headers: dict | None = None,
+            *,
+            require_same_path: bool = False,
     ) -> list:
         """API GET request for paginated responses wrapped in a results envelope.
 
@@ -226,10 +228,11 @@ class RequestHandler(object):
 
         Args:
             url (str): GET API Call URL.
-            query_params (dict): GET API Call Query Parameters.
+            query_params (dict): GET query parameters. Set ``limit`` to None to use the server's default page size.
             pagination (bool): Follow ``next`` links on the configured server until every result is fetched.
             body (RequestBody | None): Optional GET request body. Defaults to None.
             headers (dict): Optional headers merged with defaults without mutation.
+            require_same_path (bool): Require next links to use the initial endpoint path and include a query string.
 
         Returns:
             list: Flattened list of items from the ``results`` property.
@@ -243,7 +246,9 @@ class RequestHandler(object):
             query_params["limit"] = self.page_size
 
         returned_items = []
-        for page in self._iter_nested_pages(url, query_params=query_params, pagination=pagination, body=body, headers=headers):
+        for page in self._iter_nested_pages(
+            url, query_params=query_params, pagination=pagination, body=body, headers=headers, require_same_path=require_same_path
+        ):
             if not isinstance(page.get("results"), list):
                 message = "Nested GET requests must return a dictionary containing a 'results' list."
                 API_LOGGER.error(message)
@@ -317,6 +322,93 @@ class RequestHandler(object):
             visited_urls.add(request_url)
             query_params = None
             API_LOGGER.debug("Fetching the next page of a paginated GET request.")
+
+    def _iter_offset_pages(
+        self,
+        url: str,
+        query_params: dict[str, Any] | None = None,
+        pagination: bool = True,
+        *,
+        offset_param: str = "offset",
+        items_key: str | None = None,
+        total_key: str | None = None,
+        use_first_page_total: bool = False,
+        follow_next: bool = False,
+    ) -> Iterator[Any]:
+        """Yield GET responses from an endpoint with offset-based pagination.
+
+        Args:
+            url: Endpoint path.
+            query_params: Request filters and any explicit page size or starting offset.
+                Automatic offset requests use the handler's page size by default.
+            pagination: Fetch additional pages when True.
+            offset_param: Query parameter used to advance by the number of items returned.
+            items_key: Field containing the items for object responses. List responses
+                supply items directly.
+            total_key: Field containing the total item count. A missing or null total
+                ends pagination when this key is configured. With no key configured,
+                pagination ends after a short page.
+            use_first_page_total: Use the first page's total for subsequent pages.
+            follow_next: Follow same-endpoint JSON next links before advancing the offset.
+                With a total key configured, these endpoints use the API's default page size.
+
+        Yields:
+            Each response body so callers can validate and map it before fetching more pages.
+
+        Raises:
+            requests.HTTPError: If any page request fails.
+            ValueError: If page metadata is invalid or a page cannot advance toward the total.
+        """
+        params = dict(query_params or {})
+        if pagination and (not follow_next or total_key is None):
+            params.setdefault("limit", self.page_size)
+
+        offset = params.get(offset_param, 0)
+        total = None
+        first_page = True
+        while True:
+            previous_offset = offset
+            if follow_next:
+                pages = self._iter_nested_pages(url, query_params=params, pagination=pagination, require_same_path=True)
+            else:
+                pages = iter((self.get(url, query_params=params, pagination=False),))
+
+            for page in pages:
+                yield page
+                if not pagination:
+                    return
+
+                items = page
+                if items_key is not None and isinstance(page, dict):
+                    items = page.get(items_key)
+                    if items is None:
+                        items = []
+                if not isinstance(items, list):
+                    message = "Offset-paginated GET responses must contain a list of items."
+                    API_LOGGER.error(message)
+                    raise ValueError(message)
+                offset += len(items)
+
+                if total_key is not None and (first_page or not use_first_page_total):
+                    total = page.get(total_key) if isinstance(page, dict) else None
+                    if total is not None and (type(total) is not int or total < 0):
+                        message = f"Paginated GET response '{total_key}' must be a non-negative integer."
+                        API_LOGGER.error(message)
+                        raise ValueError(message)
+                first_page = False
+
+            if total is None:
+                if total_key is not None or offset == previous_offset or offset - previous_offset < params["limit"]:
+                    return
+            elif offset >= total:
+                return
+            elif offset == previous_offset:
+                message = f"Paginated GET returned an empty page before reaching '{total_key}'."
+                API_LOGGER.error(message)
+                raise ValueError(message)
+
+            params[offset_param] = offset
+            API_LOGGER.debug("Fetching the next page of %s with %s=%s.", url, offset_param, offset)
 
     def patch(
         self,

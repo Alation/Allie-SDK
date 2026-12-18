@@ -537,8 +537,9 @@ class TestDataProductModels:
 
         assert isinstance(product, allie.DataProduct)
         assert (product.id, product.data_product_id, product.status) == (version_uuid, product_uuid, 1)
-        assert isinstance(product.spec_json, allie.DataProductSpec)
-        assert product.spec_json.product.productId == "finance:sales"
+        assert isinstance(product.spec, allie.DataProductSpec)
+        assert product.spec.product.productId == "finance:sales"
+        assert product.spec_json == {"product": {"productId": "finance:sales", "version": "2.0.0"}}
         assert product.ts_created == datetime(2026, 11, 30, 8, tzinfo=timezone.utc)
         assert product.ts_updated == datetime(2026, 12, 1, 8, tzinfo=timezone.utc)
         assert product.bookmarked is True
@@ -1026,7 +1027,15 @@ class TestDataProductModels:
             }
         }
 
-    def test_data_product_response_maps_nested_models(self):
+    def test_data_product_response_maps_nested_models(self) -> None:
+        """Verify a product response maps nested models and preserves raw JSON.
+
+        Args:
+            self: Data product model test instance.
+
+        Returns:
+            None. Checks the SDK product against the expected nested models.
+        """
         api_response = {
             "product_id": "finance:last_quarter_sales",
             "version_id": "1.0.0",
@@ -1075,7 +1084,8 @@ class TestDataProductModels:
             product_id="finance:last_quarter_sales",
             version_id="1.0.0",
             status="draft",
-            spec_json=DataProductSpec(
+            spec_json=api_response["spec_json"],
+            spec=DataProductSpec(
                 product=DataProductSpecDefinition(
                     productId="finance:last_quarter_sales",
                     version="1.0.0",
@@ -1112,6 +1122,23 @@ class TestDataProductModels:
                 }
             ],
         )
+
+    @pytest.mark.parametrize(
+        ("specification_yaml", "error_message"),
+        [("product: [", "invalid YAML"), ("- product", "specification must be a mapping")],
+    )
+    def test_data_product_rejects_invalid_yaml_specification(self, specification_yaml: str, error_message: str) -> None:
+        """Verify malformed YAML specifications raise a mapping error.
+
+        Args:
+            specification_yaml: YAML field returned by Alation.
+            error_message: Expected text in the error.
+
+        Returns:
+            None. Checks the exception raised during model construction.
+        """
+        with pytest.raises(ValueError, match=error_message):
+            DataProduct.from_api_response({"product_id": "sales", "spec_yaml": specification_yaml})
 
     def test_search_response_maps_nested_models(self) -> None:
         """Verify search wrappers preserve suggestions and parse nested product fields.
@@ -1154,8 +1181,9 @@ class TestDataProductModels:
         assert match.product.product_id == "last-quarter-sales"
         assert match.product.version_id == "2.0.0"
         assert match.product.status == 1
-        assert isinstance(match.product.spec_json, DataProductSpec)
-        assert match.product.spec_json.product.en.name == "Last Quarter Sales"
+        assert isinstance(match.product.spec, DataProductSpec)
+        assert match.product.spec.product.en.name == "Last Quarter Sales"
+        assert match.product.spec_json == {"product": {"en": {"name": "Last Quarter Sales"}}}
         assert match.product.spec_yaml == "product:\n  productId: last-quarter-sales\n"
         assert match.product.ts_created == datetime(2026, 10, 29, 13, 59, 33, 468410)
         assert match.product.versions_details == []

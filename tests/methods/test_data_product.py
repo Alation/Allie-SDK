@@ -874,7 +874,7 @@ class TestDataProductMethods:
         second["email_sent_at"] = None
         requests_mock.get(f"{NOTIFICATIONS_PATH}?visibility=consumer&read=False&limit=500", complete_qs=True, json={"data": [first], "total": 2, "unread_count": 2})
         requests_mock.get(
-            f"{NOTIFICATIONS_PATH}?visibility=consumer&read=False&limit=500&offset=1", complete_qs=True, json={"data": [second], "total": 2, "unread_count": 1}
+            f"{NOTIFICATIONS_PATH}?visibility=consumer&read=False&limit=500&offset=1", complete_qs=True, json={"data": [second], "total": 3, "unread_count": 1}
         )
 
         response = self.mock_data_product.get_data_product_notifications(
@@ -1312,7 +1312,7 @@ class TestDataProductMethods:
 
     @pytest.mark.parametrize("bound", [{"limit": 1}, {"offset": 0}])
     def test_get_bookmarked_data_products_returns_one_page(self, requests_mock: Mocker, bound: dict[str, int]) -> None:
-        """Keep page links when a bound is set and send all explicit parameters.
+        """Return the bookmarked products from one page when a bound is set.
 
         Args:
             requests_mock: Fixture intercepting requests to Alation.
@@ -1337,9 +1337,7 @@ class TestDataProductMethods:
             allie.BookmarkedDataProductParams(marketplace_id="finance:public", show_pending_reviews=False, **bound)
         )
 
-        assert isinstance(response, allie.BookmarkedDataProductsResponse)
-        assert (response.count, response.next, response.previous) == (3, next_link, previous_link)
-        assert response.results == [allie.BookmarkedDataProduct(product_id="finance:sales", version_id="1.0.0", bookmark_count=7)]
+        assert response == [allie.BookmarkedDataProduct(product_id="finance:sales", version_id="1.0.0", bookmark_count=7)]
         assert requests_mock.call_count == 1
         assert requests_mock.last_request.headers["TOKEN"] == "test-token"
         assert requests_mock.last_request.qs == {
@@ -1392,30 +1390,40 @@ class TestDataProductMethods:
             allie.BookmarkedDataProductParams(marketplace_id="finance:public", show_pending_reviews=True)
         )
 
-        assert (response.count, response.next, response.previous) == (3, None, None)
-        assert [(product.product_id, product.bookmark_count) for product in response.results] == [("newest", 3), ("previous", 8), ("oldest", 5)]
-        assert [product.pending_review_count for product in response.results] == [0, None, 2]
+        assert response == [
+            allie.BookmarkedDataProduct(product_id="newest", bookmark_count=3, pending_review_count=0),
+            allie.BookmarkedDataProduct(product_id="previous", bookmark_count=8),
+            allie.BookmarkedDataProduct(product_id="oldest", bookmark_count=5, pending_review_count=2),
+        ]
         assert [request.qs.get("offset") for request in requests_mock.request_history] == [None, ["1"], ["2"]]
         assert all(request.qs["marketplace_id"] == ["finance:public"] for request in requests_mock.request_history)
         assert all(request.qs["show_pending_reviews"] == ["true"] for request in requests_mock.request_history)
 
     def test_get_bookmarked_data_products_empty(self, requests_mock: Mocker) -> None:
-        """Use API defaults and return a typed page for a user with no bookmarks.
+        """Use API defaults and return an empty list for a user with no bookmarks.
 
         Args:
             requests_mock: Fixture intercepting requests to Alation.
 
         Returns:
-            None. Checks the empty page and default request.
+            None. Checks the empty list and default request.
         """
         requests_mock.get(f"https://test.com{BOOKMARKS_PATH}", json={"count": 0, "next": None, "previous": None, "results": []})
 
-        assert self.mock_data_product.get_bookmarked_data_products() == allie.BookmarkedDataProductsResponse(count=0, next=None, previous=None, results=[])
+        assert self.mock_data_product.get_bookmarked_data_products() == []
         assert requests_mock.last_request.qs == {}
 
-    @pytest.mark.parametrize("response_body", [[], {}, {"count": 1, "next": None, "previous": None, "results": ["invalid"]}])
+    @pytest.mark.parametrize(
+        "response_body",
+        [
+            [],
+            {},
+            {"count": 1, "next": None, "previous": None, "results": ["invalid"]},
+            {"count": 2, "next": "/other-path/?offset=1", "previous": None, "results": [{"product_id": "first"}]},
+        ],
+    )
     def test_get_bookmarked_data_products_rejects_invalid_response(self, requests_mock: Mocker, response_body: object) -> None:
-        """Raise for an invalid results envelope.
+        """Raise for a malformed results envelope or a link to another endpoint.
 
         Args:
             requests_mock: Fixture intercepting requests to Alation.
@@ -1428,6 +1436,8 @@ class TestDataProductMethods:
 
         with pytest.raises(ValueError, match="Invalid bookmarked data products response"):
             self.mock_data_product.get_bookmarked_data_products()
+
+        assert requests_mock.call_count == 1
 
     def test_get_bookmarked_data_products_propagates_page_error(self, requests_mock: Mocker) -> None:
         """Raise the HTTP error if a later page request fails.
@@ -1729,6 +1739,38 @@ class TestDataProductMethods:
         assert feeds.previous is None
         assert [feed.external_feed_id for feed in feeds.results] == ["first", "second"]
         assert [request.qs for request in requests_mock.request_history] == [{}, parse_qs(urlsplit(next_link or "?offset=1").query)]
+
+    def test_get_related_feeds_advances_offset_after_page_links_end(self, requests_mock: Mocker) -> None:
+        """Use the number of feeds from all linked pages to calculate the fallback offset.
+
+        Args:
+            requests_mock: Fixture intercepting requests to Alation.
+
+        Returns:
+            None. Asserts that link and offset requests return all feeds in order.
+        """
+        url = f"https://test.com{RELATED_FEEDS_PATH}"
+        requests_mock.get(
+            url,
+            complete_qs=True,
+            json={"count": 3, "next": "?offset=1&limit=1", "previous": None, "results": [{"id": "first-id", "external_feed_id": "first"}]},
+        )
+        requests_mock.get(
+            f"{url}?offset=1&limit=1",
+            complete_qs=True,
+            json={"count": 3, "next": None, "previous": "?offset=0&limit=1", "results": [{"id": "second-id", "external_feed_id": "second"}]},
+        )
+        requests_mock.get(
+            f"{url}?offset=2",
+            complete_qs=True,
+            json={"count": 3, "next": None, "previous": "?offset=1", "results": [{"id": "third-id", "external_feed_id": "third"}]},
+        )
+
+        feeds = self.mock_data_product.get_related_feeds(RELATED_FEEDS_PRODUCT_ID)
+
+        assert [feed.external_feed_id for feed in feeds.results] == ["first", "second", "third"]
+        assert (feeds.count, feeds.next, feeds.previous) == (3, None, None)
+        assert requests_mock.call_count == 3
 
     def test_get_related_feeds_returns_empty_page(self, requests_mock: Mocker) -> None:
         """Return a typed empty response when no linked feeds are visible.
@@ -2372,15 +2414,24 @@ class TestDataProductMethods:
         with pytest.raises(ValueError, match="Workflow approval responses"):
             self.mock_data_product.approve_workflow_request(instance_id)
 
-    def test_get_data_products(self, requests_mock: Mocker) -> None:
-        """List products using the default Token header and requested filters.
+    @pytest.mark.parametrize("specification_format", ["json", "yaml", None])
+    def test_get_data_products(self, requests_mock: Mocker, specification_format: Literal["json", "yaml"] | None) -> None:
+        """List products with typed specifications when the API supplies them.
 
         Args:
             requests_mock (Mocker): Fixture intercepting HTTP requests.
+            specification_format: Specification format supplied by the API, or None.
 
         Returns:
-            None: Assertions verify product details, authentication, and query parameters.
+            None. Checks specification fields, authentication, and query parameters.
         """
+        specification = build_data_product_spec()
+        specification_fields: dict[str, str | dict[str, Any]] = {}
+        if specification_format == "json":
+            specification_fields["spec_json"] = specification.generate_api_payload()
+        elif specification_format == "yaml":
+            specification_fields["spec_yaml"] = yaml.safe_dump(specification.generate_api_payload())
+
         requests_mock.register_uri(
             method="GET",
             url="/dps/integration/data-products/v1/data-product/",
@@ -2393,6 +2444,7 @@ class TestDataProductMethods:
                         "product_id": "finance:last_quarter_sales",
                         "version_id": "1.0.0",
                         "status": "draft",
+                        **specification_fields,
                     }
                 ],
             },
@@ -2408,7 +2460,12 @@ class TestDataProductMethods:
             )
         )
 
-        assert result[0].product_id == "finance:last_quarter_sales"
+        assert len(result) == 1
+        product = result[0]
+        assert product.product_id == "finance:last_quarter_sales"
+        assert product.spec == (specification if specification_fields else None)
+        assert product.spec_json == specification_fields.get("spec_json")
+        assert product.spec_yaml == specification_fields.get("spec_yaml")
         request = requests_mock.request_history[0]
         assert request.headers["Token"] == "test-token"
         assert "Authorization" not in request.headers
@@ -2417,200 +2474,113 @@ class TestDataProductMethods:
         assert request.qs["product_ids"] == ["finance:last_quarter_sales"]
         assert request.qs["group_by_product"][0].lower() == "true"
 
-    @pytest.mark.parametrize("explicit_format", [False, True])
-    def test_get_data_product_returns_model(self, requests_mock: Mocker, explicit_format: bool) -> None:
-        """Keep the default and explicit model output compatible with existing callers.
+    @pytest.mark.parametrize("version_id", [None, "2.0.0"])
+    def test_get_data_product_returns_model(self, requests_mock: Mocker, version_id: str | None) -> None:
+        """Retrieve a product or version with its typed and original specifications.
 
         Args:
-            requests_mock (Mocker): Fixture intercepting HTTP requests.
-            explicit_format (bool): Whether to explicitly request model output.
+            requests_mock: Fixture intercepting HTTP requests.
+            version_id: Version to request, or None to fetch the product.
 
         Returns:
-            None: Assertions verify typed product details and an unchanged request.
+            None. Checks the response fields and the request.
         """
+        product_id = "finance:last_quarter_sales"
+        specification_json = build_data_product_spec().generate_api_payload()
+        specification_json["product"]["version"] = "2.0.0"
+        specification_json["product"]["x-description"] = "Ventes réalisées"
+        specification_json["x-custom"] = {"enabled": True, "values": [None, 42, "001"]}
+        specification_yaml = "# Sales specification\nproduct:\n  version: '1.0.0'\n  x-custom: true\n"
+        path = f"/dps/integration/data-products/v1/data-product/{product_id}/"
+        if version_id is not None:
+            path += f"version/{version_id}/"
         requests_mock.get(
-            "/dps/integration/data-products/v1/data-product/finance:last_quarter_sales/",
+            path,
             json={
-                "product_id": "finance:last_quarter_sales",
-                "version_id": "1.0.0",
-                "status": "draft",
-                "spec_json": build_data_product_spec().generate_api_payload(),
-            },
-        )
-
-        if explicit_format:
-            result = self.mock_data_product.get_data_product("finance:last_quarter_sales", output_format="dataproduct")
-        else:
-            result = self.mock_data_product.get_data_product("finance:last_quarter_sales")
-
-        assert isinstance(result, DataProduct)
-        assert result.product_id == "finance:last_quarter_sales"
-        assert result.version_id == "1.0.0"
-        assert result.status == "draft"
-        assert isinstance(result.spec_json, DataProductSpec)
-        assert result.spec_json.product.en.name == "Last Quarter Sales"
-        assert requests_mock.call_count == 1
-        assert requests_mock.last_request.qs == {}
-
-    def test_get_data_product_preserves_yaml(self, requests_mock: Mocker) -> None:
-        """Return the original YAML specification without remapping its content.
-
-        Args:
-            requests_mock (Mocker): Fixture intercepting HTTP requests.
-
-        Returns:
-            None: Assertions verify YAML comments, formatting, and extensions survive.
-        """
-        specification_yaml = """# Sales specification
-product:
-  productId: 'finance:last_quarter_sales'
-  version: "1.0.0"
-  x-custom:
-    label: "Ventes réalisées"
-"""
-        requests_mock.get(
-            "/dps/integration/data-products/v1/data-product/finance:last_quarter_sales/",
-            json={
-                "product_id": "finance:last_quarter_sales",
-                "spec_json": build_data_product_spec().generate_api_payload(),
+                "product_id": product_id,
+                "version_id": "2.0.0",
+                "status": "ready",
+                "spec_json": specification_json,
                 "spec_yaml": specification_yaml,
             },
         )
 
-        result = self.mock_data_product.get_data_product("finance:last_quarter_sales", output_format="yaml")
+        if version_id is None:
+            result = self.mock_data_product.get_data_product(product_id)
+        else:
+            result = self.mock_data_product.get_data_product_version(product_id, version_id)
 
-        assert result == specification_yaml
+        assert isinstance(result, DataProduct)
+        assert result.product_id == product_id
+        assert result.version_id == "2.0.0"
+        assert result.status == "ready"
+        assert result.spec_yaml == specification_yaml
+        assert result.spec_json == specification_json
+        assert isinstance(result.spec, DataProductSpec)
+        assert result.spec.product.version == "2.0.0"
+        assert result.spec.product.en.name == "Last Quarter Sales"
+        assert result.spec.product.extensions == {"x-description": "Ventes réalisées"}
         assert requests_mock.call_count == 1
         assert requests_mock.last_request.qs == {}
 
-    @pytest.mark.parametrize("specification_yaml", [None, "", " \n"])
-    def test_get_data_product_converts_json_to_yaml(self, requests_mock: Mocker, specification_yaml: str | None) -> None:
-        """Serialize the raw JSON specification when the API supplies no usable YAML.
+    @pytest.mark.parametrize("specification_json", [None, {}])
+    def test_get_data_product_version_maps_yaml_only_specification(
+        self, requests_mock: Mocker, specification_json: dict[str, Any] | None
+    ) -> None:
+        """Populate the typed specification from YAML when JSON is unavailable.
 
         Args:
-            requests_mock (Mocker): Fixture intercepting HTTP requests.
-            specification_yaml (str | None): Empty YAML field returned by the API.
+            requests_mock: Fixture intercepting HTTP requests.
+            specification_json: Missing or empty JSON specification.
 
         Returns:
-            None: Assertions verify specification values and extension fields survive.
+            None. Checks the parsed model and the original specification fields.
         """
-        specification_json = build_data_product_spec().generate_api_payload()
-        specification_json["x-custom"] = {"enabled": True, "values": [None, 42, "001"]}
-        specification_json["product"]["x-description"] = "Ventes réalisées"
-        response_body = {"product_id": "finance:last_quarter_sales", "spec_json": specification_json}
-        if specification_yaml is not None:
-            response_body["spec_yaml"] = specification_yaml
+        specification_yaml = "# Sales specification\nproduct:\n  productId: finance:last_quarter_sales\n  version: '1.0.0'\n"
         requests_mock.get(
-            "/dps/integration/data-products/v1/data-product/finance:last_quarter_sales/",
-            json=response_body,
+            "/dps/integration/data-products/v1/data-product/finance:last_quarter_sales/version/1.0.0/",
+            json={"spec_yaml": specification_yaml, "spec_json": specification_json},
         )
 
-        result = self.mock_data_product.get_data_product("finance:last_quarter_sales", output_format="yaml")
+        result = self.mock_data_product.get_data_product_version("finance:last_quarter_sales", "1.0.0")
 
-        assert isinstance(result, str)
-        assert yaml.safe_load(result) == specification_json
-        assert "Ventes réalisées" in result
+        assert result.spec_yaml == specification_yaml
+        assert result.spec_json == specification_json
+        assert isinstance(result.spec, DataProductSpec)
+        assert result.spec.product.productId == "finance:last_quarter_sales"
+        assert result.spec.product.version == "1.0.0"
 
-    @pytest.mark.parametrize("include_yaml", [False, True])
-    def test_get_data_product_preserves_json(self, requests_mock: Mocker, include_yaml: bool) -> None:
-        """Return the raw JSON specification with all custom fields and values.
-
-        Args:
-            requests_mock (Mocker): Fixture intercepting HTTP requests.
-            include_yaml (bool): Whether the API also returns a YAML specification.
-
-        Returns:
-            None: Assertions verify JSON output preserves extensions and value types.
-        """
-        specification_json = build_data_product_spec().generate_api_payload()
-        specification_json["x-custom"] = {"enabled": True, "values": [None, 42, "001"]}
-        specification_json["product"]["x-description"] = "Ventes réalisées"
-        response_body = {"product_id": "finance:last_quarter_sales", "spec_json": specification_json}
-        if include_yaml:
-            response_body["spec_yaml"] = "product:\n  productId: different-product\n"
-        requests_mock.get(
-            "/dps/integration/data-products/v1/data-product/finance:last_quarter_sales/",
-            json=response_body,
-        )
-
-        result = self.mock_data_product.get_data_product("finance:last_quarter_sales", output_format="json")
-
-        assert isinstance(result, dict)
-        assert result == specification_json
-        assert json.loads(json.dumps(result)) == specification_json
-        assert requests_mock.call_count == 1
-        assert requests_mock.last_request.qs == {}
-
-    @pytest.mark.parametrize(
-        "response_body",
-        [{}, {"spec_json": None}, {"spec_json": {}}, {"spec_json": []}, {"spec_yaml": "product: {}\n"}, []],
-    )
-    def test_get_data_product_json_requires_specification(self, requests_mock: Mocker, response_body: dict[str, object] | list[object]) -> None:
-        """Reject JSON output when the API returns no non-empty JSON specification.
+    @pytest.mark.parametrize("specification_fields", [{}, {"spec_yaml": " \n", "spec_json": {}}, {"spec_yaml": "# No specification\n"}])
+    def test_get_data_product_version_handles_empty_specification(self, requests_mock: Mocker, specification_fields: dict[str, Any]) -> None:
+        """Return version metadata when the available specification fields are empty.
 
         Args:
-            requests_mock (Mocker): Fixture intercepting HTTP requests.
-            response_body (dict[str, object] | list[object]): Response lacking a JSON specification.
+            requests_mock: Fixture intercepting HTTP requests.
+            specification_fields: Empty specification fields returned by Alation.
 
         Returns:
-            None: An assertion verifies a clear missing specification error.
+            None. Checks that the original values are preserved and spec is None.
         """
         requests_mock.get(
-            "/dps/integration/data-products/v1/data-product/finance:last_quarter_sales/",
-            json=response_body,
+            "/dps/integration/data-products/v1/data-product/finance:last_quarter_sales/version/1.0.0/",
+            json={"version_id": "1.0.0", **specification_fields},
         )
 
-        with pytest.raises(ValueError, match="did not include a non-empty 'spec_json'"):
-            self.mock_data_product.get_data_product("finance:last_quarter_sales", output_format="json")
+        result = self.mock_data_product.get_data_product_version("finance:last_quarter_sales", "1.0.0")
 
-    @pytest.mark.parametrize("output_format", [None, "xml", ""])
-    def test_get_data_product_rejects_invalid_output_format(self, requests_mock: Mocker, output_format: str | None) -> None:
-        """Reject unsupported output formats before making an HTTP request.
+        assert result.version_id == "1.0.0"
+        assert result.spec is None
+        assert result.spec_yaml == specification_fields.get("spec_yaml")
+        assert result.spec_json == specification_fields.get("spec_json")
 
-        Args:
-            requests_mock (Mocker): Fixture intercepting HTTP requests.
-            output_format (str | None): Unsupported output format to reject.
-
-        Returns:
-            None: Assertions verify a clear error and no network request.
-        """
-        with pytest.raises(ValueError, match="'output_format' must be 'dataproduct', 'yaml', or 'json'"):
-            self.mock_data_product.get_data_product("finance:last_quarter_sales", output_format=output_format)
-
-        assert not requests_mock.called
-
-    @pytest.mark.parametrize(
-        "response_body",
-        [{}, {"spec_yaml": None}, {"spec_yaml": " \n", "spec_json": {}}, {"spec_yaml": 42, "spec_json": []}, []],
-    )
-    def test_get_data_product_yaml_requires_specification(self, requests_mock: Mocker, response_body: dict[str, object] | list[object]) -> None:
-        """Raise when YAML output has no valid source specification.
+    def test_get_data_product_propagates_http_errors(self, requests_mock: Mocker) -> None:
+        """Propagate the HTTP error returned for a missing product.
 
         Args:
-            requests_mock (Mocker): Fixture intercepting HTTP requests.
-            response_body (dict[str, object] | list[object]): Response lacking a usable specification.
+            requests_mock: Fixture intercepting HTTP requests.
 
         Returns:
-            None: An assertion verifies an explicit missing specification error.
-        """
-        requests_mock.get(
-            "/dps/integration/data-products/v1/data-product/finance:last_quarter_sales/",
-            json=response_body,
-        )
-
-        with pytest.raises(ValueError, match="did not include a non-empty 'spec_yaml' or 'spec_json'"):
-            self.mock_data_product.get_data_product("finance:last_quarter_sales", output_format="yaml")
-
-    @pytest.mark.parametrize("output_format", ["dataproduct", "yaml", "json"])
-    def test_get_data_product_propagates_http_errors(self, requests_mock: Mocker, output_format: str) -> None:
-        """Preserve HTTP failures for model, YAML, and JSON output.
-
-        Args:
-            requests_mock (Mocker): Fixture intercepting HTTP requests.
-            output_format (str): Output format requested for the missing product.
-
-        Returns:
-            None: Assertions verify the API error propagates with its status code.
+            None. Checks the API error's status code.
         """
         requests_mock.get(
             "/dps/integration/data-products/v1/data-product/finance:last_quarter_sales/",
@@ -2619,133 +2589,18 @@ product:
         )
 
         with pytest.raises(requests.HTTPError) as error:
-            self.mock_data_product.get_data_product("finance:last_quarter_sales", output_format=output_format)
+            self.mock_data_product.get_data_product("finance:last_quarter_sales")
 
         assert error.value.response.status_code == 404
 
-    @pytest.mark.parametrize("output_format", [None, "dataproduct", "yaml", "json"])
-    def test_get_data_product_version_output_formats(
-        self, requests_mock: Mocker, output_format: Literal["dataproduct", "yaml", "json"] | None
-    ) -> None:
-        """Return the requested version in each format while preserving raw specifications.
+    def test_get_data_product_version_propagates_http_errors(self, requests_mock: Mocker) -> None:
+        """Propagate the HTTP error returned for a missing version.
 
         Args:
-            requests_mock (Mocker): Fixture intercepting HTTP requests.
-            output_format (Literal["dataproduct", "yaml", "json"] | None): Requested format,
-                or None to exercise the default call without an output argument.
+            requests_mock: Fixture intercepting HTTP requests.
 
         Returns:
-            None: Assertions verify version selection, model details, and raw specifications.
-        """
-        specification_json = build_data_product_spec().generate_api_payload()
-        specification_json["product"]["version"] = "2.0.0"
-        specification_json["product"]["x-description"] = "Ventes réalisées"
-        specification_json["x-custom"] = {"enabled": True, "values": [None, 42, "001"]}
-        specification_yaml = "# Version specification\nproduct:\n  version: '2.0.0'\n  x-custom: true\n"
-        requests_mock.get(
-            "/dps/integration/data-products/v1/data-product/finance:last_quarter_sales/version/2.0.0/",
-            json={
-                "product_id": "finance:last_quarter_sales",
-                "version_id": "2.0.0",
-                "status": "ready",
-                "spec_json": specification_json,
-                "spec_yaml": specification_yaml,
-            },
-        )
-
-        result: DataProduct | str | dict[str, object]
-        if output_format is None:
-            result = self.mock_data_product.get_data_product_version("finance:last_quarter_sales", "2.0.0")
-        else:
-            result = self.mock_data_product.get_data_product_version("finance:last_quarter_sales", "2.0.0", output_format=output_format)
-
-        if output_format == "yaml":
-            assert result == specification_yaml
-        elif output_format == "json":
-            assert isinstance(result, dict)
-            assert result == specification_json
-        else:
-            assert isinstance(result, DataProduct)
-            assert result.product_id == "finance:last_quarter_sales"
-            assert result.version_id == "2.0.0"
-            assert result.status == "ready"
-            assert isinstance(result.spec_json, DataProductSpec)
-            assert result.spec_json.product.version == "2.0.0"
-        assert requests_mock.call_count == 1
-        assert requests_mock.last_request.qs == {}
-
-    @pytest.mark.parametrize("specification_yaml", [None, "", " \n"])
-    def test_get_data_product_version_converts_json_to_yaml(self, requests_mock: Mocker, specification_yaml: str | None) -> None:
-        """Convert the requested version's raw JSON specification when YAML is absent.
-
-        Args:
-            requests_mock (Mocker): Fixture intercepting HTTP requests.
-            specification_yaml (str | None): Missing or blank YAML returned by the API.
-
-        Returns:
-            None: Assertions verify JSON values and extension fields survive conversion.
-        """
-        specification_json = build_data_product_spec().generate_api_payload()
-        specification_json["product"]["x-description"] = "Ventes réalisées"
-        specification_json["x-custom"] = {"enabled": True, "values": [None, 42, "001"]}
-        response_body: dict[str, object] = {"spec_json": specification_json}
-        if specification_yaml is not None:
-            response_body["spec_yaml"] = specification_yaml
-        requests_mock.get(
-            "/dps/integration/data-products/v1/data-product/finance:last_quarter_sales/version/1.0.0/",
-            json=response_body,
-        )
-
-        result = self.mock_data_product.get_data_product_version("finance:last_quarter_sales", "1.0.0", output_format="yaml")
-
-        assert yaml.safe_load(result) == specification_json
-        assert "Ventes réalisées" in result
-
-    @pytest.mark.parametrize("output_format", [None, "xml", ""])
-    def test_get_data_product_version_rejects_invalid_output_format(self, requests_mock: Mocker, output_format: str | None) -> None:
-        """Reject unsupported version output formats before requesting the product.
-
-        Args:
-            requests_mock (Mocker): Fixture intercepting HTTP requests.
-            output_format (str | None): Unsupported output format to reject.
-
-        Returns:
-            None: Assertions verify an explicit error and no network request.
-        """
-        with pytest.raises(ValueError, match="'output_format' must be 'dataproduct', 'yaml', or 'json'"):
-            self.mock_data_product.get_data_product_version("finance:last_quarter_sales", "1.0.0", output_format=output_format)
-
-        assert not requests_mock.called
-
-    @pytest.mark.parametrize("output_format", ["yaml", "json"])
-    def test_get_data_product_version_requires_specification(self, requests_mock: Mocker, output_format: Literal["yaml", "json"]) -> None:
-        """Raise when a version response lacks the requested specification.
-
-        Args:
-            requests_mock (Mocker): Fixture intercepting HTTP requests.
-            output_format (Literal["yaml", "json"]): Specification format to request.
-
-        Returns:
-            None: An assertion verifies a clear missing specification error.
-        """
-        requests_mock.get(
-            "/dps/integration/data-products/v1/data-product/finance:last_quarter_sales/version/1.0.0/",
-            json={"product_id": "finance:last_quarter_sales", "version_id": "1.0.0"},
-        )
-
-        with pytest.raises(ValueError, match="did not include a non-empty"):
-            self.mock_data_product.get_data_product_version("finance:last_quarter_sales", "1.0.0", output_format=output_format)
-
-    @pytest.mark.parametrize("output_format", ["dataproduct", "yaml", "json"])
-    def test_get_data_product_version_propagates_http_errors(self, requests_mock: Mocker, output_format: Literal["dataproduct", "yaml", "json"]) -> None:
-        """Preserve HTTP failures for all version output formats.
-
-        Args:
-            requests_mock (Mocker): Fixture intercepting HTTP requests.
-            output_format (Literal["dataproduct", "yaml", "json"]): Requested output format.
-
-        Returns:
-            None: Assertions verify the HTTP status propagates to the caller.
+            None. Checks the API error's status code.
         """
         requests_mock.get(
             "/dps/integration/data-products/v1/data-product/finance:last_quarter_sales/version/1.0.0/",
@@ -2754,7 +2609,7 @@ product:
         )
 
         with pytest.raises(requests.HTTPError) as error:
-            self.mock_data_product.get_data_product_version("finance:last_quarter_sales", "1.0.0", output_format=output_format)
+            self.mock_data_product.get_data_product_version("finance:last_quarter_sales", "1.0.0")
 
         assert error.value.response.status_code == 404
 
@@ -2765,19 +2620,19 @@ product:
     def test_get_data_product_version_requires_identifiers(
         self, requests_mock: Mocker, product_id: str | None, version_id: str | None, missing_field: str
     ) -> None:
-        """Keep identifier validation when requesting a version's specification.
+        """Validate both identifiers before requesting a version.
 
         Args:
-            requests_mock (Mocker): Fixture intercepting HTTP requests.
-            product_id (str | None): Product identifier supplied by the caller.
-            version_id (str | None): Version identifier supplied by the caller.
-            missing_field (str): Identifier expected in the validation error.
+            requests_mock: Fixture intercepting HTTP requests.
+            product_id: Product identifier supplied by the caller.
+            version_id: Version identifier supplied by the caller.
+            missing_field: Identifier expected in the validation error.
 
         Returns:
-            None: Assertions verify missing identifiers fail before a network request.
+            None. Checks that validation fails before a network request.
         """
         with pytest.raises(InvalidPostBody, match=f"'{missing_field}' must be provided"):
-            self.mock_data_product.get_data_product_version(product_id, version_id, output_format="yaml")
+            self.mock_data_product.get_data_product_version(product_id, version_id)
 
         assert not requests_mock.called
 
@@ -2880,7 +2735,8 @@ product:
         assert job.result.related_assets_enabled is True
         assert job.result.delivery_systems_enabled is False
         assert job.result.release_notes is None
-        assert isinstance(job.result.spec_json, DataProductSpec)
+        assert isinstance(job.result.spec, DataProductSpec)
+        assert job.result.spec_json == build_data_product_spec().generate_api_payload()
 
     @pytest.mark.parametrize(
         ("product_id", "update", "error", "message"),
@@ -2985,8 +2841,10 @@ product:
         assert result.result.product_id == "finance:last_quarter_sales"
         assert result.result.version_id == "1.0.0"
         assert result.result.status == product_status
-        assert isinstance(result.result.spec_json, DataProductSpec)
-        assert result.result.spec_json.product.en.name == "Last Quarter Sales"
+        assert isinstance(result.result.spec, DataProductSpec)
+        assert result.result.spec.product.en.name == "Last Quarter Sales"
+        assert result.result.spec_json == build_data_product_spec().generate_api_payload()
+        assert result.result.spec_yaml is None
         assert json.loads(requests_mock.request_history[0].text) == {"status": product_status}
 
     def test_update_data_product_version_status_raises_http_error(self, requests_mock: Mocker) -> None:
@@ -3140,6 +2998,107 @@ product:
         assert marketplaces[0].external_marketplace_id == "finance:public"
         assert deleted.status == "successful"
         assert requests_mock.request_history[0].qs["skip"] == ["0"]
+
+    @pytest.mark.parametrize("query_params", [None, DataMarketplaceParams()])
+    def test_get_data_marketplace_fetches_all_product_pages(
+        self, requests_mock: Mocker, query_params: DataMarketplaceParams | None
+    ) -> None:
+        """Verify marketplace detail requests collect products across pages.
+
+        Args:
+            requests_mock: Fixture intercepting HTTP requests.
+            query_params: Omitted or empty pagination parameters.
+
+        Returns:
+            None. Assertions verify product order, offsets, and marketplace details.
+        """
+        requests_mock.get(
+            "/dps/integration/data-products/v1/marketplace/finance:public/",
+            [
+                {
+                    "json": {
+                        "external_marketplace_id": "finance:public",
+                        "spec": build_marketplace_spec().generate_api_payload(),
+                        "products_total": 4,
+                        "products": [{"product_id": "finance:sales"}, {"product_id": "finance:budget"}],
+                    },
+                },
+                {"json": {"products": [{"product_id": "finance:revenue"}]}},
+                {"json": {"products": [{"product_id": "finance:expenses"}]}},
+            ],
+        )
+
+        marketplace = self.mock_data_product.get_data_marketplace("finance:public", query_params)
+
+        assert marketplace.external_marketplace_id == "finance:public"
+        assert marketplace.spec.marketplace.en.name == "Finance Marketplace"
+        assert marketplace.products_total == 4
+        assert [product.product_id for product in marketplace.products] == [
+            "finance:sales",
+            "finance:budget",
+            "finance:revenue",
+            "finance:expenses",
+        ]
+        limit = [str(self.mock_data_product.page_size)]
+        assert [request.qs for request in requests_mock.request_history] == [
+            {"limit": limit},
+            {"limit": limit, "skip": ["2"]},
+            {"limit": limit, "skip": ["3"]},
+        ]
+
+    @pytest.mark.parametrize(
+        ("query_params", "expected_query"),
+        [
+            (DataMarketplaceParams(limit=1), {"limit": ["1"]}),
+            (DataMarketplaceParams(offset=0), {"skip": ["0"]}),
+            (DataMarketplaceParams(limit=1, offset=2), {"limit": ["1"], "skip": ["2"]}),
+        ],
+    )
+    def test_get_data_marketplace_with_bounds_fetches_one_product_page(
+        self, requests_mock: Mocker, query_params: DataMarketplaceParams, expected_query: dict[str, list[str]]
+    ) -> None:
+        """Verify either explicit pagination parameter limits the request to one page.
+
+        Args:
+            requests_mock: Fixture intercepting HTTP requests.
+            query_params: Explicit limit, offset, or both.
+            expected_query: Query parameters expected on the request.
+
+        Returns:
+            None. Assertions verify the requested page and its query parameters.
+        """
+        requests_mock.get(
+            "/dps/integration/data-products/v1/marketplace/finance:public/",
+            json={"products_total": 4, "products": [{"product_id": "finance:sales"}]},
+        )
+
+        marketplace = self.mock_data_product.get_data_marketplace("finance:public", query_params)
+
+        assert marketplace.products_total == 4
+        assert [product.product_id for product in marketplace.products] == ["finance:sales"]
+        assert [request.qs for request in requests_mock.request_history] == [expected_query]
+
+    def test_get_data_marketplace_rejects_incomplete_product_pagination(self, requests_mock: Mocker) -> None:
+        """Reject an empty page when the count indicates more products should exist.
+
+        Args:
+            requests_mock: Fixture intercepting HTTP requests.
+
+        Returns:
+            None. Assertions verify that incomplete pagination raises an error.
+        """
+        requests_mock.get(
+            "/dps/integration/data-products/v1/marketplace/finance:public/",
+            [
+                {"json": {"products_total": 2, "products": [{"product_id": "finance:sales"}]}},
+                {"json": {"products_total": 2, "products": []}},
+            ],
+        )
+
+        with pytest.raises(ValueError, match="empty page before reaching 'products_total'"):
+            self.mock_data_product.get_data_marketplace("finance:public")
+
+        assert requests_mock.call_count == 2
 
     @pytest.mark.parametrize(
         "query_params",

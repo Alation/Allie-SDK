@@ -6,6 +6,8 @@ from datetime import datetime
 from enum import Enum, IntEnum
 from typing import Any, Literal, Self
 
+import yaml
+
 from ..core.custom_exceptions import InvalidPostBody, validate_rest_payload
 from ..core.data_structures import BaseClass, BaseParams
 
@@ -571,7 +573,7 @@ class DataProductSpecDefinition(BaseClass):
 
 @dataclass(kw_only=True)
 class DataProductSpec(BaseClass):
-    """Data product specification payload used for create and update calls."""
+    """Typed data product specification used in requests and responses."""
 
     schema: str = field(default=None)
     product: DataProductSpecDefinition = field(default=None)
@@ -864,21 +866,54 @@ class DataProductActiveDraftsResponse(BaseClass):
 
 @dataclass(kw_only=True)
 class DataProduct(BaseClass):
-    """Data product returned by the Data Products API."""
+    """Data product returned by the Data Products API.
+
+    Attributes:
+        spec_json: Original JSON specification dictionary supplied by Alation.
+        spec_yaml: Original YAML specification text supplied by Alation.
+        spec: Typed specification, populated from JSON or from YAML when JSON is absent.
+    """
 
     product_id: str = field(default=None)
     version_id: str = field(default=None)
     status: int | str | None = None
-    spec_json: DataProductSpec = field(default=None)
-    spec_yaml: str = field(default=None)
+    spec_json: dict[str, Any] | None = None
+    spec_yaml: str | None = None
+    spec: DataProductSpec | None = None # extra property for Allie-SDK to a convenient data class based object
     ts_created: datetime | None = field(default=None)
     ts_updated: datetime | None = field(default=None)
     marketplace_associations: list[DataProductMarketplaceAssociation] = field(default_factory=list)
     versions_details: list[DataProductVersionSummary] = field(default_factory=list)
 
-    def __post_init__(self):
-        if isinstance(self.spec_json, dict):
-            self.spec_json = DataProductSpec.from_api_response(self.spec_json)
+    def __post_init__(self) -> None:
+        """Map the specification and normalize timestamps and related models.
+
+        Args:
+            self: Product response to normalize.
+
+        Returns:
+            None. Updates the typed fields in place.
+
+        Raises:
+            ValueError: If the specification is malformed YAML or is not a mapping.
+        """
+        specification = self.spec if self.spec is not None else self.spec_json
+        if not specification and isinstance(self.spec_yaml, str) and self.spec_yaml.strip():
+            try:
+                specification = yaml.safe_load(self.spec_yaml)
+            except yaml.YAMLError as error:
+                message = f"Data product '{self.product_id}' returned invalid YAML in 'spec_yaml'."
+                LOGGER.error(message)
+                raise ValueError(message) from error
+
+        if isinstance(specification, dict):
+            specification = DataProductSpec.from_api_response(specification) if specification else None
+        if specification is not None and not isinstance(specification, DataProductSpec):
+            message = f"Data product '{self.product_id}' specification must be a mapping."
+            LOGGER.error(message)
+            raise ValueError(message)
+
+        self.spec = specification
         self.ts_created = _convert_timestamp(self.ts_created)
         self.ts_updated = _convert_timestamp(self.ts_updated)
         self.marketplace_associations = _map_list(

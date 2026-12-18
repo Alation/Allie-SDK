@@ -1,7 +1,6 @@
 """Alation Data Products API methods."""
-import json
 import logging
-from typing import Any, Literal, overload
+from typing import Any, Literal
 from urllib.parse import quote
 from uuid import UUID
 
@@ -17,8 +16,8 @@ from ..core.custom_exceptions import (
 )
 from ..core.request_handler import RequestHandler
 from ..models.data_product_model import (
+    BookmarkedDataProduct,
     BookmarkedDataProductParams,
-    BookmarkedDataProductsResponse,
     DataMarketplace,
     DataMarketplaceParams,
     DataMarketplaceSpec,
@@ -26,13 +25,13 @@ from ..models.data_product_model import (
     DataProductActiveDraftsResponse,
     DataProductCheck,
     DataProductCheckResultItem,
+    DataProductDriftCheckResponse,
     DataProductNotification,
     DataProductNotificationCreate,
     DataProductNotificationParams,
     DataProductNotificationSettings,
     DataProductNotificationSettingsUpdate,
     DataProductNotificationsResponse,
-    DataProductDriftCheckResponse,
     DataProductParams,
     DataProductPermission,
     DataProductPermissionParams,
@@ -47,10 +46,10 @@ from ..models.data_product_model import (
     DataProductSourceCreate,
     DataProductSourceResponse,
     DataProductSpec,
-    DataProductVersion,
-    DataProductVersionPartialUpdate,
     DataProductSyncConfigResponse,
     DataProductSyncConfigUpdate,
+    DataProductVersion,
+    DataProductVersionPartialUpdate,
     DataProductVersionStatusUpdate,
     DataProductWithMarketplaceInfo,
     DataProductWorkflowActionRequest,
@@ -117,70 +116,6 @@ class AlationDataProduct(RequestHandler):
             raise ValueError(message)
 
     @staticmethod
-    def _validate_output_format(output_format: Literal["dataproduct", "yaml", "json"]) -> None:
-        """Validate the output format before retrieving a data product.
-
-        Args:
-            output_format (Literal["dataproduct", "yaml", "json"]): Requested output format.
-
-        Returns:
-            None: Returns without a value when the output format is supported.
-
-        Raises:
-            ValueError: If the output format is unsupported.
-        """
-        if output_format not in ("dataproduct", "yaml", "json"):
-            message = "'output_format' must be 'dataproduct', 'yaml', or 'json'."
-            LOGGER.error(message)
-            raise ValueError(message)
-
-    @staticmethod
-    def _format_data_product_response(
-        response: dict[str, Any],
-        data_product_id: str,
-        output_format: Literal["dataproduct", "yaml", "json"],
-    ) -> DataProduct | str | dict[str, Any]:
-        """Format a retrieved data product or version using its raw specification.
-
-        Args:
-            response (dict[str, Any]): Response body returned by the Data Products API.
-            data_product_id (str): Product identifier to include in logs and errors.
-            output_format (Literal["dataproduct", "yaml", "json"]): Validated output format.
-
-        Returns:
-            DataProduct | str | dict[str, Any]: Product model, unchanged YAML text,
-            YAML converted from JSON, or the unchanged JSON specification dictionary.
-
-        Raises:
-            ValueError: If the requested specification is unavailable or empty.
-        """
-        if output_format == "dataproduct":
-            return DataProduct.from_api_response(response)
-
-        if output_format == "json":
-            specification_json = response.get("spec_json") if isinstance(response, dict) else None
-            if isinstance(specification_json, dict) and specification_json:
-                return specification_json
-
-            message = f"Data product '{data_product_id}' did not include a non-empty 'spec_json' specification."
-            LOGGER.error(message)
-            raise ValueError(message)
-
-        if isinstance(response, dict):
-            specification_yaml = response.get("spec_yaml")
-            if isinstance(specification_yaml, str) and specification_yaml.strip():
-                return specification_yaml
-
-            specification_json = response.get("spec_json")
-            if isinstance(specification_json, dict) and specification_json:
-                LOGGER.debug(f"Converting JSON specification for data product '{data_product_id}' to YAML.")
-                return yaml.safe_dump(specification_json, sort_keys=False, allow_unicode=True)
-
-        message = f"Data product '{data_product_id}' did not include a non-empty 'spec_yaml' or 'spec_json' specification."
-        LOGGER.error(message)
-        raise ValueError(message)
-
-    @staticmethod
     def _prepare_spec_payload(
         spec_payload: DataProductSpec | DataMarketplaceSpec | dict[str, Any] | str,
         expected_type: type[DataProductSpec] | type[DataMarketplaceSpec],
@@ -239,6 +174,7 @@ class AlationDataProduct(RequestHandler):
             | DataProductReviewsParams
             | DataProductNotificationParams
             | DataProductRelatedFeedsParams
+            | DataProductWorkflowRequestParams
             | None
         ),
     ) -> bool:
@@ -313,29 +249,22 @@ class AlationDataProduct(RequestHandler):
             LOGGER.error(message)
             raise UnsupportedQueryParams(message)
         params = query_params.generate_params_dict() if query_params is not None else {}
-        paginate = query_params is None or (query_params.limit is None and query_params.offset is None)
+        paginate = self._paginate_when_unbounded(query_params)
         if paginate:
             params["limit"] = min(self.page_size, 100)
 
         LOGGER.info("Fetching data product approval workflow requests.")
         workflow_requests: list[DataProductWorkflowRequest] = []
-        while True:
-            response = self.get(
-                url="/dps/integration/data-products/v1/workflow-requests/",
-                query_params=params,
-                pagination=False,
-            )
+        for response in self._iter_offset_pages(
+            url="/dps/integration/data-products/v1/workflow-requests/", query_params=params, pagination=paginate
+        ):
             if not isinstance(response, list) or any(not isinstance(item, dict) for item in response):
                 message = "Workflow request responses must be a list of objects."
                 LOGGER.error(message)
                 raise ValueError(message)
 
             workflow_requests.extend(DataProductWorkflowRequest.from_api_response(item) for item in response)
-            if not paginate or len(response) < params["limit"]:
-                return workflow_requests
-
-            params["offset"] = len(workflow_requests)
-            LOGGER.debug(f"Fetching more workflow requests at offset {params['offset']}.")
+        return workflow_requests
 
     def approve_workflow_request(
         self,
@@ -403,9 +332,6 @@ class AlationDataProduct(RequestHandler):
         All result pages are fetched unless query_params explicitly sets a limit
         or offset.
 
-        Note: Custom data product properties are not supported at the moment. If custom properties are important, use
-        the get_data_product method instead since you can get it to return YAML or JSON.
-
         Args:
             query_params (DataProductParams, optional): Product IDs, role and action
                 filters, sort order, grouping, and pagination bounds. Defaults to
@@ -413,13 +339,12 @@ class AlationDataProduct(RequestHandler):
 
         Returns:
             list[DataProduct]: Matching products, including version summaries when
-            grouping is requested. Returns an empty list if no products are found.
+            grouping is requested. Each product's spec contains a DataProductSpec
+            when Alation supplies a specification, and None otherwise. Returns an
+            empty list if no products are found.
 
         Official documentation: https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/data-products/list_data_products
         """
-
-        # TODO: Add support for YAML or JSON output to support custom properties and any other properties currently
-        # not available in the data model. get_data_product() already supports this, so mirror implementation.
 
         validate_query_params(query_params, DataProductParams)
         params = query_params.generate_params_dict() if query_params else None
@@ -476,51 +401,47 @@ class AlationDataProduct(RequestHandler):
     def get_bookmarked_data_products(
         self,
         query_params: BookmarkedDataProductParams | None = None,
-    ) -> BookmarkedDataProductsResponse:
+    ) -> list[BookmarkedDataProduct]:
         """List the latest version of each bookmarked product for the authenticated user.
 
         Results are ordered by most recently bookmarked. Fetch all pages unless
         limit or offset is explicitly set.
 
         Args:
-            query_params: Optional marketplace context, page bounds, and pending
+            query_params: Optional marketplace context and pending
                 review count flag.
 
         Returns:
-            BookmarkedDataProductsResponse: Product versions with bookmark details,
-            the total count, and page links. When fetching all pages, count and
-            previous come from the first page and next is None.
+            list[BookmarkedDataProduct]: Product versions with bookmark details.
+            Returns an empty list when there are no matching bookmarks.
 
         Raises:
             UnsupportedQueryParams: If query_params has the wrong model type.
             ValueError: If parameters, a response, or a next page link are invalid.
             requests.HTTPError: If any page request fails.
 
-        Official documentation: https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/data-products/list_bookmarked_data_products
+        Official documentation: https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/data-products/list_bookmarked_data_products.md
         """
         if query_params is not None and not isinstance(query_params, BookmarkedDataProductParams):
             message = "'query_params' must be a BookmarkedDataProductParams instance or None."
             LOGGER.error(message)
             raise UnsupportedQueryParams(message)
 
-        params = query_params.generate_params_dict() if query_params is not None else None
+        params = query_params.generate_params_dict() if query_params is not None else {}
         LOGGER.info("Fetching bookmarked data products for the authenticated user.")
-        response_pages = self._iter_nested_pages(
-            url="/dps/integration/data-products/v1/data-product/bookmarks/",
-            query_params=params,
-            pagination=self._paginate_when_unbounded(query_params),
-            require_same_path=True,
-        )
         try:
-            pages = (BookmarkedDataProductsResponse.from_api_response(response) for response in response_pages)
-            bookmarks = next(pages)
-            for page in pages:
-                bookmarks.results.extend(page.results)
-                bookmarks.next = page.next
+            bookmarks = self.get_nested_results(
+                url="/dps/integration/data-products/v1/data-product/bookmarks/",
+                query_params={"limit": None, **params},
+                pagination=self._paginate_when_unbounded(query_params),
+                require_same_path=True,
+            )
+            if any(not isinstance(bookmark, dict) for bookmark in bookmarks):
+                raise ValueError("Bookmarked products response 'results' must be a list of objects.")
+            return [BookmarkedDataProduct.from_api_response(bookmark) for bookmark in bookmarks]
         except (TypeError, ValueError) as error:
             LOGGER.error("Invalid bookmarked data products response: %s", error)
             raise ValueError(f"Invalid bookmarked data products response: {error}") from error
-        return bookmarks
 
     def unbookmark_data_product(self, product_id: str) -> JobDetails:
         """Remove the authenticated user's bookmark for a data product.
@@ -570,7 +491,8 @@ class AlationDataProduct(RequestHandler):
         Args:
             product_id: External identifier of the data product.
             marketplace_id: External identifier of the marketplace to resolve against.
-                If omitted, Alation uses the tenant's marketplace when there is exactly one.
+                If omitted, Alation uses the tenant's marketplace when there is exactly one. If there's more than
+                one marketplace, you have to explicitely state the desired marketplace here.
 
         Returns:
             DataProductActiveDraftsResponse: The marketplace, the version Alation would
@@ -757,30 +679,25 @@ class AlationDataProduct(RequestHandler):
             params["limit"] = min(self.page_size, 500)
 
         LOGGER.info("Fetching notifications for data product %r.", product_id)
+        responses = self._iter_offset_pages(
+            url, query_params=params, pagination=paginate, items_key="data", total_key="total", use_first_page_total=True
+        )
         notifications: DataProductNotificationsResponse | None = None
-        while True:
-            response = self.get(url=url, query_params=params, pagination=False)
-            try:
+        try:
+            for response in responses:
                 if not isinstance(response, dict):
                     raise ValueError("Expected a JSON object.")
                 page = DataProductNotificationsResponse.from_api_response(response)
-            except (TypeError, ValueError) as error:
-                LOGGER.error("Invalid data product notifications response: %s", error)
-                raise ValueError(f"Invalid data product notifications response: {error}") from error
-
+                if notifications is None:
+                    notifications = page
+                else:
+                    notifications.data.extend(page.data)
             if notifications is None:
-                notifications = page
-            else:
-                notifications.data.extend(page.data)
-            if not paginate or len(notifications.data) >= notifications.total:
-                return notifications
-            if not page.data:
-                message = "Notification pagination returned an empty page before reaching 'total'."
-                LOGGER.error(message)
-                raise ValueError(message)
-
-            params["offset"] = len(notifications.data)
-            LOGGER.debug("Fetching more data product notifications at offset %s.", params["offset"])
+                raise ValueError("No notification page was returned.")
+            return notifications
+        except (TypeError, ValueError) as error:
+            LOGGER.error("Invalid data product notifications response: %s", error)
+            raise ValueError(f"Invalid data product notifications response: {error}") from error
 
     def delete_data_product_notification(
         self,
@@ -942,31 +859,16 @@ class AlationDataProduct(RequestHandler):
         paginate = self._paginate_when_unbounded(query_params)
         LOGGER.info("Fetching feeds linked to data product %s.", external_product_id)
 
-        feeds = None
-        offset = 0
-        latest_count = 0
+        responses = self._iter_offset_pages(
+            path, query_params=params, pagination=paginate, items_key="results", total_key="count", follow_next=True
+        )
         try:
-            while True:
-                for body in self._iter_nested_pages(url=path, query_params=params, pagination=paginate, require_same_path=True):
-                    page = DataProductRelatedFeedsResponse.from_api_response(body)
-                    latest_count = page.count
-                    if feeds is None:
-                        feeds = page
-                    else:
-                        feeds.results.extend(page.results)
-                        feeds.next = page.next
-
-                if feeds is None:
-                    raise ValueError("No feed page was returned.")
-                returned_count = len(feeds.results)
-                if not paginate or returned_count >= latest_count:
-                    return feeds
-                if returned_count == offset:
-                    raise ValueError("Feed pagination returned no results before reaching the reported count.")
-
-                # Some Data Products API responses leave next null and require an explicit offset.
-                offset = returned_count
-                params = {"offset": offset}
+            pages = (DataProductRelatedFeedsResponse.from_api_response(response) for response in responses)
+            feeds = next(pages)
+            for page in pages:
+                feeds.results.extend(page.results)
+                feeds.next = page.next
+            return feeds
         except (TypeError, ValueError) as error:
             LOGGER.error("Invalid related feeds response: %s", error)
             raise ValueError(f"Invalid related feeds response: {error}") from error
@@ -1292,78 +1194,31 @@ class AlationDataProduct(RequestHandler):
         updated_version = DataProductVersion.from_api_response(response)
         return JobDetails.from_api_response(self._map_request_success_to_job_details(response_data=updated_version))
 
-    @overload
-    def get_data_product(self, data_product_id: str, output_format: Literal["dataproduct"] = "dataproduct") -> DataProduct:
-        """Retrieve a data product as a model.
-
-        Args:
-            data_product_id (str): Non-empty identifier of the product to retrieve.
-            output_format (Literal["dataproduct"]): Model output, the default.
-
-        Returns:
-            DataProduct: Product details returned by the API.
-        """
-
-    @overload
-    def get_data_product(self, data_product_id: str, output_format: Literal["yaml"]) -> str:
-        """Retrieve a data product specification as YAML.
-
-        Args:
-            data_product_id (str): Non-empty identifier of the product to retrieve.
-            output_format (Literal["yaml"]): YAML specification output.
-
-        Returns:
-            str: Product specification as YAML.
-        """
-
-    @overload
-    def get_data_product(self, data_product_id: str, output_format: Literal["json"]) -> dict[str, Any]:
-        """Retrieve a data product specification as a JSON dictionary.
-
-        Args:
-            data_product_id (str): Non-empty identifier of the product to retrieve.
-            output_format (Literal["json"]): JSON specification output.
-
-        Returns:
-            dict[str, Any]: Original JSON specification, including extension fields.
-        """
-
-    def get_data_product(
-        self,
-        data_product_id: str,
-        output_format: Literal["dataproduct", "yaml", "json"] = "dataproduct",
-    ) -> DataProduct | str | dict[str, Any]:
+    def get_data_product(self, data_product_id: str) -> DataProduct:
         """Retrieve a data product by its product identifier.
 
         Args:
             data_product_id (str): Non-empty identifier of the product to retrieve.
-            output_format (Literal["dataproduct", "yaml", "json"], optional): Return
-                a DataProduct model (the default), its specification as YAML, or
-                its JSON specification as a dictionary. Use YAML or JSON output
-                when your data product contains custom x-properties.
 
         Returns:
-            DataProduct | str | dict[str, Any]: Product details by default. With
-            "yaml", returns the API's non-empty spec_yaml unchanged, or serializes
-            spec_json to YAML when spec_yaml is unavailable. With "json", returns
-            the API's non-empty spec_json dictionary unchanged. Extension fields
-            are preserved in both YAML and JSON output.
+            DataProduct: Product details with the typed specification in spec and
+            the original API values in spec_yaml and spec_json.
 
         Raises:
             InvalidPostBody: If the product identifier is missing.
-            ValueError: If output_format is unsupported, YAML is requested with
-                no non-empty YAML or JSON specification, or JSON is requested with
-                no non-empty spec_json dictionary.
+            ValueError: If the returned specification cannot be mapped.
+            requests.HTTPError: If the API rejects the request.
+
+        Official documentation: https://developer.alation.com/dev/reference/get_data_product
         """
         self._validate_identifier(data_product_id, "product_id")
-        self._validate_output_format(output_format)
 
-        LOGGER.info(f"Fetching data product '{data_product_id}' as {output_format}.")
+        LOGGER.info(f"Fetching data product '{data_product_id}'.")
         response = self.get(
             url=f"/dps/integration/data-products/v1/data-product/{data_product_id}/",
             pagination=False,
         )
-        return self._format_data_product_response(response, data_product_id, output_format)
+        return DataProduct.from_api_response(response)
 
     def delete_data_product(self, product_id: str) -> JobDetails:
         """Delete a data product by its product identifier.
@@ -1388,86 +1243,33 @@ class AlationDataProduct(RequestHandler):
         else:
             return JobDetails.from_api_response(body_params = response)
 
-    @overload
-    def get_data_product_version(self, product_id: str, version_id: str, output_format: Literal["dataproduct"] = "dataproduct") -> DataProduct:
-        """Retrieve a data product version as a model.
-
-        Args:
-            product_id (str): Non-empty identifier of the data product.
-            version_id (str): Non-empty identifier of the version to retrieve.
-            output_format (Literal["dataproduct"]): Model output, the default.
-
-        Returns:
-            DataProduct: Product details for the requested version.
-        """
-
-    @overload
-    def get_data_product_version(self, product_id: str, version_id: str, output_format: Literal["yaml"]) -> str:
-        """Retrieve a data product version's specification as YAML.
-
-        Args:
-            product_id (str): Non-empty identifier of the data product.
-            version_id (str): Non-empty identifier of the version to retrieve.
-            output_format (Literal["yaml"]): YAML specification output.
-
-        Returns:
-            str: Specification of the requested version as YAML.
-        """
-
-    @overload
-    def get_data_product_version(self, product_id: str, version_id: str, output_format: Literal["json"]) -> dict[str, Any]:
-        """Retrieve a data product version's specification as a JSON dictionary.
-
-        Args:
-            product_id (str): Non-empty identifier of the data product.
-            version_id (str): Non-empty identifier of the version to retrieve.
-            output_format (Literal["json"]): JSON specification output.
-
-        Returns:
-            dict[str, Any]: Original JSON specification, including extension fields.
-        """
-
-    def get_data_product_version(
-        self,
-        product_id: str,
-        version_id: str,
-        output_format: Literal["dataproduct", "yaml", "json"] = "dataproduct",
-    ) -> DataProduct | str | dict[str, Any]:
+    def get_data_product_version(self, product_id: str, version_id: str) -> DataProduct:
         """Retrieve the details and specification of a particular product version.
 
         Args:
             product_id (str): Non-empty identifier of the data product.
             version_id (str): Non-empty identifier of the version to retrieve.
-            output_format (Literal["dataproduct", "yaml", "json"], optional): Return
-                a DataProduct model (the default), its specification as YAML, or
-                its JSON specification as a dictionary. Use YAML or JSON output
-                when your data product contains custom x-properties.
 
         Returns:
-            DataProduct | str | dict[str, Any]: Product details for the requested
-            version by default. With "yaml", returns the API's non-empty spec_yaml
-            unchanged, or serializes spec_json to YAML when spec_yaml is unavailable.
-            With "json", returns the API's non-empty spec_json dictionary unchanged.
-            Extension fields are preserved in both YAML and JSON output.
+            DataProduct: Version details with the typed specification in spec and
+            the original API values in spec_yaml and spec_json.
 
         Raises:
             InvalidPostBody: If the product or version identifier is missing.
-            ValueError: If output_format is unsupported, YAML is requested with
-                no non-empty YAML or JSON specification, or JSON is requested with
-                no non-empty spec_json dictionary.
+            ValueError: If the returned specification cannot be mapped.
+            requests.HTTPError: If the API rejects the request.
 
-        Official documentation: https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/data-products/get_data_product_version
+        Official documentation: https://developer.alation.com/dev/reference/get_data_product_version
         """
         self._validate_identifier(product_id, "product_id")
         self._validate_identifier(version_id, "version_id")
-        self._validate_output_format(output_format)
 
-        LOGGER.info(f"Fetching data product '{product_id}' version '{version_id}' as {output_format}.")
+        LOGGER.info(f"Fetching data product '{product_id}' version '{version_id}'.")
         response = self.get(
             url=f"/dps/integration/data-products/v1/data-product/{product_id}/version/{version_id}/",
             pagination=False,
         )
-        return self._format_data_product_response(response, product_id, output_format)
+        return DataProduct.from_api_response(response)
 
     def update_data_product_version_status(
         self,
@@ -1601,18 +1403,17 @@ class AlationDataProduct(RequestHandler):
         """
         validate_query_params(query_params, DataMarketplaceParams)
         params = query_params.generate_params_dict() if query_params else {}
-        paginate = self._paginate_when_unbounded(query_params)
-        if paginate:
-            params["limit"] = self.page_size
 
         LOGGER.info("Fetching data marketplaces.")
         marketplaces: list[DataMarketplace] = []
-        while True:
-            response = self.get(
-                url="/dps/integration/data-products/v1/marketplace/",
-                query_params=params,
-                pagination=False,
-            )
+        for response in self._iter_offset_pages(
+            url="/dps/integration/data-products/v1/marketplace/",
+            query_params=params,
+            pagination=self._paginate_when_unbounded(query_params),
+            offset_param="skip",
+            items_key="data",
+            total_key="total",
+        ):
             marketplace_data = response.get("data") if isinstance(response, dict) else response
             total = response.get("total") if isinstance(response, dict) else None
 
@@ -1626,15 +1427,7 @@ class AlationDataProduct(RequestHandler):
                 raise ValueError(message)
 
             marketplaces.extend(DataMarketplace.from_api_response(item) for item in marketplace_data)
-            if not paginate or total is None or len(marketplaces) >= total:
-                return marketplaces
-            if not marketplace_data:
-                message = "Marketplace pagination returned an empty page before reaching 'total'."
-                LOGGER.error(message)
-                raise ValueError(message)
-
-            params["skip"] = len(marketplaces)
-            LOGGER.debug("Fetching more data marketplaces at offset %s.", params["skip"])
+        return marketplaces
 
     def create_data_marketplace(
         self,
@@ -1717,31 +1510,57 @@ class AlationDataProduct(RequestHandler):
         marketplace_id: str,
         query_params: DataMarketplaceParams | None = None,
     ) -> DataMarketplace:
-        """Retrieve a marketplace and any product information supplied by the API.
+        """Retrieve a marketplace and paginate its products using the API's product count.
 
         Args:
             marketplace_id (str): Non-empty identifier of the marketplace to retrieve.
             query_params (DataMarketplaceParams, optional): Limit and offset to send
-                with the detail request. Defaults to None. This method does not
-                automatically fetch additional pages.
+                with the detail request. Set either to fetch a single page. Defaults
+                to None, which fetches all product pages when the API supplies a count.
 
         Returns:
             DataMarketplace: Marketplace details, including its specification,
             products, and product count when provided by the API.
 
-        Official documentation: https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/data-marketplaces/get_data_marketplace
+        Raises:
+            ValueError: If the response or product count is invalid, or a page is
+                empty before reaching the reported product count.
+            requests.HTTPError: If any page request fails.
+
+        Official documentation: https://developer.alation.com/dev/reference/get_data_marketplace
         """
         self._validate_identifier(marketplace_id, "marketplace_id")
         validate_query_params(query_params, DataMarketplaceParams)
-        params = query_params.generate_params_dict() if query_params else None
+        params = query_params.generate_params_dict() if query_params is not None else {}
 
+        url = f"/dps/integration/data-products/v1/marketplace/{marketplace_id}/"
         LOGGER.info("Fetching data marketplace '%s'.", marketplace_id)
-        response = self.get(
-            url=f"/dps/integration/data-products/v1/marketplace/{marketplace_id}/",
+        marketplace: DataMarketplace | None = None
+        for response in self._iter_offset_pages(
+            url,
             query_params=params,
-            pagination=False,
-        )
-        return DataMarketplace.from_api_response(response)
+            pagination=self._paginate_when_unbounded(query_params),
+            offset_param="skip",
+            items_key="products",
+            total_key="products_total",
+            use_first_page_total=True,
+        ):
+            if not isinstance(response, dict):
+                message = "Marketplace detail responses must be objects."
+                LOGGER.error(message)
+                raise ValueError(message)
+
+            page = DataMarketplace.from_api_response(response)
+            if marketplace is None:
+                marketplace = page
+            else:
+                marketplace.products.extend(page.products)
+
+        if marketplace is None:
+            message = "No marketplace detail page was returned."
+            LOGGER.error(message)
+            raise ValueError(message)
+        return marketplace
 
     def delete_data_marketplace(self, marketplace_id: str) -> JobDetails:
         """Delete a data marketplace by its identifier.
