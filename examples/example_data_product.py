@@ -5,17 +5,21 @@ Configure the ``config.ini`` file beside this script before running it:
 - ``[api]``: ALATION_BASE_URL and either refresh-token or OAuth credentials.
 - ``[data_product]``: schema and example item types, product/version/marketplace IDs, JSON spec definitions,
   update values, search text, pagination, bookmark, review and workflow filters,
+  notification ID, content, creation options, list filters, and email settings,
   marketplace listing filters, approval request ID and comment, and permission subject.
 - ``[data_product_examples]``: switches selecting the examples to run.
 
 HTTPS requests use the operating system's trusted certificates through Truststore.
 
+
 All switches in config.sample.ini are disabled initially. Enable create switches
 for new objects, or supply existing IDs for individual get/update examples.
 Publishing requires a ready product version. Permission examples require an
 existing test user or group with the configured subject ID.
-Cleanup runs last: unpublish, delete permission, delete version, delete product,
-and delete marketplace. Enable cleanup switches only for disposable objects.
+
+Cleanup runs last. The cleanup switches control soft and permanent notification deletion,
+bookmark removal, unpublishing, and deletion of permissions, versions, products, and
+marketplaces. Enable cleanup switches only for disposable objects.
 """
 
 import configparser
@@ -256,6 +260,7 @@ if example_switches.getboolean("FETCH_A_SINGLE_DATA_PRODUCT"):
         logging.info(f"Data product specification as JSON:\n{json.dumps(data_product.spec_json, indent=2, ensure_ascii=False)}")
 
 
+
 # ================================
 # CREATE A MANUAL DATA PRODUCT NOTIFICATION
 # ================================
@@ -464,8 +469,6 @@ if example_switches.getboolean("TRIGGER_DRIFT_CHECK", fallback=False):
     )
     logging.info(f"Drift check completed with status {drift_check_job.status}, peer_created={drift_check_job.result.peer_created}.")
 
-
-
 # ================================
 # FETCH MARKETPLACE DETAILS
 # ================================
@@ -607,6 +610,17 @@ if example_switches.getboolean("UPDATE_DATA_PRODUCT"):
 
 
 # TODO: Do we have an active draft at this stage? Can we use the active draft endpoint here?
+
+# ================================
+# PARTIALLY UPDATE THE LATEST DATA PRODUCT VERSION
+# ================================
+
+# To enable Chat with Data, set DATA_PRODUCT_PARTIAL_UPDATE to {"chat_enabled": true}.
+if example_switches.getboolean("PARTIAL_UPDATE_DATA_PRODUCT", fallback=False):
+    partial_update = allie.DataProductVersionPartialUpdate(**json.loads(data_product_settings["DATA_PRODUCT_PARTIAL_UPDATE"]))
+    partial_update_job = alation.data_product.partial_update_data_product(product_id=DATA_PRODUCT_ID, update=partial_update)
+    logging.info(f"Partial update of data product '{DATA_PRODUCT_ID}' version '{partial_update_job.result.version_id}': {partial_update_job.status}")
+
 
 # ================================
 # UPDATE DATA PRODUCT SYNC CONFIGURATION

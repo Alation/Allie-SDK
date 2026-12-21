@@ -2735,8 +2735,28 @@ class TestDataProductMethods:
         assert job.result.related_assets_enabled is True
         assert job.result.delivery_systems_enabled is False
         assert job.result.release_notes is None
+<<<<<<< HEAD
         assert isinstance(job.result.spec, DataProductSpec)
         assert job.result.spec_json == build_data_product_spec().generate_api_payload()
+=======
+        assert isinstance(job.result.spec_json, DataProductSpec)
+
+    def test_partial_update_data_product_rejects_empty_update(self, requests_mock: Mocker, caplog: pytest.LogCaptureFixture) -> None:
+        """Verify that an empty update logs a warning and makes no request.
+
+        Args:
+            requests_mock: Fixture intercepting HTTP requests.
+            caplog: Fixture capturing log records.
+
+        Returns:
+            None. Assertions check the exception, warning, and absence of a request.
+        """
+        with pytest.raises(InvalidPostBody, match="must include at least one field"):
+            self.mock_data_product.partial_update_data_product("sales", allie.DataProductVersionPartialUpdate())
+
+        assert any(record.levelname == "WARNING" and "must include at least one field" in record.message for record in caplog.records)
+        assert not requests_mock.called
+>>>>>>> main
 
     @pytest.mark.parametrize(
         ("product_id", "update", "error", "message"),

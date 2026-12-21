@@ -46,6 +46,8 @@ from ..models.data_product_model import (
     DataProductSourceCreate,
     DataProductSourceResponse,
     DataProductSpec,
+    DataProductVersion,
+    DataProductVersionPartialUpdate,
     DataProductSyncConfigResponse,
     DataProductSyncConfigUpdate,
     DataProductVersion,
@@ -1161,13 +1163,14 @@ class AlationDataProduct(RequestHandler):
 
         Args:
             product_id: External identifier of the data product.
-            update: Fields to include in the PATCH request.
+            update: At least one field to include in the PATCH request.
 
         Returns:
             JobDetails with the updated DataProductVersion in result.
 
         Raises:
-            InvalidPostBody: If the identifier or update is missing or a field is invalid.
+            InvalidPostBody: If the identifier is missing, the update is missing or empty,
+                or a field is invalid.
             UnsupportedPostBody: If update is not a DataProductVersionPartialUpdate.
             requests.HTTPError: If the API rejects the request.
             TypeError: If the API does not return a JSON object.
@@ -1179,6 +1182,10 @@ class AlationDataProduct(RequestHandler):
             raise InvalidPostBody("'update' is required for the Data Products request.")
         validate_rest_payload(payload=[update], expected_types=(DataProductVersionPartialUpdate,))
         payload = update.generate_api_payload()
+        if not payload:
+            message = "'update' must include at least one field for a partial data product update."
+            LOGGER.warning(message)
+            raise InvalidPostBody(message)
 
         LOGGER.info(f"Partially updating the latest version of data product '{product_id}'.")
         encoded_product_id = quote(product_id, safe=":")
