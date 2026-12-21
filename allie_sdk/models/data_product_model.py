@@ -2698,39 +2698,6 @@ class PublishInfo(BaseClass):
 
 
 @dataclass(kw_only=True)
-class ProductReportResult(BaseClass):
-    """Report result payload for a single data product."""
-
-    report_key: str  | None = field(default=None)
-    value: Any = field(default=None)
-    extra_fields: dict[str, Any] = field(default_factory=dict)
-
-    @classmethod
-    def from_api_response(cls, body_params: dict) -> ProductReportResult:
-        body = dict(body_params)
-        report_key = body.pop("report_key", None)
-        value = body.pop("value", None)
-        extra_fields = body.pop("extra_fields", {}) or {}
-        if body:
-            extra_fields = {**body, **extra_fields}
-        return cls(report_key=report_key, value=value, extra_fields=extra_fields)
-
-    def generate_api_payload(self) -> dict[str, Any]:
-        """Generate the API payload for a product report result."""
-
-        if self.report_key is None:
-            raise InvalidPostBody("'report_key' is a required field for Product Report payload bodies")
-
-        payload = {
-            "report_key": self.report_key,
-            "value": self.value,
-        }
-        if self.extra_fields:
-            payload.update(self.extra_fields)
-        return payload
-
-
-@dataclass(kw_only=True)
 class DataProductCheckStandard(BaseClass):
     """Standard used when checking a product against marketplace rules.
 

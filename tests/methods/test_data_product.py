@@ -2735,11 +2735,8 @@ class TestDataProductMethods:
         assert job.result.related_assets_enabled is True
         assert job.result.delivery_systems_enabled is False
         assert job.result.release_notes is None
-<<<<<<< HEAD
         assert isinstance(job.result.spec, DataProductSpec)
         assert job.result.spec_json == build_data_product_spec().generate_api_payload()
-=======
-        assert isinstance(job.result.spec_json, DataProductSpec)
 
     def test_partial_update_data_product_rejects_empty_update(self, requests_mock: Mocker, caplog: pytest.LogCaptureFixture) -> None:
         """Verify that an empty update logs a warning and makes no request.
@@ -2756,7 +2753,6 @@ class TestDataProductMethods:
 
         assert any(record.levelname == "WARNING" and "must include at least one field" in record.message for record in caplog.records)
         assert not requests_mock.called
->>>>>>> main
 
     @pytest.mark.parametrize(
         ("product_id", "update", "error", "message"),
@@ -3360,27 +3356,28 @@ class TestDataProductMethods:
 
     @pytest.mark.parametrize("payload_format", ["model", "dict", "yaml"])
     def test_update_data_marketplace_returns_job(self, requests_mock: Mocker, payload_format: str) -> None:
-        """Verify marketplace updates return a job containing typed marketplace details.
+        """Verify marketplace updates preserve response fields when the API omits the message.
 
         Args:
             requests_mock (Mocker): Fixture intercepting HTTP requests.
             payload_format (str): Model, dictionary, or YAML request format.
 
         Returns:
-            None: Assertions verify operation status, nested models, and the request.
+            None: Assertions verify the job status, response payload, and submitted specification.
         """
         specification = build_marketplace_spec()
         specification_yaml = "marketplace:\n  marketplaceId: finance:public\n"
+        response_body = {
+            "external_marketplace_id": "finance:public",
+            "name": "Finance Marketplace",
+            "spec": specification.generate_api_payload(),
+            "spec_yaml": specification_yaml,
+            "products": [{"product_id": "finance:last_quarter_sales", "version_id": "1.0.0"}],
+            "products_total": 1,
+        }
         requests_mock.put(
             "/dps/integration/data-products/v1/marketplace/",
-            json={
-                "external_marketplace_id": "finance:public",
-                "name": "Finance Marketplace",
-                "spec": specification.generate_api_payload(),
-                "spec_yaml": specification_yaml,
-                "products": [{"product_id": "finance:last_quarter_sales", "version_id": "1.0.0"}],
-                "products_total": 1,
-            },
+            json=response_body,
             status_code=200,
         )
         marketplace_spec: DataMarketplaceSpec | dict[str, object] | str = specification
@@ -3391,24 +3388,33 @@ class TestDataProductMethods:
 
         result = self.mock_data_product.update_data_marketplace(marketplace_spec)
 
-        assert isinstance(result, JobDetails)
-        assert result.status == "successful"
-        assert result.msg == ""
-        assert isinstance(result.result, DataMarketplace)
-        assert result.result.external_marketplace_id == "finance:public"
-        assert result.result.name == "Finance Marketplace"
-        assert isinstance(result.result.spec, DataMarketplaceSpec)
-        assert result.result.spec.marketplace.en.name == "Finance Marketplace"
-        assert result.result.spec_yaml == specification_yaml
-        assert isinstance(result.result.products[0], DataProduct)
-        assert result.result.products[0].product_id == "finance:last_quarter_sales"
-        assert result.result.products_total == 1
+        assert result == JobDetails(status="successful", msg="", result=response_body)
         request = requests_mock.request_history[0]
         if payload_format == "yaml":
             assert request.headers["Content-Type"] == "application/x-yaml; charset=utf-8"
             assert request.text == specification_yaml
         else:
             assert json.loads(request.text) == specification.generate_api_payload()
+
+    @pytest.mark.parametrize("details", [{}, {"external_marketplace_id": "finance:public"}])
+    def test_update_data_marketplace_returns_message(self, requests_mock: Mocker, details: dict[str, str]) -> None:
+        """Verify the update message is separate from any marketplace details.
+
+        Args:
+            requests_mock (Mocker): Fixture intercepting HTTP requests.
+            details (dict[str, str]): Additional fields returned alongside the message.
+
+        Returns:
+            None: Assertions verify the job message and remaining result fields.
+
+        Official documentation: https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/data-marketplaces/update_data_marketplace
+        """
+        message = "Marketplace with ID: finance:public successfully updated."
+        requests_mock.put("/dps/integration/data-products/v1/marketplace/", json={"message": message, **details})
+
+        job = self.mock_data_product.update_data_marketplace(build_marketplace_spec())
+
+        assert job == JobDetails(status="successful", msg=message, result=details or None)
 
     def test_update_data_marketplace_raises_http_error(self, requests_mock: Mocker) -> None:
         """Verify a rejected marketplace update raises an HTTP error.

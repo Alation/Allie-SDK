@@ -24,7 +24,7 @@ Run `python example_data_product.py` from the `examples` directory after selecti
 switches. Every switch is initially `False`. Enable the create, get, and update
 switches together for a lifecycle demonstration, or supply existing object IDs
 when running selected examples. Enable `PARTIAL_UPDATE_DATA_PRODUCT` and set
-`DATA_PRODUCT_PARTIAL_UPDATE` to a JSON object with the fields you want to send
+`DATA_PRODUCT_PARTIAL_UPDATE_JSON` to a JSON object with the fields you want to send
 to the latest version. Set `VERSION_STATUS=ready` and enable
 `UPDATE_DATA_PRODUCT_VERSION_STATUS` before publishing a draft version.
 For permission examples, set `PERMISSION_SUBJECT_ID` to an existing test user or

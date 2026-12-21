@@ -1486,9 +1486,9 @@ class AlationDataProduct(RequestHandler):
                 are validated locally; YAML is sent directly to the API.
 
         Returns:
-            JobDetails: Operation status with the updated DataMarketplace in
-            result, including any specification and product information supplied
-            by the API.
+            JobDetails: Operation status with the API message in msg. The result
+            contains any remaining response fields as a dictionary, or None
+            when the API returns only a message.
 
         Official documentation: https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/data-marketplaces/update_data_marketplace
         """
@@ -1506,10 +1506,10 @@ class AlationDataProduct(RequestHandler):
         )
         if not isinstance(response, dict):
             raise TypeError(f"Expected a dictionary, got {type(response).__name__}")
-        else:
-            updated_marketplace = DataMarketplace.from_api_response(response)
 
-        mapped_response = self._map_request_success_to_job_details(response_data=updated_marketplace)
+        marketplace_details = response.copy()
+        message = marketplace_details.pop("message", "")
+        mapped_response = self._map_request_success_to_job_details(response_data=marketplace_details or None, msg=message)
         return JobDetails.from_api_response(mapped_response)
 
     def get_data_marketplace(

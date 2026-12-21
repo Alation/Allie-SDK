@@ -198,17 +198,6 @@ marketplace_spec = allie.DataMarketplaceSpec(
     )
 )
 
-# ================================ TODO: Move this further down to where we start dealing with marketplace methods
-# CREATE DATA MARKETPLACE
-# ================================
-
-if example_switches.getboolean("CREATE_DATA_MARKETPLACE"):
-    create_marketplace_result = alation.data_product.create_data_marketplace(marketplace_spec=marketplace_spec)
-    if create_marketplace_result is not None:
-        logging.info(f"Create marketplace status: {create_marketplace_result.status}. Message: {create_marketplace_result.msg}")
-    else:
-        logging.info("Create marketplace request succeeded with an empty response.")
-
 # ================================
 # CREATE DATA PRODUCT
 # ================================
@@ -259,7 +248,17 @@ if example_switches.getboolean("FETCH_A_SINGLE_DATA_PRODUCT"):
     if data_product.spec_json is not None:
         logging.info(f"Data product specification as JSON:\n{json.dumps(data_product.spec_json, indent=2, ensure_ascii=False)}")
 
+# ================================
+# PARTIALLY UPDATE THE LATEST DATA PRODUCT VERSION
+# ================================
 
+# To enable Chat with Data, set DATA_PRODUCT_PARTIAL_UPDATE_JSON to {"chat_enabled": true}.
+if example_switches.getboolean("PARTIAL_UPDATE_DATA_PRODUCT", fallback='{"chat_enabled": true}'):
+    setting_changes_json = data_product_settings["DATA_PRODUCT_PARTIAL_UPDATE_JSON"]
+    setting_changes = json.loads(setting_changes_json)
+    partial_update = allie.DataProductVersionPartialUpdate(**setting_changes)
+    partial_update_job = alation.data_product.partial_update_data_product(product_id=DATA_PRODUCT_ID, update=partial_update)
+    logging.info(f"Partial update of data product '{DATA_PRODUCT_ID}' version '{partial_update_job.result.version_id}': {partial_update_job.status}")
 
 # ================================
 # CREATE A MANUAL DATA PRODUCT NOTIFICATION
@@ -330,22 +329,6 @@ if example_switches.getboolean("UPDATE_DATA_PRODUCT_NOTIFICATION_SETTINGS", fall
     settings_job = alation.data_product.update_data_product_notification_settings(product_id=DATA_PRODUCT_ID, settings=settings_update)
     logging.info(f"Updated notification settings for {DATA_PRODUCT_ID} to {settings_job.result}.")
 
-# ================================ TODO: Move further down, at least after CwD is switched on?
-# LIST FEEDS LINKED TO A DATA PRODUCT
-# ================================
-
-if example_switches.getboolean("LIST_RELATED_FEEDS", fallback=False):
-    related_feeds = alation.data_product.get_related_feeds(
-        external_product_id=DATA_PRODUCT_ID,
-        query_params=allie.DataProductRelatedFeedsParams(
-            limit=data_product_settings.getint("RELATED_FEEDS_LIMIT", fallback=None),
-            offset=data_product_settings.getint("RELATED_FEEDS_OFFSET", fallback=None),
-        ),
-    )
-    logging.info(f"Fetched {len(related_feeds.results)} of {related_feeds.count} visible feeds linked to {DATA_PRODUCT_ID}.")
-    for feed in related_feeds.results:
-        logging.info(f"Feed {feed.external_feed_id} has {feed.page_count} page(s).")
-
 
 # ================================
 # LIST DATA PRODUCTS
@@ -360,8 +343,6 @@ if example_switches.getboolean("LIST_DATA_PRODUCTS"):
     )
     logging.info(f"Fetched {len(data_products)} data product row(s).")
 
-
-
 # ================================
 # BOOKMARK A DATA PRODUCT
 # ================================
@@ -370,14 +351,14 @@ if example_switches.getboolean("BOOKMARK_DATA_PRODUCT", fallback=False):
     bookmark_job = alation.data_product.bookmark_data_product(product_id=DATA_PRODUCT_ID)
     logging.info(f"{DATA_PRODUCT_ID}: {bookmark_job.result['message']}")
 
-# ================================ TODO: Ideally this should be after we published the data product since we filter on the marketplace
+# ================================ 
 # LIST BOOKMARKED DATA PRODUCTS
 # ================================
 
 if example_switches.getboolean("LIST_BOOKMARKED_DATA_PRODUCTS", fallback=False):
     bookmarks = alation.data_product.get_bookmarked_data_products(
         query_params=allie.BookmarkedDataProductParams(
-            marketplace_id=data_product_settings.get("MARKETPLACE_ID", fallback="").strip() or None,
+            # marketplace_id=data_product_settings.get("MARKETPLACE_ID", fallback="").strip() or None, # disabling since marketplace doesn't exist yet
             show_pending_reviews=data_product_settings.getboolean("BOOKMARKS_SHOW_PENDING_REVIEWS", fallback=False),
         )
     )
@@ -388,43 +369,6 @@ if example_switches.getboolean("LIST_BOOKMARKED_DATA_PRODUCTS", fallback=False):
             logging.info(f"{product.bookmark_count} user(s) in the tenant bookmarked this product.")
         if product.pending_review_count is not None:
             logging.info(f"This product has {product.pending_review_count} pending review(s).")
-
-# ================================ TODO: Move this further down after the publishing request review gets triggered
-# LIST OWNED PRODUCTS WITH PENDING REVIEWS
-# ================================
-
-if example_switches.getboolean("LIST_DATA_PRODUCT_REVIEWS", fallback=False):
-    pending_reviews = alation.data_product.get_data_product_reviews(
-        query_params=allie.DataProductReviewsParams(
-            items_limit=data_product_settings.getint("REVIEWS_ITEMS_LIMIT", fallback=100),
-            include_contract_alerts=data_product_settings.getboolean("REVIEWS_INCLUDE_CONTRACT_ALERTS", fallback=True),
-        )
-    )
-    logging.info(f"Found {pending_reviews.total_pending_count} pending review item(s) across {pending_reviews.total} owned product(s).")
-    for product_reviews in pending_reviews.data:
-        logging.info(f"{product_reviews.external_product_id} has {product_reviews.total_count} pending review item(s) and returned {product_reviews.count}.")
-        for review in product_reviews.items:
-            if isinstance(review, allie.DataProductContractReviewItem):
-                logging.info(f"Version {review.external_version_id} has {review.count} open contract issue(s).")
-            else:
-                logging.info(f"Version {review.external_version_id} has a pending {review.type} peer revision ({review.target_id}).")
-
-
-# ================================ TODO: Move this further down. This kicks in when we change a data product that's already published.
-# LIST ACTIVE-DRAFT CANDIDATES
-# ================================
-
-if example_switches.getboolean("LIST_DATA_PRODUCT_ACTIVE_DRAFTS", fallback=False):
-    active_drafts = alation.data_product.get_data_product_active_drafts(
-        product_id=DATA_PRODUCT_ID,
-        marketplace_id=MARKETPLACE_ID.strip() or None,
-    )
-    logging.info(f"Found {len(active_drafts.candidates)} active-draft candidate(s) in {active_drafts.marketplace_id}.")
-    if active_drafts.resolved_version_id is not None:
-        logging.info(f"Alation would select version {active_drafts.resolved_version_id}.")
-    for candidate in active_drafts.candidates:
-        logging.info(f"Candidate version {candidate.version_id} has status {candidate.status}.")
-
 
 # ================================
 # FETCH A DATA PRODUCT VERSION
@@ -469,6 +413,18 @@ if example_switches.getboolean("TRIGGER_DRIFT_CHECK", fallback=False):
     )
     logging.info(f"Drift check completed with status {drift_check_job.status}, peer_created={drift_check_job.result.peer_created}.")
 
+
+# ================================
+# CREATE DATA MARKETPLACE
+# ================================
+
+if example_switches.getboolean("CREATE_DATA_MARKETPLACE"):
+    create_marketplace_result = alation.data_product.create_data_marketplace(marketplace_spec=marketplace_spec)
+    if create_marketplace_result is not None:
+        logging.info(f"Create marketplace status: {create_marketplace_result.status}. Message: {create_marketplace_result.msg}")
+    else:
+        logging.info("Create marketplace request succeeded with an empty response.")
+
 # ================================
 # FETCH MARKETPLACE DETAILS
 # ================================
@@ -494,9 +450,7 @@ if example_switches.getboolean("LIST_DATA_MARKETPLACES"):
 if example_switches.getboolean("UPDATE_DATA_MARKETPLACE"):
     marketplace_spec.marketplace.en.description = data_product_settings["UPDATED_MARKETPLACE_DESCRIPTION"]
     update_result = alation.data_product.update_data_marketplace(marketplace_spec=marketplace_spec)
-    updated_marketplace = update_result.result
-    logging.info(f"Marketplace update status: {update_result.status}.")
-    logging.info(f"Updated marketplace {updated_marketplace.external_marketplace_id}.")
+    logging.info(f"Marketplace update status: {update_result.status}. Message: {update_result.msg}")
 
 # ================================
 # PUBLISH PRODUCT TO MARKETPLACE
@@ -609,17 +563,20 @@ if example_switches.getboolean("UPDATE_DATA_PRODUCT"):
     logging.info(f"Update data product result: {updated_data_product}")
 
 
-# TODO: Do we have an active draft at this stage? Can we use the active draft endpoint here?
-
 # ================================
-# PARTIALLY UPDATE THE LATEST DATA PRODUCT VERSION
+# LIST ACTIVE-DRAFT CANDIDATES
 # ================================
 
-# To enable Chat with Data, set DATA_PRODUCT_PARTIAL_UPDATE to {"chat_enabled": true}.
-if example_switches.getboolean("PARTIAL_UPDATE_DATA_PRODUCT", fallback=False):
-    partial_update = allie.DataProductVersionPartialUpdate(**json.loads(data_product_settings["DATA_PRODUCT_PARTIAL_UPDATE"]))
-    partial_update_job = alation.data_product.partial_update_data_product(product_id=DATA_PRODUCT_ID, update=partial_update)
-    logging.info(f"Partial update of data product '{DATA_PRODUCT_ID}' version '{partial_update_job.result.version_id}': {partial_update_job.status}")
+if example_switches.getboolean("LIST_DATA_PRODUCT_ACTIVE_DRAFTS", fallback=False):
+    active_drafts = alation.data_product.get_data_product_active_drafts(
+        product_id=DATA_PRODUCT_ID,
+        marketplace_id=MARKETPLACE_ID.strip() or None,
+    )
+    logging.info(f"Found {len(active_drafts.candidates)} active-draft candidate(s) in {active_drafts.marketplace_id}.")
+    if active_drafts.resolved_version_id is not None:
+        logging.info(f"Alation would select version {active_drafts.resolved_version_id}.")
+    for candidate in active_drafts.candidates:
+        logging.info(f"Candidate version {candidate.version_id} has status {candidate.status}.")
 
 
 # ================================
@@ -637,7 +594,7 @@ if example_switches.getboolean("UPDATE_DATA_PRODUCT_SYNC_CONFIG", fallback=False
     logging.info(f"Updated sync configuration for {DATA_PRODUCT_ID}: {sync_config_job.result}")
 
 # ================================
-# UPDATE A PUBLISHED DATA PRODUCT (aka Publish Changes)
+# UPDATE A PUBLISHED DATA PRODUCT (aka Publish Data Product Changes)
 # ================================
 
 r"""
@@ -658,9 +615,49 @@ if example_switches.getboolean("UPDATE_PUBLISHED_DATA_PRODUCT"):
     logging.info(f"Publication update status: {publication_job.status}")
     logging.info(f"Publication update response: {publication_job.result.message}")
     logging.info(f"Approval workflow request ID: {pending_publication_workflow_id}")
-    if pending_publication_workflow_id and approve_workflow(alation, pending_publication_workflow_id, "Contact email address updated."):
+    if pending_publication_workflow_id and approve_workflow(
+        alation = alation, 
+        pending_publication_workflow_id = pending_publication_workflow_id, 
+        comment= "Contact email address updated."
+        ):
         pending_publication_workflow_id = None
 
+
+# ================================ 
+# LIST OWNED PRODUCTS WITH PENDING REVIEWS
+# ================================
+
+if example_switches.getboolean("LIST_DATA_PRODUCT_REVIEWS", fallback=False):
+    pending_reviews = alation.data_product.get_data_product_reviews(
+        query_params=allie.DataProductReviewsParams(
+            items_limit=data_product_settings.getint("REVIEWS_ITEMS_LIMIT", fallback=100),
+            include_contract_alerts=data_product_settings.getboolean("REVIEWS_INCLUDE_CONTRACT_ALERTS", fallback=True),
+        )
+    )
+    logging.info(f"Found {pending_reviews.total_pending_count} pending review item(s) across {pending_reviews.total} owned product(s).")
+    for product_reviews in pending_reviews.data:
+        logging.info(f"{product_reviews.external_product_id} has {product_reviews.total_count} pending review item(s) and returned {product_reviews.count}.")
+        for review in product_reviews.items:
+            if isinstance(review, allie.DataProductContractReviewItem):
+                logging.info(f"Version {review.external_version_id} has {review.count} open contract issue(s).")
+            else:
+                logging.info(f"Version {review.external_version_id} has a pending {review.type} peer revision ({review.target_id}).")
+
+# ================================ 
+# LIST FEEDS LINKED TO A DATA PRODUCT
+# ================================
+
+if example_switches.getboolean("LIST_RELATED_FEEDS", fallback=False):
+    related_feeds = alation.data_product.get_related_feeds(
+        external_product_id=DATA_PRODUCT_ID,
+        query_params=allie.DataProductRelatedFeedsParams(
+            limit=data_product_settings.getint("RELATED_FEEDS_LIMIT", fallback=None),
+            offset=data_product_settings.getint("RELATED_FEEDS_OFFSET", fallback=None),
+        ),
+    )
+    logging.info(f"Fetched {len(related_feeds.results)} of {related_feeds.count} visible feeds linked to {DATA_PRODUCT_ID}.")
+    for feed in related_feeds.results:
+        logging.info(f"Feed {feed.external_feed_id} has {feed.page_count} page(s).")
 
 # ================================
 # SEARCH PRODUCTS INSIDE A MARKETPLACE

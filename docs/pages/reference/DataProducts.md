@@ -105,8 +105,8 @@ Use `DataMarketplaceSpec` when creating or updating a marketplace.
 | `DataProductWorkflowUserInfo` | Hydrated user identity used for workflow initiators, feed creators, and schedule owners (API `CreatorRef`). |
 | `DataProductWorkflowAgentSummary` | Agent identity, prompt, tags, owner, and timestamps for agent targets. |
 | `DataProductWorkflowFeedSummary` | Feed identity, page count, creator details, and timestamps for feed targets. |
-| `DataMarketplace` | Marketplace returned by list and get endpoints, and stored in `JobDetails.result` by marketplace updates. |
-| `JobDetails` | Operation status returned by version status updates, marketplace creation and updates, publication, workflow approval, deletion, and permission methods. Version status updates store a `DataProduct` in `result`; marketplace updates store a `DataMarketplace`; workflow approval stores a `DataProductWorkflowRequest`. Marketplace creation stores the API's success message in `msg`. |
+| `DataMarketplace` | Marketplace returned by list and get endpoints. |
+| `JobDetails` | Operation status returned by version status updates, marketplace creation and updates, publication, workflow approval, deletion, and permission methods. Version status updates store a `DataProduct` in `result`. Workflow approval stores a `DataProductWorkflowRequest` in `result`. Marketplace creation and updates store the API's success message in `msg`. |
 | `DataProductMarketplaceAssociation` | Marketplace association entry attached to a `DataProduct`. |
 | `DataProductVersion` | Updated version returned in `JobDetails.result` by `partial_update_data_product`. Includes display settings and release notes. |
 <<<<<<< HEAD
@@ -818,13 +818,14 @@ if creation_result is not None:
 The method returns `None` when the API response is empty. Call
 `get_data_marketplace(marketplace_id)` to retrieve the created marketplace's details.
 
-`update_data_marketplace` returns `JobDetails` with the updated `DataMarketplace`
-in `result`, including any specification and product information returned by the API:
+`update_data_marketplace` stores the API's `message` in `JobDetails.msg`.
+Any other response fields appear as a dictionary in `JobDetails.result`.
+When the API returns only a message, `result` is `None`.
 
 ```python
 update_result = alation.data_product.update_data_marketplace(marketplace_spec)
 print(update_result.status)  # successful
-print(update_result.result.external_marketplace_id)
+print(update_result.msg)
 ```
 
 ### Marketplace Filters
