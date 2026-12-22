@@ -5,20 +5,20 @@
 # See https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/customizing-your-repository/about-code-owners
 
 # Default owners: the Allie SDK maintainers.
-*                                   @diethard-at-alation @jonlanham-alation @ignaszewskir
+*                                   @diethard-at-alation @jonlanham-alation @ignaszewskir @andrzej-stefanski-alation
 
 # Release, CI and packaging: these control what is built and published to PyPI.
-/.github/                           @diethard-at-alation @jonlanham-alation @ignaszewskir
-/pyproject.toml                     @diethard-at-alation @jonlanham-alation @ignaszewskir
-/uv.lock                            @diethard-at-alation @jonlanham-alation @ignaszewskir
+/.github/                           @diethard-at-alation @jonlanham-alation @ignaszewskir @andrzej-stefanski-alation
+/pyproject.toml                     @diethard-at-alation @jonlanham-alation @ignaszewskir @andrzej-stefanski-alation
+/uv.lock                            @diethard-at-alation @jonlanham-alation @ignaszewskir @andrzej-stefanski-alation
 
 # Authentication and credential handling.
-/allie_sdk/core/                    @diethard-at-alation @jonlanham-alation @ignaszewskir
-/allie_sdk/methods/authentication.py      @diethard-at-alation @jonlanham-alation @ignaszewskir
-/allie_sdk/methods/cdm_authentication.py  @diethard-at-alation @jonlanham-alation @ignaszewskir
+/allie_sdk/core/                    @diethard-at-alation @jonlanham-alation @ignaszewskir @andrzej-stefanski-alation
+/allie_sdk/methods/authentication.py      @diethard-at-alation @jonlanham-alation @ignaszewskir @andrzej-stefanski-alation
+/allie_sdk/methods/cdm_authentication.py  @diethard-at-alation @jonlanham-alation @ignaszewskir @andrzej-stefanski-alation
 
 # Project policies and contributor/agent guidance.
-/SECURITY.md                        @diethard-at-alation @jonlanham-alation @ignaszewskir
-/CONTRIBUTING.md                    @diethard-at-alation @jonlanham-alation @ignaszewskir
-/AGENTS.md                          @diethard-at-alation @jonlanham-alation @ignaszewskir
-/LICENSE                            @diethard-at-alation @jonlanham-alation @ignaszewskir
+/SECURITY.md                        @diethard-at-alation @jonlanham-alation @ignaszewskir @andrzej-stefanski-alation
+/CONTRIBUTING.md                    @diethard-at-alation @jonlanham-alation @ignaszewskir @andrzej-stefanski-alation
+/AGENTS.md                          @diethard-at-alation @jonlanham-alation @ignaszewskir @andrzej-stefanski-alation
+/LICENSE                            @diethard-at-alation @jonlanham-alation @ignaszewskir @andrzej-stefanski-alation

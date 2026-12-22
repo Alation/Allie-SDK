@@ -13,16 +13,16 @@ classifiers = [
 ]
 keywords = ["Alation", "Allie SDK", "Alation Python SDK", "Alation SDK"]
 authors = [
-  { name="Mario Aburto", email="mario.aburto@alation.com"},
   { name="Diethard Steiner", email="diethard.steiner@alation.com"},
   { name="Jon Lanham", email="jon.lanham@alation.com"},
   { name="Radek Ignaszewski", email="radek.ignaszewski@alation.com"},
+  { name="Andrzej Stefanski", email="andrzej.stefanski@alation.com"},
 ]
 maintainers = [
-  { name="Mario Aburto", email="mario.aburto@alation.com"},
   { name="Diethard Steiner", email="diethard.steiner@alation.com"},
   { name="Jon Lanham", email="jon.lanham@alation.com"},
   { name="Radek Ignaszewski", email="radek.ignaszewski@alation.com"},
+  { name="Andrzej Stefanski", email="andrzej.stefanski@alation.com"},
 ]
 
 dependencies = [
