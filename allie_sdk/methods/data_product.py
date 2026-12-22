@@ -31,16 +31,15 @@ from ..models.data_product_model import (
     DataProductNotificationParams,
     DataProductNotificationSettings,
     DataProductNotificationSettingsUpdate,
-    DataProductNotificationsResponse,
     DataProductParams,
     DataProductPermission,
     DataProductPermissionParams,
     DataProductPublicationResponse,
     DataProductPublishParams,
+    DataProductRelatedFeed,
     DataProductRelatedFeedsParams,
-    DataProductRelatedFeedsResponse,
+    DataProductReviews,
     DataProductReviewsParams,
-    DataProductReviewsResponse,
     DataProductSearchQuery,
     DataProductSearchResponse,
     DataProductSourceCreate,
@@ -489,6 +488,8 @@ class AlationDataProduct(RequestHandler):
         marketplace_id: str | None = None,
     ) -> DataProductActiveDraftsResponse:
         """List unlisted product versions eligible to become the next marketplace listing.
+        This is basically any draft that has not been published yet. The draft can be based on an already published 
+        data product.
 
         Args:
             product_id: External identifier of the data product.
@@ -536,7 +537,7 @@ class AlationDataProduct(RequestHandler):
     def get_data_product_reviews(
         self,
         query_params: DataProductReviewsParams | None = None,
-    ) -> DataProductReviewsResponse:
+    ) -> list[DataProductReviews]:
         """List pending reviews for products the authenticated user owns and can view.
 
         Follow product page links until complete unless limit or offset is set.
@@ -547,9 +548,8 @@ class AlationDataProduct(RequestHandler):
                 and contract alert filter.
 
         Returns:
-            A DataProductReviewsResponse with typed products and review items.
-            When fetching all product pages, totals and previous come from the
-            first page and next is None.
+            list[DataProductReviews]: One entry per product with its pending
+            review items and counts. Returns an empty list when no products match.
 
         Raises:
             UnsupportedQueryParams: If query_params has the wrong model type.
@@ -563,24 +563,22 @@ class AlationDataProduct(RequestHandler):
             LOGGER.error(message)
             raise UnsupportedQueryParams(message)
 
-        params = query_params.generate_params_dict() if query_params is not None else None
+        params = query_params.generate_params_dict() if query_params is not None else {}
         LOGGER.info("Fetching pending reviews for owned data products.")
-        response_pages = self._iter_nested_pages(
-            url="/dps/integration/data-products/v1/data-product/review",
-            query_params=params,
-            pagination=self._paginate_when_unbounded(query_params),
-            require_same_path=True,
-        )
         try:
-            pages = (DataProductReviewsResponse.from_api_response(response) for response in response_pages)
-            reviews = next(pages)
-            for page in pages:
-                reviews.data.extend(page.data)
-                reviews.next = page.next
+            products = self.get_nested_results(
+                url="/dps/integration/data-products/v1/data-product/review",
+                query_params={"limit": None, **params},
+                pagination=self._paginate_when_unbounded(query_params),
+                items_key="data",
+                require_same_path=True,
+            )
+            if any(not isinstance(product, dict) for product in products):
+                raise ValueError("Product reviews response 'data' must be a list of objects.")
+            return [DataProductReviews.from_api_response(product) for product in products]
         except (TypeError, ValueError) as error:
-            LOGGER.error("Invalid product reviews response: %s", error)
+            LOGGER.error(f"Invalid product reviews response: {error}")
             raise ValueError(f"Invalid product reviews response: {error}") from error
-        return reviews
 
     @staticmethod
     def _notification_path(product_id: str, resource: Literal["notifications", "notification-settings"]) -> str:
@@ -646,7 +644,7 @@ class AlationDataProduct(RequestHandler):
         self,
         product_id: str,
         query_params: DataProductNotificationParams | None = None,
-    ) -> DataProductNotificationsResponse:
+    ) -> list[DataProductNotification]:
         """List notifications for a data product with optional consumer read state.
 
         Fetch all matching pages by offset unless limit or offset is explicitly set.
@@ -657,8 +655,8 @@ class AlationDataProduct(RequestHandler):
                 pagination bounds.
 
         Returns:
-            Notifications and the API's total and unread counts. Automatic
-            pagination retains the counts from the first page.
+            list[DataProductNotification]: Matching notifications in API order.
+            Returns an empty list when no notifications match.
 
         Raises:
             InvalidPostBody: If the product identifier is missing or invalid.
@@ -680,25 +678,26 @@ class AlationDataProduct(RequestHandler):
         if paginate:
             params["limit"] = min(self.page_size, 500)
 
-        LOGGER.info("Fetching notifications for data product %r.", product_id)
-        responses = self._iter_offset_pages(
-            url, query_params=params, pagination=paginate, items_key="data", total_key="total", use_first_page_total=True
-        )
-        notifications: DataProductNotificationsResponse | None = None
+        LOGGER.info(f"Fetching notifications for data product {product_id!r}.")
+        notifications: list[DataProductNotification] = []
         try:
-            for response in responses:
-                if not isinstance(response, dict):
+            for page in self._iter_offset_pages(
+                url=url,
+                query_params=params,
+                pagination=paginate,
+                items_key="data",
+                total_key="total",
+                use_first_page_total=True,
+            ):
+                if not isinstance(page, dict):
                     raise ValueError("Expected a JSON object.")
-                page = DataProductNotificationsResponse.from_api_response(response)
-                if notifications is None:
-                    notifications = page
-                else:
-                    notifications.data.extend(page.data)
-            if notifications is None:
-                raise ValueError("No notification page was returned.")
+                items = page.get("data")
+                if not isinstance(items, list) or any(not isinstance(item, dict) for item in items):
+                    raise ValueError("Notification response 'data' must be a list of objects.")
+                notifications.extend(DataProductNotification.from_api_response(item) for item in items)
             return notifications
         except (TypeError, ValueError) as error:
-            LOGGER.error("Invalid data product notifications response: %s", error)
+            LOGGER.error(f"Invalid data product notifications response: {error}")
             raise ValueError(f"Invalid data product notifications response: {error}") from error
 
     def delete_data_product_notification(
@@ -822,11 +821,12 @@ class AlationDataProduct(RequestHandler):
         response = self.patch(url=url, body=body)
         updated_settings = self._parse_notification_settings_response(response)
         return JobDetails.from_api_response(self._map_request_success_to_job_details(response_data=updated_settings))
+
     def get_related_feeds(
         self,
         external_product_id: str,
         query_params: DataProductRelatedFeedsParams | None = None,
-    ) -> DataProductRelatedFeedsResponse:
+    ) -> list[DataProductRelatedFeed]:
         """List active feeds linked to a data product and visible to the caller.
 
         Fetch all pages unless limit or offset is explicitly set.
@@ -836,8 +836,8 @@ class AlationDataProduct(RequestHandler):
             query_params: Optional feed page bounds.
 
         Returns:
-            Typed feed results, the total count, and page links. When fetching
-            all pages, count and previous come from the first page and next is None.
+            list[DataProductRelatedFeed]: Visible linked feeds in API order.
+            Returns an empty list when no linked feeds are visible.
 
         Raises:
             UnsupportedQueryParams: If query_params has the wrong model type.
@@ -858,21 +858,25 @@ class AlationDataProduct(RequestHandler):
         encoded_product_id = quote(external_product_id, safe=":")
         path = f"/dps/integration/data-products/v1/data-product/{encoded_product_id}/related-feeds/"
         params = query_params.generate_params_dict() if query_params is not None else None
-        paginate = self._paginate_when_unbounded(query_params)
-        LOGGER.info("Fetching feeds linked to data product %s.", external_product_id)
+        LOGGER.info(f"Fetching feeds linked to data product {external_product_id}.")
 
-        responses = self._iter_offset_pages(
-            path, query_params=params, pagination=paginate, items_key="results", total_key="count", follow_next=True
-        )
+        feeds: list[DataProductRelatedFeed] = []
         try:
-            pages = (DataProductRelatedFeedsResponse.from_api_response(response) for response in responses)
-            feeds = next(pages)
-            for page in pages:
-                feeds.results.extend(page.results)
-                feeds.next = page.next
+            for page in self._iter_offset_pages(
+                url=path,
+                query_params=params,
+                pagination=self._paginate_when_unbounded(query_params),
+                items_key="results",
+                total_key="count",
+                follow_next=True,
+            ):
+                results = page.get("results")
+                if not isinstance(results, list) or any(not isinstance(feed, dict) for feed in results):
+                    raise ValueError("Related feeds response 'results' must be a list of objects.")
+                feeds.extend(DataProductRelatedFeed.from_api_response(feed) for feed in results)
             return feeds
         except (TypeError, ValueError) as error:
-            LOGGER.error("Invalid related feeds response: %s", error)
+            LOGGER.error(f"Invalid related feeds response: {error}")
             raise ValueError(f"Invalid related feeds response: {error}") from error
 
     def get_spec(self, item_type: Literal["product", "marketplace", "template"]) -> str:
@@ -1122,6 +1126,7 @@ class AlationDataProduct(RequestHandler):
         sync_config: DataProductSyncConfigUpdate,
     ) -> JobDetails:
         """Update automatic sync and export settings for a data product.
+        Note: Sync settings require a semantic model source on the data product.
 
         Args:
             product_id (str): External ID of the data product.

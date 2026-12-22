@@ -210,9 +210,10 @@ class RequestHandler(object):
             body: RequestBody | None = None,
             headers: dict | None = None,
             *,
+            items_key: str = "results",
             require_same_path: bool = False,
     ) -> list:
-        """API GET request for paginated responses wrapped in a results envelope.
+        """Collect items from JSON response objects linked by a next field.
 
         This supports response bodies shaped like::
 
@@ -223,23 +224,21 @@ class RequestHandler(object):
                 "results": [...]
             }
 
-        This is DRF-style pagination with `next` and `results`, not the header-based list pagination.
-        DRF = Django REST Framework.
-
         Args:
             url (str): GET API Call URL.
             query_params (dict): GET query parameters. Set ``limit`` to None to use the server's default page size.
             pagination (bool): Follow ``next`` links on the configured server until every result is fetched.
             body (RequestBody | None): Optional GET request body. Defaults to None.
             headers (dict): Optional headers merged with defaults without mutation.
+            items_key (str): Field containing the list on each page. Defaults to ``results``.
             require_same_path (bool): Require next links to use the initial endpoint path and include a query string.
 
         Returns:
-            list: Flattened list of items from the ``results`` property.
+            list: Items from the selected field in page order.
 
         Raises:
             requests.HTTPError: If the API returns a non-success status code.
-            ValueError: If a ``results`` list is missing or invalid, or a next link is invalid or repeated.
+            ValueError: If the selected list is missing or invalid, or a next link is invalid or repeated.
         """
         query_params = dict(query_params or {})
         if pagination and "limit" not in query_params:
@@ -249,11 +248,12 @@ class RequestHandler(object):
         for page in self._iter_nested_pages(
             url, query_params=query_params, pagination=pagination, body=body, headers=headers, require_same_path=require_same_path
         ):
-            if not isinstance(page.get("results"), list):
-                message = "Nested GET requests must return a dictionary containing a 'results' list."
+            items = page.get(items_key)
+            if not isinstance(items, list):
+                message = f"Nested GET requests must return a dictionary containing a '{items_key}' list."
                 API_LOGGER.error(message)
                 raise ValueError(message)
-            returned_items.extend(page["results"])
+            returned_items.extend(items)
         return returned_items
 
     def _iter_nested_pages(

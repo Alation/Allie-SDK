@@ -979,6 +979,23 @@ class OwnerFilterOption(BaseClass):
 
 
 @dataclass(kw_only=True)
+class ProductNameFilterOption(BaseClass):
+    """A product name and the number of listed products sharing it.
+
+    Attributes:
+        id: Value accepted by the product listing's ``product_name`` filter.
+        name: Display name returned by Alation.
+        product_count: Number of listed products matching this name.
+
+    Official documentation: https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplace-listings/list_marketplace_filter_options.md
+    """
+
+    id: str
+    name: str
+    product_count: int
+
+
+@dataclass(kw_only=True)
 class CustomFieldFilterOption(BaseClass):
     """A case-sensitive pick-list value and its matching product count."""
 
@@ -988,16 +1005,20 @@ class CustomFieldFilterOption(BaseClass):
 
 @dataclass(kw_only=True)
 class MarketplaceFilterGroup(BaseClass):
-    """A configured filter group with its options in display order."""
+    """A configured filter group with its options in display order.
 
-    type: Literal["badge", "owner", "customField"]
+    A ``domain`` group only sets the filter's position. Its ``options`` are
+    ``None`` because Alation lists domains separately.
+    """
+
+    type: Literal["domain", "badge", "owner", "productName", "customField"]
     name: str
-    options: list[BadgeFilterOption | OwnerFilterOption | CustomFieldFilterOption]
+    options: list[BadgeFilterOption | OwnerFilterOption | ProductNameFilterOption | CustomFieldFilterOption] | None = None
     fieldId: str | None = None
     source: Literal["catalog", "template"] | None = None
 
     def __post_init__(self) -> None:
-        """Parse each option into the SDK model for its group type.
+        """Parse each option into the SDK data model for its group type.
 
         Args:
             self: Filter group to normalize.
@@ -1006,14 +1027,36 @@ class MarketplaceFilterGroup(BaseClass):
             None. Updates options in their original order.
 
         Raises:
-            ValueError: If the group has an unsupported type.
+            ValueError: If the group type is unsupported or a domain group supplies inline options.
+
+        Official documentation: https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplace-listings/list_marketplace_filter_options.md
         """
-        option_model = {"badge": BadgeFilterOption, "owner": OwnerFilterOption, "customField": CustomFieldFilterOption}.get(self.type)
-        if option_model is None:
+        if self.type == "domain":
+            if self.options:
+                message = "Unexpected inline domain filter options. Fetch domain choices from the marketplace domains endpoint."
+                LOGGER.error(message)
+                raise ValueError(message)
+            self.options = None
+            return
+
+        # Figure out which option class to use for a filter group
+        # Create a lookup table which maps each allowed group type to its option data model
+        allowed_group_types: dict[str, type[BaseClass]] = {
+            "badge": BadgeFilterOption,
+            "owner": OwnerFilterOption,
+            "productName": ProductNameFilterOption,
+            "customField": CustomFieldFilterOption,
+        }
+        # Looks up this group's type
+        # Note: type is defined as a property of this data class and restricted to certain values by `Literal`.
+        required_option_model = allowed_group_types.get(self.type)
+        # .get(self.type) returns the matching class. If the type isn't in the dict, it returns None and doesn't raise a KeyError.
+        if required_option_model is None:
             message = f"Unsupported marketplace filter group type: {self.type!r}."
             LOGGER.error(message)
             raise ValueError(message)
-        self.options = _map_list(self.options, option_model)
+        # Convert each raw option from the API response into an instance of that class.
+        self.options = _map_list(self.options, required_option_model)
 
 
 @dataclass(kw_only=True)

@@ -1208,6 +1208,28 @@ class TestDataProductModels:
         assert match.suggestion == ""
         assert response.search_id is None
 
+    @pytest.mark.parametrize(
+        ("group", "error_message"),
+        [
+            ({"type": "domain", "name": "Domains", "options": [{"id": "finance"}]}, "domains endpoint"),
+            ({"type": "unknown", "name": "Unknown"}, "Unsupported marketplace filter group type"),
+        ],
+    )
+    def test_marketplace_filter_group_rejects_invalid_response(self, group: dict[str, Any], error_message: str) -> None:
+        """Reject unknown group types and inline domain choices.
+
+        Args:
+            group: Invalid filter group returned by the marketplace.
+            error_message: Expected explanation of the invalid response.
+
+        Returns:
+            None. Verifies that parsing raises a descriptive error.
+
+        Official documentation: https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplace-listings/list_marketplace_filter_options.md
+        """
+        with pytest.raises(ValueError, match=error_message):
+            allie.MarketplaceFilterGroup.from_api_response(group)
+
     def test_marketplace_response_maps_nested_models(self):
         api_response = {
             "external_marketplace_id": "finance:public",

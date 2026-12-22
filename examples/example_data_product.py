@@ -297,10 +297,8 @@ if example_switches.getboolean("LIST_DATA_PRODUCT_NOTIFICATIONS", fallback=False
             offset=data_product_settings.getint("NOTIFICATIONS_OFFSET") if data_product_settings.get("NOTIFICATIONS_OFFSET") else None,
         ),
     )
-    logging.info(f"Fetched {len(notifications.data)} of {notifications.total} matching notification(s) for {DATA_PRODUCT_ID}.")
-    if notifications.unread_count is not None:
-        logging.info(f"Unread notifications: {notifications.unread_count}.")
-    for notification in notifications.data:
+    logging.info(f"Fetched {len(notifications)} matching notification(s) for {DATA_PRODUCT_ID}.")
+    for notification in notifications:
         logging.info(f"{notification.ts_created}: {notification.title} ({notification.entry_type}, {notification.status})")
 
 # ================================
@@ -520,7 +518,7 @@ if example_switches.getboolean("APPROVE_WORKFLOW_REQUEST", fallback=False):
         logging.info("Publishing returned no approval workflow request.")
 
 # ================================
-# BROWSE MARKETPLACE FILTERS AND PUBLISHED DATA PRODUCTS
+# LIST MARKETPLACE FILTERS
 # ================================
 
 if example_switches.getboolean("LIST_MARKETPLACE_FILTER_OPTIONS", fallback=False):
@@ -528,8 +526,12 @@ if example_switches.getboolean("LIST_MARKETPLACE_FILTER_OPTIONS", fallback=False
     for group in filter_options.groups:
         logging.info(f"Marketplace filter '{group.name}' ({group.type}): {group.options}")
 
+# ================================
+# LIST PUBLISHED DATA PRODUCTS
+# ================================
+
 if example_switches.getboolean("LIST_PUBLISHED_DATA_PRODUCTS"):
-    published_products = alation.data_product.get_published_data_products(
+    published_data_products = alation.data_product.get_published_data_products(
         marketplace_id=MARKETPLACE_ID,
         query_params=allie.PublishedDataProductParams(
             limit=data_product_settings.getint("LIST_LIMIT"),
@@ -539,17 +541,21 @@ if example_switches.getboolean("LIST_PUBLISHED_DATA_PRODUCTS"):
             count=data_product_settings.getboolean("PUBLISHED_PRODUCT_INCLUDE_VISIT_COUNTS", fallback=None),
         ),
     )
-    logging.info(f"Fetched {len(published_products)} published product(s).")
-    for product in published_products:
+    logging.info(f"Fetched {len(published_data_products)} published product(s).")
+    for product in published_data_products:
         if product.count is not None:
             logging.info(f"Product '{product.product_id}' has {product.count} marketplace page visits.")
 
+# ================================
+# LIST PUBLISHED DATA PRODUCT
+# ================================
+
 if example_switches.getboolean("FETCH_PUBLISHED_DATA_PRODUCT"):
-    published_product_details = alation.data_product.get_published_data_product(
+    published_data_product_details = alation.data_product.get_published_data_product(
         marketplace_id=MARKETPLACE_ID,
         product_id=DATA_PRODUCT_ID,
     )
-    logging.info(f"Fetched published product {published_product_details.product_id} version {published_product_details.version_id}.")
+    logging.info(f"Fetched published product {published_data_product_details.product_id} version {published_data_product_details.version_id}.")
 
 # ================================
 # UPDATE DATA PRODUCT
@@ -582,6 +588,8 @@ if example_switches.getboolean("LIST_DATA_PRODUCT_ACTIVE_DRAFTS", fallback=False
 # ================================
 # UPDATE DATA PRODUCT SYNC CONFIGURATION
 # ================================
+
+# Note: Sync settings require a semantic model source on this data product.
 
 if example_switches.getboolean("UPDATE_DATA_PRODUCT_SYNC_CONFIG", fallback=False):
     sync_config_job = alation.data_product.update_data_product_sync_config(
@@ -616,9 +624,9 @@ if example_switches.getboolean("UPDATE_PUBLISHED_DATA_PRODUCT"):
     logging.info(f"Publication update response: {publication_job.result.message}")
     logging.info(f"Approval workflow request ID: {pending_publication_workflow_id}")
     if pending_publication_workflow_id and approve_workflow(
-        alation = alation, 
-        pending_publication_workflow_id = pending_publication_workflow_id, 
-        comment= "Contact email address updated."
+            alation = alation, 
+            workflow_request_id = pending_publication_workflow_id, 
+            comment= "Contact email address updated."
         ):
         pending_publication_workflow_id = None
 
@@ -634,8 +642,8 @@ if example_switches.getboolean("LIST_DATA_PRODUCT_REVIEWS", fallback=False):
             include_contract_alerts=data_product_settings.getboolean("REVIEWS_INCLUDE_CONTRACT_ALERTS", fallback=True),
         )
     )
-    logging.info(f"Found {pending_reviews.total_pending_count} pending review item(s) across {pending_reviews.total} owned product(s).")
-    for product_reviews in pending_reviews.data:
+    logging.info(f"Found {len(pending_reviews)} owned product(s) with pending reviews.")
+    for product_reviews in pending_reviews:
         logging.info(f"{product_reviews.external_product_id} has {product_reviews.total_count} pending review item(s) and returned {product_reviews.count}.")
         for review in product_reviews.items:
             if isinstance(review, allie.DataProductContractReviewItem):
@@ -655,8 +663,8 @@ if example_switches.getboolean("LIST_RELATED_FEEDS", fallback=False):
             offset=data_product_settings.getint("RELATED_FEEDS_OFFSET", fallback=None),
         ),
     )
-    logging.info(f"Fetched {len(related_feeds.results)} of {related_feeds.count} visible feeds linked to {DATA_PRODUCT_ID}.")
-    for feed in related_feeds.results:
+    logging.info(f"Fetched {len(related_feeds)} visible feeds linked to {DATA_PRODUCT_ID}.")
+    for feed in related_feeds:
         logging.info(f"Feed {feed.external_feed_id} has {feed.page_count} page(s).")
 
 # ================================

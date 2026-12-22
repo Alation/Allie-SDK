@@ -818,7 +818,7 @@ class TestDataProductMethods:
 
     @pytest.mark.parametrize("bounds", [{"limit": 1}, {"offset": 0}, {"limit": 1, "offset": 0}])
     def test_get_data_product_notifications_returns_one_page(self, requests_mock: Mocker, bounds: dict[str, int]) -> None:
-        """Send all provided filters and map notification fields and counts.
+        """Send all filters and return only the requested page's notifications.
 
         Args:
             requests_mock: Fixture intercepting requests to Alation.
@@ -831,7 +831,7 @@ class TestDataProductMethods:
         response_item = build_notification(notification_id)
         requests_mock.get(NOTIFICATIONS_PATH, json={"data": [response_item], "total": 9, "unread_count": 3})
 
-        response = self.mock_data_product.get_data_product_notifications(
+        notifications = self.mock_data_product.get_data_product_notifications(
             "finance:sales",
             query_params=allie.DataProductNotificationParams(
                 visibility="consumer", entry_type="version_published", status="active", read=False, **bounds
@@ -847,9 +847,8 @@ class TestDataProductMethods:
             **{name: [str(value)] for name, value in bounds.items()},
         }
         assert requests_mock.last_request.headers["TOKEN"] == self.mock_data_product.access_token
-        assert isinstance(response, allie.DataProductNotificationsResponse)
-        assert (response.total, response.unread_count) == (9, 3)
-        (notification,) = response.data
+        assert isinstance(notifications, list)
+        (notification,) = notifications
         assert isinstance(notification, allie.DataProductNotification)
         assert vars(notification) == {
             **response_item,
@@ -860,7 +859,7 @@ class TestDataProductMethods:
         assert notification.email_sent_at is not None and notification.email_sent_at.isoformat() == "2026-11-30T10:30:00+01:00"
 
     def test_get_data_product_notifications_paginates_by_offset(self, requests_mock: Mocker) -> None:
-        """Advance by the returned item count and preserve filters and first-page counts.
+        """Keep filters across pages and stop at the first page's total.
 
         Args:
             requests_mock: Fixture intercepting requests to Alation.
@@ -877,30 +876,32 @@ class TestDataProductMethods:
             f"{NOTIFICATIONS_PATH}?visibility=consumer&read=False&limit=500&offset=1", complete_qs=True, json={"data": [second], "total": 3, "unread_count": 1}
         )
 
-        response = self.mock_data_product.get_data_product_notifications(
+        notifications = self.mock_data_product.get_data_product_notifications(
             "finance:sales", query_params=allie.DataProductNotificationParams(visibility="consumer", read=False)
         )
 
         assert requests_mock.call_count == 2
-        assert [notification.id for notification in response.data] == [first["id"], second["id"]]
-        assert response.data[1].email_sent_at is None
-        assert (response.total, response.unread_count) == (2, 2)
+        assert isinstance(notifications, list)
+        assert [notification.id for notification in notifications] == [first["id"], second["id"]]
+        assert notifications[1].email_sent_at is None
 
-    def test_get_data_product_notifications_returns_empty_page(self, requests_mock: Mocker) -> None:
-        """Return an empty result with a nullable unread count and encode the product ID.
+    @pytest.mark.parametrize("response", [{"data": []}, {"data": [], "total": 0}, {"data": [], "total": 0, "unread_count": None}])
+    def test_get_data_product_notifications_returns_empty_list(self, requests_mock: Mocker, response: dict[str, Any]) -> None:
+        """Return an empty list with or without counts and encode the product ID.
 
         Args:
             requests_mock: Fixture intercepting requests to Alation.
+            response: Empty notification page returned by Alation.
 
         Returns:
             None. Checks the escaped path and empty result.
         """
-        requests_mock.get(NOTIFICATIONS_PATH.replace("finance:sales", "finance:sales%20%3F%23"), json={"data": [], "total": 0, "unread_count": None})
+        requests_mock.get(NOTIFICATIONS_PATH.replace("finance:sales", "finance:sales%20%3F%23"), json=response)
 
-        response = self.mock_data_product.get_data_product_notifications("finance:sales ?#")
+        notifications = self.mock_data_product.get_data_product_notifications("finance:sales ?#")
 
         assert requests_mock.call_count == 1
-        assert response == allie.DataProductNotificationsResponse(data=[], total=0, unread_count=None)
+        assert notifications == []
 
     @pytest.mark.parametrize("status_code", [200, 403, 404, 422])
     def test_get_data_product_notifications_propagates_page_errors(self, requests_mock: Mocker, status_code: int) -> None:
@@ -930,7 +931,11 @@ class TestDataProductMethods:
         "body",
         [
             [],
-            {"data": [], "total": 0},
+            {},
+            {"data": None},
+            {"data": {}},
+            {"data": [None]},
+            {"data": [], "total": -1},
             {"data": [{}], "total": 1, "unread_count": None},
             {
                 "data": [{**build_notification("4459bebd-7f92-443d-b216-289148606301"), "ts_created": None}],
@@ -1707,9 +1712,7 @@ class TestDataProductMethods:
 
         feeds = self.mock_data_product.get_related_feeds(RELATED_FEEDS_PRODUCT_ID, query_params=allie.DataProductRelatedFeedsParams(**bounds))
 
-        assert feeds == allie.DataProductRelatedFeedsResponse(
-            count=2, next="?offset=1", previous=None, results=[allie.DataProductRelatedFeed(id="feed-uuid", external_feed_id="sales-feed")]
-        )
+        assert feeds == [allie.DataProductRelatedFeed(id="feed-uuid", external_feed_id="sales-feed")]
         assert requests_mock.call_count == 1
         assert requests_mock.last_request.qs == {name: [str(value)] for name, value in bounds.items()}
 
@@ -1734,10 +1737,10 @@ class TestDataProductMethods:
 
         feeds = self.mock_data_product.get_related_feeds(RELATED_FEEDS_PRODUCT_ID, query_params=allie.DataProductRelatedFeedsParams())
 
-        assert feeds.count == 2
-        assert feeds.next is None
-        assert feeds.previous is None
-        assert [feed.external_feed_id for feed in feeds.results] == ["first", "second"]
+        assert feeds == [
+            allie.DataProductRelatedFeed(id="first-id", external_feed_id="first"),
+            allie.DataProductRelatedFeed(id="second-id", external_feed_id="second"),
+        ]
         assert [request.qs for request in requests_mock.request_history] == [{}, parse_qs(urlsplit(next_link or "?offset=1").query)]
 
     def test_get_related_feeds_advances_offset_after_page_links_end(self, requests_mock: Mocker) -> None:
@@ -1768,28 +1771,28 @@ class TestDataProductMethods:
 
         feeds = self.mock_data_product.get_related_feeds(RELATED_FEEDS_PRODUCT_ID)
 
-        assert [feed.external_feed_id for feed in feeds.results] == ["first", "second", "third"]
-        assert (feeds.count, feeds.next, feeds.previous) == (3, None, None)
+        assert [feed.external_feed_id for feed in feeds] == ["first", "second", "third"]
         assert requests_mock.call_count == 3
 
-    def test_get_related_feeds_returns_empty_page(self, requests_mock: Mocker) -> None:
-        """Return a typed empty response when no linked feeds are visible.
+    @pytest.mark.parametrize("response", [{"results": []}, {"count": 0, "next": None, "previous": None, "results": []}])
+    def test_get_related_feeds_returns_empty_list(self, requests_mock: Mocker, response: dict[str, Any]) -> None:
+        """Return an empty list when no linked feeds are visible.
 
         Args:
             requests_mock: Fixture intercepting requests to Alation.
+            response: Empty feed page with or without pagination metadata.
 
         Returns:
-            None. Checks the empty page.
+            None. Checks the empty list and number of requests.
         """
-        requests_mock.get(f"https://test.com{RELATED_FEEDS_PATH}", json={"count": 0, "next": None, "previous": None, "results": []})
+        requests_mock.get(f"https://test.com{RELATED_FEEDS_PATH}", json=response)
 
-        assert self.mock_data_product.get_related_feeds(RELATED_FEEDS_PRODUCT_ID) == allie.DataProductRelatedFeedsResponse(
-            count=0, next=None, previous=None, results=[]
-        )
+        assert self.mock_data_product.get_related_feeds(RELATED_FEEDS_PRODUCT_ID) == []
+        assert requests_mock.call_count == 1
 
     @pytest.mark.parametrize(
         "response_body",
-        [[], {}, {"count": 1, "next": None, "previous": None, "results": [None]}, {"count": 1, "next": None, "previous": None, "results": []}],
+        [[], {}, {"results": None}, {"results": {}}, {"results": [None]}, {"results": [{}]}, {"count": -1, "results": []}, {"count": 1, "results": []}],
     )
     def test_get_related_feeds_rejects_malformed_response(self, requests_mock: Mocker, response_body: object) -> None:
         """Raise a contextual error for an invalid feed response.
@@ -1861,7 +1864,7 @@ class TestDataProductMethods:
 
     @pytest.mark.parametrize("bound", [{"limit": 1}, {"offset": 0}])
     def test_get_data_product_reviews_returns_one_page(self, requests_mock: Mocker, bound: dict[str, int]) -> None:
-        """Preserve the page envelope and send explicit bounds and review filters.
+        """Return only the requested page's products when a bound is set.
 
         Args:
             requests_mock: Fixture intercepting HTTP requests.
@@ -1886,24 +1889,24 @@ class TestDataProductMethods:
             allie.DataProductReviewsParams(**bound, items_limit=1, include_contract_alerts=False)
         )
 
-        assert isinstance(reviews, allie.DataProductReviewsResponse)
-        assert (reviews.total, reviews.total_pending_count, reviews.next, reviews.previous) == (2, 4, next_page, None)
-        assert len(reviews.data) == 1
-        assert (reviews.data[0].count, reviews.data[0].total_count) == (1, 2)
-        assert isinstance(reviews.data[0].items[0], allie.DataProductPeerReviewItem)
+        assert isinstance(reviews, list)
+        assert len(reviews) == 1
+        assert isinstance(reviews[0], allie.DataProductReviews)
+        assert (reviews[0].external_product_id, reviews[0].count, reviews[0].total_count) == ("finance:sales", 1, 2)
+        assert isinstance(reviews[0].items[0], allie.DataProductPeerReviewItem)
         assert requests_mock.call_count == 1
         assert requests_mock.last_request.path == PRODUCT_REVIEWS_PATH
         assert requests_mock.last_request.headers["Token"] == "test-token"
         assert requests_mock.last_request.qs == {**{name: [str(value)] for name, value in bound.items()}, "items_limit": ["1"], "include_contract_alerts": ["false"]}
 
     def test_get_data_product_reviews_follows_next_links(self, requests_mock: Mocker) -> None:
-        """Fetch every linked page in order and keep the initial overview totals.
+        """Combine products from every linked page into one ordered list.
 
         Args:
             requests_mock: Fixture intercepting HTTP requests.
 
         Returns:
-            None. Assertions verify pagination, query strings, typed rows, and totals.
+            None. Assertions verify pagination, query strings, and typed rows.
         """
         filters = "items_limit=1&include_contract_alerts=false"
         first_page = {"total": 3, "total_pending_count": 6, "previous": None}
@@ -1916,8 +1919,9 @@ class TestDataProductMethods:
 
         reviews = self.mock_data_product.get_data_product_reviews(allie.DataProductReviewsParams(items_limit=1, include_contract_alerts=False))
 
-        assert [product.external_product_id for product in reviews.data] == ["first", "second", "third"]
-        assert (reviews.total, reviews.total_pending_count, reviews.next, reviews.previous) == (3, 6, None, None)
+        assert isinstance(reviews, list)
+        assert [product.external_product_id for product in reviews] == ["first", "second", "third"]
+        assert all(isinstance(product.items[0], allie.DataProductPeerReviewItem) for product in reviews)
         assert requests_mock.call_count == 3
         for index, request in enumerate(requests_mock.request_history):
             expected_params = {"items_limit": ["1"], "include_contract_alerts": ["false"]}
@@ -1926,35 +1930,33 @@ class TestDataProductMethods:
             assert request.qs == expected_params
             assert request.headers["Token"] == "test-token"
 
-    def test_get_data_product_reviews_returns_empty_overview(self, requests_mock: Mocker) -> None:
-        """Return a typed overview when the authenticated user has no pending reviews.
+    @pytest.mark.parametrize("response", [{"data": []}, {"data": [], "total": 0, "total_pending_count": 0, "next": None, "previous": None}])
+    def test_get_data_product_reviews_returns_empty_list(self, requests_mock: Mocker, response: dict[str, Any]) -> None:
+        """Return an empty list with or without page metadata.
 
         Args:
             requests_mock: Fixture intercepting HTTP requests.
+            response: Empty review page returned by Alation.
 
         Returns:
             None. Assertions verify the empty response and omission of default filters.
         """
-        requests_mock.get(PRODUCT_REVIEWS_PATH, json={"data": [], "total": 0, "total_pending_count": 0, "next": None, "previous": None})
+        requests_mock.get(PRODUCT_REVIEWS_PATH, json=response)
 
-        assert self.mock_data_product.get_data_product_reviews() == allie.DataProductReviewsResponse(
-            data=[], total=0, total_pending_count=0, next=None, previous=None
-        )
+        assert self.mock_data_product.get_data_product_reviews() == []
         assert requests_mock.last_request.qs == {}
 
-    @pytest.mark.parametrize("response", [[], {"data": []}, {"data": [None]}, {"next": 2}, {"total_pending_count": -1}])
+    @pytest.mark.parametrize("response", [[], {}, {"data": None}, {"data": {}}, {"data": [None]}, {"data": [{}]}, {"data": [], "next": 2}])
     def test_get_data_product_reviews_rejects_bad_response(self, requests_mock: Mocker, response: object) -> None:
         """Raise for a malformed review envelope instead of returning partial results.
 
         Args:
             requests_mock: Fixture intercepting HTTP requests.
-            response: Malformed payload or fields to override in the envelope.
+            response: Malformed payload returned by Alation.
 
         Returns:
             None. An assertion checks the response error.
         """
-        if isinstance(response, dict) and response != {"data": []}:
-            response = {"data": [], "total": 0, "total_pending_count": 0, "next": None, "previous": None} | response
         requests_mock.get(PRODUCT_REVIEWS_PATH, json=response)
 
         with pytest.raises(ValueError, match="Invalid product reviews response"):
@@ -3446,6 +3448,8 @@ class TestDataProductMethods:
 
         Returns:
             None.
+
+        Official documentation: https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplace-listings/list_marketplace_filter_options.md
         """
         badge = {"id": "Certified", "name": "Certified", "icon": None, "product_count": 0}
         owner = {
@@ -3457,6 +3461,10 @@ class TestDataProductMethods:
             "product_count": 3,
         }
         custom_options = [{"value": "  Dashboard", "product_count": 3}, {"value": "API", "product_count": 0}]
+        product_names = [
+            {"id": "annual sales", "name": "Annual Sales", "product_count": 2},
+            {"id": "forecasts", "name": "Forecasts", "product_count": 1},
+        ]
         groups = [
             {
                 "type": "customField",
@@ -3466,6 +3474,8 @@ class TestDataProductMethods:
                 "options": custom_options,
             },
             {"type": "owner", "name": "Owners", "options": [owner]},
+            {"type": "domain", "name": "Domains"},
+            {"type": "productName", "name": "Product names", "options": product_names},
         ]
         if show_badges:
             groups.append({"type": "badge", "name": "Badges", "options": [badge]})
@@ -3486,8 +3496,11 @@ class TestDataProductMethods:
             options=[allie.CustomFieldFilterOption(**option) for option in custom_options],
         )
         assert options.groups[1].options == options.owners == [allie.OwnerFilterOption(**owner)]
+        assert options.groups[2].name == "Domains"
+        assert options.groups[2].options is None
+        assert options.groups[3].options == [allie.ProductNameFilterOption(**option) for option in product_names]
         if show_badges:
-            assert options.groups[2].options == options.badges == [allie.BadgeFilterOption(**badge)]
+            assert options.groups[4].options == options.badges == [allie.BadgeFilterOption(**badge)]
         else:
             assert options.badges == []
         assert requests_mock.last_request.qs == {}

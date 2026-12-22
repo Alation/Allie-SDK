@@ -13,7 +13,7 @@ ve the data product first before it gets published). (This call returns a workfl
 
 If somebody wants to update the data product description etc:
 
-1. Update the data product specification: Here you need to make sure the increase the version number in the data product specification since otherwise the update will be rejected.
+1. Update the data product specification: Here you need to make sure the increase the version number in the data product specification since otherwise the update will be rejected. Once you start updating a data product specification, it is to be considered in a draft version.
 2. Call the "Update published data product version" method. This does not publish the new version of the data product straight away, but instead triggers a workflow approval request (So somebody has to approave the data product first before it gets published). (This call returns a workflow approval id)
 3. Approve data product publishing request: After this, the data product is published (available in the data product marketplace).
 
