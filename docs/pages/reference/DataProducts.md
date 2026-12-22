@@ -75,12 +75,12 @@ Use `DataMarketplaceSpec` when creating or updating a marketplace.
 | `DataProduct` | Data product returned by list, get, create, update, and version endpoints. |
 | `DataProductSyncConfigResponse` | Current sync and export settings returned in `JobDetails.result` after a sync configuration update. |
 | `DataProductActiveDraftsResponse` | Marketplace scope, resolved version ID, and ordered list of active-draft candidates. |
-| `BookmarkedDataProductsResponse` | Bookmarked product versions, total count, and page links. |
-| `BookmarkedDataProduct` | A `DataProduct` with the current user's bookmark details, tenant-wide bookmark count, and optional pending review count. |
-| `DataProductNotificationsResponse` | Data product notifications, total matching count, and optional unread count. |
+| `BookmarkedDataProduct` | A product version with the current user's bookmark details, tenant-wide bookmark count, and optional pending review count. |
+| `BookmarkedDataProductsResponse` | Raw API page containing bookmarked product versions and pagination metadata. |
+| `DataProductNotificationsResponse` | Raw API page model for callers parsing a response directly. |
 | `DataProductNotification` | Notification entry returned in list results and in `JobDetails.result` after creation. It includes content, visibility, read state, email delivery fields, and timestamps. |
 | `DataProductNotificationSettings` | Complete notification and email settings returned by the get method and in `JobDetails.result` after an update. |
-| `DataProductRelatedFeedsResponse` | Linked feeds, total match count, and page links. |
+| `DataProductRelatedFeedsResponse` | Raw API page model for callers parsing a response directly. |
 | `DataProductRelatedFeed` | Feed metadata, visibility, schedule, creator, pages, latest chart, linked objects, and caller permissions. |
 | `DataProductFeedScheduleOwner` | User whose data-source credentials are used by a feed's schedule, with the schedule's start time. |
 | `DataProductFeedComponentCounts` | Counts of charts, individual metric cards, insights, and tables across a feed. |
@@ -91,10 +91,11 @@ Use `DataMarketplaceSpec` when creating or updating a marketplace.
 | `DataProductSourceResponse` | Created source with its UUID, product UUID, catalog details, and timestamps. Stored in `JobDetails.result`. |
 | `DataProductWithMarketplaceInfo` | Data product response with `marketplace_context` and an optional marketplace page-visit `count`. |
 | `MarketplaceFilterOptions` | Ordered enabled filter groups and the deprecated `badges` and `owners` lists. |
-| `MarketplaceFilterGroup` | Badge, owner, or pick-list custom field group, with its options in display order. |
+| `MarketplaceFilterGroup` | Domain, owner, badge, product name, or pick-list custom field group. |
+| `ProductNameFilterOption` | Filter ID, display name, and number of listed products sharing the name. |
 | `DataProductSearchResponse` | Marketplace search response containing `results` and `search_id`. |
 | `DataProductSearchResultItem` | Search match containing a `DataProductWithMarketplaceInfo` in `product` and a `suggestion`. |
-| `DataProductReviewsResponse` | Products with pending reviews, overview totals, and product page links. |
+| `DataProductReviewsResponse` | Raw API page model for callers parsing a response directly. |
 | `DataProductReviews` | A product's pending review items and counts. |
 | `DataProductPeerReviewItem` | Pending peer revision with its target UUID and source version. |
 | `DataProductContractReviewItem` | Open contract issue count for a product version. |
@@ -105,11 +106,15 @@ Use `DataMarketplaceSpec` when creating or updating a marketplace.
 | `DataProductWorkflowUserInfo` | Hydrated user identity used for workflow initiators, feed creators, and schedule owners (API `CreatorRef`). |
 | `DataProductWorkflowAgentSummary` | Agent identity, prompt, tags, owner, and timestamps for agent targets. |
 | `DataProductWorkflowFeedSummary` | Feed identity, page count, creator details, and timestamps for feed targets. |
-| `DataMarketplace` | Marketplace returned by list and get endpoints, and stored in `JobDetails.result` by marketplace updates. |
-| `JobDetails` | Operation status returned by version status updates, marketplace creation and updates, publication, workflow approval, deletion, and permission methods. Version status updates store a `DataProduct` in `result`; marketplace updates store a `DataMarketplace`; workflow approval stores a `DataProductWorkflowRequest`. Marketplace creation stores the API's success message in `msg`. |
+| `DataMarketplace` | Marketplace returned by list and get endpoints. |
+| `JobDetails` | Operation status returned by version status updates, marketplace creation and updates, publication, workflow approval, deletion, and permission methods. Version status updates store a `DataProduct` in `result`. Workflow approval stores a `DataProductWorkflowRequest` in `result`. Marketplace creation and updates store the API's success message in `msg`. |
 | `DataProductMarketplaceAssociation` | Marketplace association entry attached to a `DataProduct`. |
 | `DataProductVersion` | Updated version returned in `JobDetails.result` by `partial_update_data_product`. Includes display settings and release notes. |
+<<<<<<< HEAD
+| `DataProductVersionSummary` | Version summary returned when `group_by_product=True`. |
+=======
 | `DataProductVersionSummary` | Version summary returned by active-draft resolution or when `group_by_product=True`. |
+>>>>>>> main
 
 ### Helper Models
 
@@ -204,43 +209,49 @@ get_data_products(query_params: DataProductParams = None) -> list[DataProduct]
 create_data_product(data_product_spec: DataProductSpec | dict | str) -> DataProduct
 update_data_product(data_product_spec: DataProductSpec | dict | str) -> DataProduct
 partial_update_data_product(product_id: str, update: DataProductVersionPartialUpdate) -> JobDetails
+<<<<<<< HEAD
+get_data_product(data_product_id: str) -> DataProduct
+=======
 get_data_product(
     data_product_id: str,
     output_format: Literal["dataproduct", "yaml", "json"] = "dataproduct",
 ) -> DataProduct | str | dict[str, Any]
+>>>>>>> main
 delete_data_product(product_id: str) -> JobDetails
 ```
 
-`get_data_product` returns a `DataProduct` by default. Set `output_format="yaml"`
-to return its specification as a string. The SDK preserves the API's `spec_yaml`
-text, including comments and formatting. If that field is absent or blank, it
-converts `spec_json` to YAML, preserving extension fields. Set `output_format="json"`
-to return the API's `spec_json` as a dictionary, including custom `x-` properties
-and other extension fields. JSON output requires a non-empty `spec_json` dictionary.
-A missing specification or an unsupported output format raises `ValueError`.
+`get_data_product` returns a `DataProduct` with three specification fields.
+The same fields are available on other product responses, including bookmarked
+and published products.
+
+| Field | Value |
+|-------|-------|
+| `spec` | A typed `DataProductSpec` built from the API's JSON specification when populated, or parsed from its YAML. If both are empty or absent, this field is `None`. |
+| `spec_yaml` | The YAML value supplied by Alation, including its original comments, whitespace, and formatting. |
+| `spec_json` | The original JSON dictionary supplied by Alation, including custom `x-` properties and other extension fields. |
 
 ```python
 data_product = alation.data_product.get_data_product(
     data_product_id="finance:last_quarter_sales",
 )
-data_product_yaml = alation.data_product.get_data_product(
-    data_product_id="finance:last_quarter_sales",
-    output_format="yaml",
-)
-print(data_product_yaml)
-data_product_json = alation.data_product.get_data_product(
-    data_product_id="finance:last_quarter_sales",
-    output_format="json",
-)
-print(data_product_json["product"]["productId"])
+if data_product.spec and data_product.spec.product:
+    print(data_product.spec.product.productId)
+print(data_product.spec_yaml)
+print(data_product.spec_json)
 ```
 
 #### Partially update the latest version
 
+<<<<<<< HEAD
+Pass the external product ID and the settings you want to send. The SDK omits
+unspecified fields and preserves `False`, empty strings, and explicit `None`
+values. `None` is sent as JSON `null`.
+=======
 Pass the external product ID and at least one field to update. The SDK omits
 unspecified fields and preserves `False`, empty strings, and explicit `None`
 values. `None` is sent as JSON `null`. An empty update raises `InvalidPostBody`
 before sending a request.
+>>>>>>> main
 
 | Fields | Scope |
 |------|------|
@@ -301,6 +312,8 @@ job = alation.data_product.create_data_product_source(
     ),
 )
 print(job.result.id)
+```
+
 ### Update Data Product Sync Configuration
 
 ```python
@@ -359,7 +372,7 @@ print(job.result["message"])
 ```python
 get_bookmarked_data_products(
     query_params: BookmarkedDataProductParams | None = None,
-) -> BookmarkedDataProductsResponse
+) -> list[BookmarkedDataProduct]
 ```
 
 Returns the latest version of each product bookmarked by the authenticated
@@ -374,11 +387,9 @@ user, ordered from most to least recently bookmarked. The SDK calls
 | `offset` | Number of products to skip. The API defaults to 0. |
 | `show_pending_reviews` | Set to `True` to request pending peer review counts. The API defaults to `False`. |
 
-The response includes `results`, `count` (the total before pagination),
-`next`, and `previous`. The SDK follows `next` links by default and returns
-the combined results with `next=None`. Set `limit` or `offset` explicitly to
-fetch one page and retain its links. When the user has no bookmarks, `results`
-is empty and `count` is zero.
+The SDK follows page links by default and returns the bookmarks from all
+pages in a single list. Set `limit` or `offset` explicitly to fetch one page.
+The method returns `[]` when there are no matching bookmarks.
 
 Each result includes the user's `bookmarked_at` timestamp as a `datetime` and
 the tenant-wide `bookmark_count`. `pending_review_count` is populated when
@@ -387,14 +398,14 @@ requested for products the user can update. Unavailable counts are `None`.
 ```python
 from allie_sdk import BookmarkedDataProductParams
 
-page = alation.data_product.get_bookmarked_data_products(
+bookmarks = alation.data_product.get_bookmarked_data_products(
     query_params=BookmarkedDataProductParams(
         marketplace_id="finance:public",
         limit=25,
         show_pending_reviews=True,
     ),
 )
-for product in page.results:
+for product in bookmarks:
     print(product.product_id, product.version_id, product.bookmarked_at, product.bookmark_count)
 ```
 
@@ -449,7 +460,7 @@ print(job.result.id, job.result.status)
 get_data_product_notifications(
     product_id: str,
     query_params: DataProductNotificationParams | None = None,
-) -> DataProductNotificationsResponse
+) -> list[DataProductNotification]
 ```
 
 Lists notifications for an external data product ID using
@@ -465,23 +476,23 @@ Lists notifications for an external data product ID using
 | `limit` | Notifications per page, from 1 to 500. The API default for a single page is 50. |
 | `offset` | Number of notifications to skip, starting at 0. |
 
-Omit both `limit` and `offset` to fetch all matching pages. The SDK advances
-`offset` by the number of notifications returned and retains the first page's
-counts. Set either bound to fetch a single page.
+The method returns only the notifications in the API's `data` list, in API
+order. Each entry is a `DataProductNotification` with its own `is_read` state.
+If no notifications match, the method returns `[]`. Notification timestamps
+are `datetime` values, and `email_sent_at` can be `None`.
 
-`data` contains typed notifications in API order. `total` counts matching
-notifications before pagination. `unread_count` is `None` when Alation does not
-report an unread count. Notification timestamps are returned as `datetime`
-values, and `email_sent_at` can be `None`.
+By default, the SDK combines all matching pages into one list. It advances
+`offset` by the number of notifications returned on each page until it reaches
+the first page's reported total. Set either `limit` or `offset` to fetch a single page.
 
 ```python
 from allie_sdk import DataProductNotificationParams
 
-page = alation.data_product.get_data_product_notifications(
+notifications = alation.data_product.get_data_product_notifications(
     product_id="finance:last-quarter-sales",
     query_params=DataProductNotificationParams(visibility="consumer", read=False, limit=25, offset=0),
 )
-for notification in page.data:
+for notification in notifications:
     print(notification.ts_created, notification.title)
 ```
 
@@ -562,6 +573,8 @@ job = alation.data_product.update_data_product_notification_settings(
     settings=DataProductNotificationSettingsUpdate(email_on_version=False),
 )
 print(job.status, job.result)
+```
+
 #### Remove a Bookmark
 
 ```python
@@ -579,13 +592,15 @@ dictionary at `JobDetails.result["message"]`. An unknown product raises a
 ```python
 job = alation.data_product.unbookmark_data_product(product_id="finance:last_quarter_sales")
 print(job.msg)
+```
+
 ### Feeds Linked to a Data Product
 
 ```python
 get_related_feeds(
     external_product_id: str,
     query_params: DataProductRelatedFeedsParams | None = None,
-) -> DataProductRelatedFeedsResponse
+) -> list[DataProductRelatedFeed]
 ```
 
 Lists active feeds linked to a product using
@@ -599,24 +614,26 @@ The API returns public feeds and feeds for which the caller has at least viewer 
 | `limit` | Maximum feeds per page, from 1 to 200. The API defaults to 50. |
 | `offset` | Number of feeds to skip, starting at 0. The API defaults to 0. |
 
-Setting either bound returns one page with its `next` and `previous` links. When
-both are omitted, the SDK follows `next` links on the same endpoint and advances
-the offset if the API omits `next` while more results remain. With automatic pagination,
-`count` and `previous` come from the first page and `next` is `None`.
+The method returns only the feeds in the API's `results` list, in API order.
+Each entry is a `DataProductRelatedFeed`. If no linked feeds are visible, the
+method returns `[]`.
 
-`results` contains `DataProductRelatedFeed` instances in API order. Feed, schedule,
-and run timestamps are `datetime` values when present. A run's
+By default, the SDK follows page links and combines all feeds into one list.
+If a link is missing and the API reports more feeds, the SDK continues by
+offset. Set either `limit` or `offset` explicitly to fetch a single page.
+
+Feed, schedule, and run timestamps are `datetime` values when present. A run's
 `latest_main_component` retains the API JSON, including chart specs and rendered
-HTML when available. If there are no visible linked feeds, `results` is empty.
+HTML when available.
 
 ```python
 from allie_sdk import DataProductRelatedFeedsParams
 
-page = alation.data_product.get_related_feeds(
+feeds = alation.data_product.get_related_feeds(
     external_product_id="last-quarter-sales",
     query_params=DataProductRelatedFeedsParams(limit=25, offset=0),
 )
-for feed in page.results:
+for feed in feeds:
     print(feed.external_feed_id, feed.first_page_title, feed.page_count)
 ```
 
@@ -625,7 +642,7 @@ for feed in page.results:
 ```python
 get_data_product_reviews(
     query_params: DataProductReviewsParams | None = None,
-) -> DataProductReviewsResponse
+) -> list[DataProductReviews]
 ```
 
 Lists pending reviews for products the authenticated user owns and can view using
@@ -644,23 +661,19 @@ item, whose `count` is the number of open issues for that version.
 | `items_limit` | Maximum review items per product, from 1 to 200. Defaults to 100. |
 | `include_contract_alerts` | Defaults to `True`. Set to `False` to exclude contract alert rows from products and counts. |
 
-The SDK follows the API's `next` links on the configured Alation endpoint until
-all product pages have been fetched. Set either `limit` or `offset` explicitly
-to fetch a single page with its `next` and `previous` links. With automatic
-pagination, the SDK keeps the first page's totals and returns `next=None`.
+The method returns only the products in the API's `data` list. By default, the
+SDK follows page links and combines all products in order. Set either `limit`
+or `offset` to fetch a single page. In both cases the result is a list of
+`DataProductReviews` objects, or `[]` when no products match.
 
-`data` contains the products, `total` counts matching products, and
-`total_pending_count` counts review items across all matching products before
-product pagination and per-product truncation. Each product's `count` is the
-number of items returned and `total_count` is its item count before truncation.
-Review timestamps are returned as `datetime` values. When no products match,
-`data` is an empty list and both overview totals are zero.
+Each product's `count` is the number of items returned and `total_count` is its
+item count before applying `items_limit`. Review timestamps are `datetime` values.
 
 ```python
 from allie_sdk import DataProductReviewsParams
 
 reviews = alation.data_product.get_data_product_reviews()
-print(reviews.total_pending_count)
+print(len(reviews))
 
 page = alation.data_product.get_data_product_reviews(
     query_params=DataProductReviewsParams(
@@ -670,7 +683,7 @@ page = alation.data_product.get_data_product_reviews(
         include_contract_alerts=False,
     ),
 )
-for product in page.data:
+for product in page:
     print(product.external_product_id, product.count, product.total_count)
 ```
 
@@ -709,11 +722,7 @@ for candidate in active_drafts.candidates:
 ### Versions
 
 ```python
-get_data_product_version(
-    product_id: str,
-    version_id: str,
-    output_format: Literal["dataproduct", "yaml", "json"] = "dataproduct",
-) -> DataProduct | str | dict[str, Any]
+get_data_product_version(product_id: str, version_id: str) -> DataProduct
 update_data_product_version_status(
     product_id: str,
     version_id: str,
@@ -723,24 +732,19 @@ trigger_drift_check(product_id: str, version_id: str) -> JobDetails
 delete_data_product_version(product_id: str, version_id: str) -> JobDetails
 ```
 
-`get_data_product_version` supports the same output formats as `get_data_product`.
-It returns a `DataProduct` by default, a specification string with
-`output_format="yaml"`, or the raw `spec_json` dictionary with `output_format="json"`.
-YAML output preserves the API text or falls back to converting `spec_json`.
-Both specification formats preserve custom `x-` properties and other extension fields.
-Missing specifications and unsupported output formats raise `ValueError`.
+`get_data_product_version` returns the requested version as a `DataProduct`.
+Use `spec` for the typed specification and `spec_yaml` or `spec_json` for
+the original API values.
 
 ```python
-version_yaml = alation.data_product.get_data_product_version(
+version = alation.data_product.get_data_product_version(
     product_id="finance:last_quarter_sales",
     version_id="1.0.0",
-    output_format="yaml",
 )
-version_json = alation.data_product.get_data_product_version(
-    product_id="finance:last_quarter_sales",
-    version_id="1.0.0",
-    output_format="json",
-)
+if version.spec and version.spec.product:
+    print(version.spec.product.version)
+print(version.spec_yaml)
+print(version.spec_json)
 ```
 
 `update_data_product_version_status` returns `JobDetails` with the updated
@@ -797,6 +801,10 @@ and returns a `list[DataMarketplace]`. An empty `data` list returns `[]`. When n
 limit or offset is supplied, the method uses `total` to fetch all pages with
 `limit` and `skip`. Set either bound with `DataMarketplaceParams` to fetch one page.
 
+`get_data_marketplace` fetches all product pages when the API supplies
+`products_total`. Set `limit` or `offset` in `DataMarketplaceParams` to fetch
+a single product page.
+
 `create_data_marketplace` maps the API's message-only response to `JobDetails`:
 
 ```json
@@ -815,24 +823,36 @@ if creation_result is not None:
 The method returns `None` when the API response is empty. Call
 `get_data_marketplace(marketplace_id)` to retrieve the created marketplace's details.
 
-`update_data_marketplace` returns `JobDetails` with the updated `DataMarketplace`
-in `result`, including any specification and product information returned by the API:
+`update_data_marketplace` stores the API's `message` in `JobDetails.msg`.
+Any other response fields appear as a dictionary in `JobDetails.result`.
+When the API returns only a message, `result` is `None`.
 
 ```python
 update_result = alation.data_product.update_data_marketplace(marketplace_spec)
 print(update_result.status)  # successful
-print(update_result.result.external_marketplace_id)
+print(update_result.msg)
 ```
 
 ### Marketplace Filters
 
 `get_marketplace_filter_options(marketplace_id)` returns `MarketplaceFilterOptions`.
 Use `groups` to display the filters in the order configured by the marketplace
-admin. With all filters enabled, Alation returns badges, owners, and a group
-for each pick-list custom field. The deprecated `badges` and `owners` lists are
-empty when their respective group is disabled. Filter configuration controls
+admin. With all filters enabled, Alation returns domains, owners, badges,
+product names, then one group per pick-list custom field in alphabetical order.
+The deprecated `badges` and `owners` lists are empty when their respective
+group is disabled. Filter configuration controls
 which options are offered. Product listings accept filter values independently
 of that configuration. [Alation filter options API](https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplace-listings/list_marketplace_filter_options)
+
+The SDK represents each group as a `MarketplaceFilterGroup`. Check `group.type`
+to decide how to read its options.
+
+- `"domain"` (`DomainFilterGroup`) marks where to display the domain filter.
+  `group.options` is `None`. Fetch domain choices and counts from
+  `GET /dps/integration/data-products/v1/marketplace/{marketplace_id}/domains/`.
+- `"productName"` (`ProductNameFilterGroup`) supplies a list of
+  `ProductNameFilterOption` objects. Each option's `product_count` can exceed
+  one when multiple products share a name.
 
 Pass each badge or owner option's `id` to `PublishedDataProductParams.badge`
 or `.owner`. For a custom field, join the group's `fieldId` and the selected
@@ -1127,8 +1147,9 @@ Enable `UNBOOKMARK_DATA_PRODUCT` in `[data_product_examples]` to remove the
 authenticated user's bookmark for the product specified by `DATA_PRODUCT_ID`
 in `[data_product]`.
 Enable `LIST_DATA_PRODUCT_ACTIVE_DRAFTS` in `[data_product_examples]` of
-`examples/config.ini` and set `DATA_PRODUCT_ID` in `[data_product]`. Set
-`ACTIVE_DRAFTS_MARKETPLACE_ID` when the tenant has multiple marketplaces.
+`examples/config.ini` and set `DATA_PRODUCT_ID` in `[data_product]`. The example
+uses `MARKETPLACE_ID` from the same section. A blank value lets Alation select
+the marketplace when the tenant has exactly one.
 Enable `LIST_RELATED_FEEDS` in `[data_product_examples]` of `examples/config.ini`
 and set `DATA_PRODUCT_ID` in `[data_product]` to list that product's linked feeds.
 Set `RELATED_FEEDS_LIMIT` or `RELATED_FEEDS_OFFSET` to request a single page.

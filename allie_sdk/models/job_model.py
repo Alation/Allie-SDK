@@ -1,9 +1,8 @@
 """Alation REST API Job Data Models."""
 
-import inspect
 import json
 from dataclasses import dataclass, field
-from typing import Literal
+from typing import Literal, Self
 
 from ..core.data_structures import BaseClass
 from .alation_ai_data_product_model import (
@@ -11,15 +10,14 @@ from .alation_ai_data_product_model import (
     AlationAIGenerateRelationshipsResponse,
     AlationAIReviseDataProductResponse,
 )
-
 from .data_product_model import (
     DataMarketplace,
     DataProduct,
+    DataProductDriftCheckResponse,
     DataProductNotification,
     DataProductNotificationSettings,
-    DataProductDriftCheckResponse,
     DataProductPublicationResponse,
-    DataProductSourceResponse, 
+    DataProductSourceResponse,
     DataProductSyncConfigResponse,
     DataProductWorkflowRequest,
 )
@@ -28,59 +26,86 @@ from .data_product_model import (
 @dataclass
 class AsyncJobDetails(BaseClass):
     # in some result sets job id is `job_id` while in others `id`
-    job_id: int = field(default = None)
-    id: int = field(default = None)
-    href: str = field(default = None)
-    job_name: str = field(default = None)
+    job_id: int | None = None
+    id: int | None = None
+    href: str | None = None
+    job_name: str | None = None
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
+        """Use the response's id when the job_id field is missing.
+
+        Returns:
+            None.
+        """
         if self.id and self.job_id is None:
             self.job_id = self.id
 
 
-"""
-Job results are not standardised. Nearly every endpoint and method use some custom data model.
-Ideally we create specific data classes for each API endpoints and method combination.
-Previously the transformation from the returned dict to an object based on a data classes 
-was done in a global/core module (`job.py`).
-This didn't provide any context (endpoint name and method).
+# Each endpoint can convert the raw job result into its own response model.
+type _JobResult = (
+    str
+    | dict
+    | list
+    | DataMarketplace
+    | DataProduct
+    | DataProductDriftCheckResponse
+    | DataProductNotification
+    | DataProductNotificationSettings
+    | DataProductPublicationResponse
+    | DataProductSourceResponse
+    | DataProductSyncConfigResponse
+    | DataProductWorkflowRequest
+    | AlationAIDataProductTask
+    | AlationAIGenerateRelationshipsResponse
+    | AlationAIReviseDataProductResponse
+    | JobDetailsBIServerPostResult
+    | JobDetailsDocumentPostResult
+    | JobDetailsDocumentPutResult
+    | JobDetailsDocumentDeleteResult
+    | JobDetailsTermDeleteResult
+    | JobDetailsVirtualDatasourcePostResult
+    | JobDetailsDataQualityResult
+    | JobDetailsDocumentHubFolderPostResult
+    | JobDetailsDocumentHubFolderPutResult
+    | JobDetailsDocumentHubFolderDeleteResult
+)
 
-The solution to this was to have `job.py` return just the vanilla job object and then
-to do the transformation/mapping in the specific methods. This provides the necessary context.
-"""
 
 @dataclass(kw_only = True)
 class JobDetails(BaseClass):
     status: Literal["successful", "partially_successful", "failed"]
-    msg: str = field(default = None)
-    result: (
-        str | dict | list | DataMarketplace | DataProduct | DataProductDriftCheckResponse | DataProductPublicationResponse 
-        | DataProductSourceResponse 
-        | DataProductNotification | DataProductNotificationSettings
-        | DataProductSyncConfigResponse | DataProductWorkflowRequest
-        | AlationAIDataProductTask | AlationAIGenerateRelationshipsResponse | AlationAIReviseDataProductResponse
-    ) = field(default = None)
+    msg: str | None = None
+    result: _JobResult | None = None
 
 
 # --- BI SERVER POST --- #
 @dataclass(kw_only = True)
 class JobDetailsBIServerPostResult(BaseClass):
-    Status: str = field(default=None)
-    Count: int = field(default=None)
-    ServerIDs: list = field(default=None)
-    Errors: list = field(default=None)
+    Status: str | None = None
+    Count: int | None = None
+    ServerIDs: list | None = None
+    Errors: list | None = None
 
     @classmethod
-    def _from_api_response(cls, body_params: dict):
-        return cls(**{
-            k.replace(' ', ''): v for k, v in body_params.items()
-            if k.replace(' ', '') in inspect.signature(cls).parameters
-        })
+    def _from_api_response(cls, body_params: dict[str, object]) -> Self:
+        """Normalize BI server response keys before matching them to model fields.
+
+        Args:
+            body_params: API response fields, including "Server IDs".
+
+        Returns:
+            A BI server creation result built from the recognized fields.
+        """
+        return cls.from_api_response({key.replace(" ", ""): value for key, value in body_params.items()})
 
 @dataclass(kw_only = True)
 class JobDetailsBIServerPost(JobDetails):
-    def __post_init__(self):
-        # Make sure the nested result gets converted to the proper data class
+    def __post_init__(self) -> None:
+        """Convert a BI server creation response to a result model.
+
+        Returns:
+            None.
+        """
         if isinstance(self.result, dict):
             # Note: There is a space in "Server IDs"
             if all(var in ("Status", "Count", "Server IDs", "Errors") for var in self.result.keys()):
@@ -90,15 +115,20 @@ class JobDetailsBIServerPost(JobDetails):
 
 @dataclass(kw_only = True)
 class JobDetailsDocumentPostResultDetails(BaseClass):
-    id: int = field(default = None)
-    title: str = field(default = None)
+    id: int | None = None
+    title: str | None = None
 
 @dataclass(kw_only = True)
 class JobDetailsDocumentPostResult(BaseClass):
-    created_term_count: int = field(default = None)
+    created_term_count: int | None = None
     created_terms: list = field(default_factory = list)
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
+        """Convert created term dictionaries to document details.
+
+        Returns:
+            None.
+        """
         if self.created_terms:
             if isinstance(self.created_terms, list):
                 # self.created_terms = [JobDetailsDocumentPostResultDetails.from_api_response(value) for value in self.created_terms]
@@ -119,8 +149,12 @@ class JobDetailsDocumentPostResult(BaseClass):
 
 @dataclass(kw_only = True)
 class JobDetailsDocumentPost(JobDetails):
-    def __post_init__(self):
-        # Make sure the nested result gets converted to the proper data class
+    def __post_init__(self) -> None:
+        """Parse the count and terms returned by a document creation job.
+
+        Returns:
+            None.
+        """
         if isinstance(self.result, dict):
             if all(var in ("created_term_count", "created_terms") for var in self.result.keys()):
                 self.result = JobDetailsDocumentPostResult.from_api_response(self.result)
@@ -129,14 +163,18 @@ class JobDetailsDocumentPost(JobDetails):
 
 @dataclass(kw_only = True)
 class JobDetailsDocumentPutResultDetails(BaseClass):
-    id: int = field(default = None)
+    id: int | None = None
 @dataclass(kw_only = True)
 class JobDetailsDocumentPutResult(BaseClass):
-    updated_term_count: int = field(default = None)
+    updated_term_count: int | None = None
     updated_terms: list = field(default_factory = list)
-    #
-    def __post_init__(self):
-        # Make sure the nested details gets converted to the proper data class
+
+    def __post_init__(self) -> None:
+        """Convert updated term dictionaries to document details.
+
+        Returns:
+            None.
+        """
         if self.updated_terms:
             if isinstance(self.updated_terms, list):
                 updated_terms_out = []
@@ -150,8 +188,12 @@ class JobDetailsDocumentPutResult(BaseClass):
 
 @dataclass(kw_only = True)
 class JobDetailsDocumentPut(JobDetails):
-    def __post_init__(self):
-        # Make sure the nested result gets converted to the proper data class
+    def __post_init__(self) -> None:
+        """Parse the count and terms returned by a document update job.
+
+        Returns:
+            None.
+        """
         if isinstance(self.result, dict):
             if all(var in ("updated_term_count", "updated_terms") for var in self.result.keys()):
                 self.result = JobDetailsDocumentPutResult.from_api_response(self.result)
@@ -159,12 +201,16 @@ class JobDetailsDocumentPut(JobDetails):
 # --- DOCUMENT DELETE --- #
 @dataclass(kw_only = True)
 class JobDetailsDocumentDeleteResult(BaseClass):
-    deleted_document_count: int = field(default=None)
+    deleted_document_count: int | None = None
     deleted_document_ids: list = field(default_factory=list)
 @dataclass(kw_only = True)
 class JobDetailsDocumentDelete(JobDetails):
-    def __post_init__(self):
-        # Make sure the nested result gets converted to the proper data class
+    def __post_init__(self) -> None:
+        """Parse deleted document IDs and their count.
+
+        Returns:
+            None.
+        """
         if isinstance(self.result, dict):
             if all(var in ("deleted_document_count", "deleted_document_ids") for var in self.result.keys()):
                 self.result = JobDetailsDocumentDeleteResult.from_api_response(self.result)
@@ -173,12 +219,16 @@ class JobDetailsDocumentDelete(JobDetails):
 # Interestingly enough the term delete response is not in line with the document responses.
 @dataclass(kw_only = True)
 class JobDetailsTermDeleteResult(BaseClass):
-    deleted_term_count: int = field(default=None)
+    deleted_term_count: int | None = None
     deleted_term_ids: list = field(default_factory=list)
 @dataclass(kw_only = True)
 class JobDetailsTermDelete(JobDetails):
-    def __post_init__(self):
-        # Make sure the nested result gets converted to the proper data class
+    def __post_init__(self) -> None:
+        """Parse deleted term IDs and their count.
+
+        Returns:
+            None.
+        """
         if isinstance(self.result, dict):
             if all(var in ("deleted_term_count", "deleted_term_ids") for var in self.result.keys()):
                 self.result = JobDetailsTermDeleteResult.from_api_response(self.result)
@@ -190,20 +240,29 @@ class JobDetailsCustomFieldPostResultData(BaseClass):
 
 @dataclass(kw_only = True)
 class JobDetailsCustomFieldPostResult(BaseClass):
-    msg: str = field(default = None)
-    data: dict = field(default_factory = dict)
-    def __post_init__(self):
-        # Make sure the nested result gets converted to the proper data class
+    msg: str | None = None
+    data: dict | JobDetailsCustomFieldPostResultData = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        """Convert the nested field IDs to a custom field data model.
+
+        Returns:
+            None.
+        """
         if isinstance(self.data, dict):
             self.data = JobDetailsCustomFieldPostResultData.from_api_response(self.data)
 
 @dataclass(kw_only = True)
 class JobDetailsCustomFieldPost(JobDetails):
-    def __post_init__(self):
-        # Make sure the nested result gets converted to the proper data class
+    def __post_init__(self) -> None:
+        """Parse custom field creation results and retain validation errors.
+
+        Returns:
+            None.
+        """
         if isinstance(self.result, list):
 
-            result_out = []
+            result_out: list[JobDetailsCustomFieldPostResult | dict | str] = []
             if len(self.result) > 0:
                 for value in self.result:
                     if type(value) is dict:
@@ -235,16 +294,21 @@ class JobDetailsCustomFieldPost(JobDetails):
 
 @dataclass(kw_only = True)
 class JobDetailsRdbmsResultMapping(BaseClass):
-    id: int = field(default = None)
-    key: str = field(default = None)
+    id: int | None = None
+    key: str | None = None
 
 @dataclass(kw_only = True)
 class JobDetailsRdbmsResult(BaseClass):
-    response: str = field(default = None)
+    response: str | None = None
     mapping: list[JobDetailsRdbmsResultMapping] = field(default_factory = list)
     errors: list = field(default_factory = list)
-    def __post_init__(self):
-        # Make sure the nested result gets converted to the proper data class
+
+    def __post_init__(self) -> None:
+        """Convert database object IDs and keys to mapping models.
+
+        Returns:
+            None.
+        """
         if isinstance(self.mapping, list):
             mapping_out = []
             if len(self.mapping) > 0:
@@ -258,8 +322,12 @@ class JobDetailsRdbmsResult(BaseClass):
 
 @dataclass(kw_only = True)
 class JobDetailsRdbms(JobDetails):
-    def __post_init__(self):
-        # Make sure the nested result gets converted to the proper data class
+    def __post_init__(self) -> None:
+        """Parse the response, mappings and errors for each database operation.
+
+        Returns:
+            None.
+        """
         if isinstance(self.result, list):
             result_out = []
             if len(self.result) > 0:
@@ -276,15 +344,19 @@ class JobDetailsRdbms(JobDetails):
 
 @dataclass(kw_only = True)
 class JobDetailsVirtualDatasourcePostResult(BaseClass):
-    number_received:int = field(default = None)
-    updated_objects:int = field(default = None)
+    number_received: int | None = None
+    updated_objects: int | None = None
     error_objects:list = field(default_factory = list)
-    error: str = field(default = None)
+    error: str | None = None
 
 @dataclass(kw_only = True)
 class JobDetailsVirtualDatasourcePost(JobDetails):
-    def __post_init__(self):
-        # Make sure the nested result gets converted to the proper data class
+    def __post_init__(self) -> None:
+        """Decode the JSON result returned by a virtual data source job.
+
+        Returns:
+            None.
+        """
         if isinstance(self.result, str):
             result_tmp = json.loads(self.result)
             self.result = JobDetailsVirtualDatasourcePostResult.from_api_response(result_tmp)
@@ -303,8 +375,12 @@ class JobDetailsDataQualityResultAction(BaseClass):
     deleted: dict | JobDetailsDataQualityResultActionStats = field(default_factory = dict)
     not_found: dict | JobDetailsDataQualityResultActionStats = field(default_factory = dict)
 
-    def __post_init__(self):
-        # Make sure the nested result gets converted to the proper data class
+    def __post_init__(self) -> None:
+        """Convert each action's counts and samples to a statistics model.
+
+        Returns:
+            None.
+        """
         if isinstance(self.created, dict):
             self.created = JobDetailsDataQualityResultActionStats.from_api_response(self.created)
         if isinstance(self.updated, dict):
@@ -327,10 +403,14 @@ class JobDetailsDataQualityResult(BaseClass):
     values: dict | JobDetailsDataQualityResultAction = field(default_factory = dict)
     created_object_attribution: dict | JobDetailsDataQualityResultCreatedObjectAttribution = field(default_factory = dict)
     flag_counts: dict = field(default_factory = dict)
-    total_duration: float = field(default = None)
+    total_duration: float | None = None
 
-    def __post_init__(self):
-        # Make sure the nested result gets converted to the proper data class
+    def __post_init__(self) -> None:
+        """Parse field, value and attribution statistics for a data quality job.
+
+        Returns:
+            None.
+        """
         if isinstance(self.fields, dict):
             self.fields = JobDetailsDataQualityResultAction.from_api_response(self.fields)
         if isinstance(self.values, dict):
@@ -340,8 +420,12 @@ class JobDetailsDataQualityResult(BaseClass):
 
 @dataclass(kw_only = True)
 class JobDetailsDataQuality(JobDetails):
-    def __post_init__(self):
-        # Make sure the nested result gets converted to the proper data class
+    def __post_init__(self) -> None:
+        """Convert a data quality response to a result model.
+
+        Returns:
+            None.
+        """
         if isinstance(self.result, dict):
             if all(var in ("fields", "values", "created_object_attribution", "flag_counts", "total_duration") for var in self.result.keys()):
                 self.result = JobDetailsDataQualityResult.from_api_response(self.result)
@@ -350,15 +434,20 @@ class JobDetailsDataQuality(JobDetails):
 
 @dataclass(kw_only = True)
 class JobDetailsDocumentHubFolderPostResultCreatedFolder(BaseClass):
-    id:int = field(default = None)
-    title:str = field(default = None)
+    id: int | None = None
+    title: str | None = None
 
 @dataclass(kw_only = True)
 class JobDetailsDocumentHubFolderPostResult(BaseClass):
     created_folder_count:int = field(default = 0)
     created_folders: list = field(default_factory = list)
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
+        """Convert created folder dictionaries to folder details.
+
+        Returns:
+            None.
+        """
         if isinstance(self.created_folders, list):
 
             created_folders_out = []
@@ -370,8 +459,12 @@ class JobDetailsDocumentHubFolderPostResult(BaseClass):
 
 @dataclass(kw_only = True)
 class JobDetailsDocumentHubFolderPost(JobDetails):
-    def __post_init__(self):
-        # Make sure the nested result gets converted to the proper data class
+    def __post_init__(self) -> None:
+        """Parse the count and folders returned by a folder creation job.
+
+        Returns:
+            None.
+        """
         if isinstance(self.result, dict):
             if all(var in ("created_folder_count", "created_folders") for var in self.result.keys()):
                 self.result = JobDetailsDocumentHubFolderPostResult.from_api_response(self.result)
@@ -380,14 +473,19 @@ class JobDetailsDocumentHubFolderPost(JobDetails):
 
 @dataclass(kw_only = True)
 class JobDetailsDocumentHubFolderPutResultUpdatedFolder(BaseClass):
-    id:int = field(default = None)
-    title:str = field(default = None)
+    id: int | None = None
+    title: str | None = None
 @dataclass(kw_only = True)
 class JobDetailsDocumentHubFolderPutResult(BaseClass):
     updated_folder_count:int = field(default = 0)
     updated_folders: list = field(default_factory = list)
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
+        """Convert updated folder dictionaries to folder details.
+
+        Returns:
+            None.
+        """
         if isinstance(self.updated_folders, list):
 
             updated_folders_out = []
@@ -398,8 +496,12 @@ class JobDetailsDocumentHubFolderPutResult(BaseClass):
                 self.updated_folders = updated_folders_out
 @dataclass(kw_only = True)
 class JobDetailsDocumentHubFolderPut(JobDetails):
-    def __post_init__(self):
-        # Make sure the nested result gets converted to the proper data class
+    def __post_init__(self) -> None:
+        """Parse the count and folders returned by a folder update job.
+
+        Returns:
+            None.
+        """
         if isinstance(self.result, dict):
             if all(var in ("updated_folder_count", "updated_folders") for var in self.result.keys()):
                 self.result = JobDetailsDocumentHubFolderPutResult.from_api_response(self.result)
@@ -407,12 +509,16 @@ class JobDetailsDocumentHubFolderPut(JobDetails):
 # --- DOCUMENT HUB FOLDER DELETE --- #
 @dataclass(kw_only = True)
 class JobDetailsDocumentHubFolderDeleteResult(BaseClass):
-    deleted_folder_count: int = field(default=None)
+    deleted_folder_count: int | None = None
     deleted_folder_ids: list = field(default_factory=list)
 @dataclass(kw_only = True)
 class JobDetailsDocumentHubFolderDelete(JobDetails):
-    def __post_init__(self):
-        # Make sure the nested result gets converted to the proper data class
+    def __post_init__(self) -> None:
+        """Parse deleted folder IDs and their count.
+
+        Returns:
+            None.
+        """
         if isinstance(self.result, dict):
             if all(var in ("deleted_folder_count", "deleted_folder_ids") for var in self.result.keys()):
                 self.result = JobDetailsDocumentHubFolderDeleteResult.from_api_response(self.result)
@@ -420,8 +526,12 @@ class JobDetailsDocumentHubFolderDelete(JobDetails):
 # --- DATAFLOW POST/PATCH --- #
 @dataclass(kw_only = True)
 class JobDetailsDataflowPost(JobDetails):
-    def __post_init__(self):
-        # Make sure the nested result gets converted to the proper data class
+    def __post_init__(self) -> None:
+        """Parse dataflow creation and update results.
+
+        Returns:
+            None.
+        """
         if isinstance(self.result, list):
             result_out = []
             if len(self.result) > 0:
@@ -436,16 +546,21 @@ class JobDetailsDataflowPost(JobDetails):
 
 @dataclass(kw_only = True)
 class JobDetailsDataflowPostResultMapping(BaseClass):
-    id: int = field(default = None)
-    external_id: str = field(default = None)
-    replaced: str = field(default = None)
+    id: int | None = None
+    external_id: str | None = None
+    replaced: str | None = None
 
 @dataclass(kw_only = True)
 class JobDetailsDataflowPostResult(BaseClass):
-    response: str = field(default = None)
-    mapping: list[dict] = field(default_factory = list)
+    response: str | None = None
+    mapping: list[dict] | list[JobDetailsDataflowPostResultMapping] = field(default_factory=list)
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
+        """Convert each created or updated dataflow mapping to a model.
+
+        Returns:
+            None.
+        """
         if isinstance(self.mapping, list):
             mapping_out = []
             if len(self.mapping) > 0:
@@ -461,8 +576,12 @@ class JobDetailsDataflowPostResult(BaseClass):
 # --- DATAFLOW DELETE --- #
 @dataclass(kw_only = True)
 class JobDetailsDataflowDelete(JobDetails):
-    def __post_init__(self):
-        # Make sure the nested result gets converted to the proper data class
+    def __post_init__(self) -> None:
+        """Parse dataflow deletion results, including failed deletions.
+
+        Returns:
+            None.
+        """
         if isinstance(self.result, list):
             result_out = []
             if len(self.result) > 0:
@@ -477,17 +596,22 @@ class JobDetailsDataflowDelete(JobDetails):
 
 @dataclass(kw_only = True)
 class JobDetailsDataflowDeleteResultMapping(BaseClass):
-    id: int = field(default = None)
-    external_id: str = field(default = None)
+    id: int | None = None
+    external_id: str | None = None
     impacted_dfos: list = field(default_factory = list)
 
 @dataclass(kw_only = True)
 class JobDetailsDataflowDeleteResult(BaseClass):
-    response: str = field(default = None)
-    mapping: list[dict] = field(default_factory = list)
+    response: str | None = None
+    mapping: list[dict] | list[JobDetailsDataflowDeleteResultMapping] = field(default_factory=list)
     failed: list[dict] = field(default_factory = list)
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
+        """Convert each deleted dataflow mapping to a model.
+
+        Returns:
+            None.
+        """
         if isinstance(self.mapping, list):
             mapping_out = []
             if len(self.mapping) > 0:

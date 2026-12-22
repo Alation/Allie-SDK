@@ -56,10 +56,12 @@ uv run pytest -v tests
 - use double quotes instead of single quotes where possible
 - use f-strings not old-fashioned string variable substitutions
 - The result of a POST, PUT or PATCH method should be of type `JobDetails` (or inherit from it). Any content from the response should be mapped to `JobDetails.result`.
+- For GET methods reuse central pagination methods (as defined in `request_handler.py` or `async_handler.py`). If a central pagination method does not exist, suggest adding one.
 - When creating the examples:
-  - Add switches for each example in `examples/config.sample.ini` and mirror them in `examples/config.ini`. Keep credentials in the Git-ignored `examples/config.ini`. See `example_data_product.py` for an example.
-  - if possible, create the examples in such a way that they go through the whole life cycle: So you utilise first the post method, then get, then put and finally delete.
-  - make sure `examples/config.ini` and `examples/config.sample.ini` are in sync. `examples/config.sample.ini` must not include any passwords, tokens, real hostnames or other sensitive values.
+  - For each example file add switches in a dedicated section in `examples/config.sample.ini` and mirror them in `examples/config.ini`. Keep credentials in the Git-ignored `examples/config.ini`. See `example_data_product.py` for example setup.
+  - Make sure that the properties/switches in the dedicated examples section in `examples/config.ini` follow the execution order in respective example Python file. If there are any properties that are not used any more, flag this.
+  - If possible, create the examples in such a way that they go through the whole life cycle: So you utilise first the post method, then get, then put and finally delete.
+  - Make sure `examples/config.ini` and `examples/config.sample.ini` are in sync. `examples/config.sample.ini` should not include any sensitive passwords or tokens.
 
 # Code Standards
 

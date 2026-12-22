@@ -1,6 +1,6 @@
 """Examples for every public method in the Data Products API.
 
-Configure ``config.ini`` before running this file from the examples directory:
+Configure the ``config.ini`` file beside this script before running it:
 
 - ``[api]``: ALATION_BASE_URL and either refresh-token or OAuth credentials.
 - ``[data_product]``: schema and example item types, product/version/marketplace IDs, JSON spec definitions,
@@ -9,10 +9,14 @@ Configure ``config.ini`` before running this file from the examples directory:
   marketplace listing filters, approval request ID and comment, and permission subject.
 - ``[data_product_examples]``: switches selecting the examples to run.
 
+HTTPS requests use the operating system's trusted certificates through Truststore.
+
+
 All switches in config.sample.ini are disabled initially. Enable create switches
 for new objects, or supply existing IDs for individual get/update examples.
 Publishing requires a ready product version. Permission examples require an
 existing test user or group with the configured subject ID.
+
 Cleanup runs last. The cleanup switches control soft and permanent notification deletion,
 bookmark removal, unpublishing, and deletion of permissions, versions, products, and
 marketplaces. Enable cleanup switches only for disposable objects.
@@ -24,7 +28,58 @@ import logging
 import sys
 from pathlib import Path
 
-import allie_sdk as allie
+import truststore
+
+# Configure TLS before the SDK imports Requests.
+truststore.inject_into_ssl()
+
+import allie_sdk as allie  # noqa: E402
+
+
+def approve_workflow(alation: allie.Alation, workflow_request_id: str, comment: str) -> bool:
+    """Approve a workflow request and report whether all approvals are complete.
+
+    Args:
+        alation: Authenticated SDK client.
+        workflow_request_id: UUID of the workflow to approve.
+        comment: Approval comment, or an empty string to omit the request body.
+
+    Returns:
+        bool: Whether the workflow is approved after this request.
+
+    See https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/approval-workflows/approve_workflow_request.md
+    """
+    approval_job = alation.data_product.approve_workflow_request(
+        workflow_request_id=workflow_request_id,
+        action_request=allie.DataProductWorkflowActionRequest(comment=comment) if comment else None,
+    )
+    workflow = approval_job.result
+    logging.info(
+        f"Workflow request {workflow.id} is {workflow.status} with "
+        f"{workflow.current_approval_count}/{workflow.required_approval_count} approvals."
+    )
+    return workflow.status == "approved"
+
+
+def require_completed_publication_workflow(workflow_request_id: str | None) -> None:
+    """Keep dependent operations from running while a publication workflow is incomplete.
+
+    Args:
+        workflow_request_id: ID of an incomplete workflow, or None when the next step can proceed.
+
+    Returns:
+        None.
+
+    Raises:
+        RuntimeError: If the publication workflow still needs approval.
+
+    See https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/approval-workflows/approve_workflow_request.md
+    """
+    if workflow_request_id:
+        message = f"Publication workflow {workflow_request_id} must be approved before continuing the lifecycle."
+        logging.error(message)
+        raise RuntimeError(message)
+
 
 # ================================
 # Define Logging Config
@@ -35,13 +90,17 @@ logging.basicConfig(
     stream=sys.stdout,
     format="%(asctime)s - %(levelname)s - %(message)s",
 )
+logging.debug("Using the operating system trust store for HTTPS requests.")
 
 # ================================
 # Source Global Config
 # ================================
 
+config_path = Path(__file__).resolve().with_name("config.ini")
 config = configparser.ConfigParser(interpolation=None)
-config.read("config.ini")
+logging.debug(f"Loading configuration from {config_path}.")
+with config_path.open(encoding="utf-8") as config_file:
+    config.read_file(config_file)
 
 ALATION_USER_ID = config.get(section="api", option="ALATION_USER_ID", fallback=None)
 ALATION_BASE_URL = config.get(section="api", option="ALATION_BASE_URL")
@@ -51,6 +110,14 @@ ALATION_OAUTH_CLIENT_SECRET = config.get(section="api", option="ALATION_OAUTH_CL
 
 data_product_settings = config["data_product"]
 example_switches = config["data_product_examples"]
+
+create_notification = example_switches.getboolean("CREATE_DATA_PRODUCT_NOTIFICATION", fallback=False)
+remove_notification = example_switches.getboolean("DELETE_DATA_PRODUCT_NOTIFICATION", fallback=False)
+purge_notification = example_switches.getboolean("PERMANENTLY_DELETE_DATA_PRODUCT_NOTIFICATION", fallback=False)
+if create_notification and purge_notification and not remove_notification:
+    message = "Enable DELETE_DATA_PRODUCT_NOTIFICATION before permanently deleting a notification created in this run."
+    logging.error(message)
+    raise ValueError(message)
 
 DATA_PRODUCT_ID = data_product_settings["DATA_PRODUCT_ID"]
 DATA_PRODUCT_VERSION = data_product_settings["DATA_PRODUCT_VERSION"]
@@ -79,6 +146,8 @@ else:
 # FETCH ITEM TYPE SCHEMA
 # ================================
 
+# Get the Alation data product, marketplace or template specification/schema
+
 if example_switches.getboolean("FETCH_SPEC", fallback=False):
     item_type = data_product_settings.get("SPEC_ITEM_TYPE", fallback="product")
     schema_yaml = alation.data_product.get_spec(item_type=item_type)
@@ -87,6 +156,8 @@ if example_switches.getboolean("FETCH_SPEC", fallback=False):
 # ================================
 # DOWNLOAD ITEM TYPE SCHEMA
 # ================================
+
+# Download the Alation data product, marketplace or template specification/schema
 
 if example_switches.getboolean("DOWNLOAD_SPEC", fallback=False):
     item_type = data_product_settings.get("SPEC_ITEM_TYPE", fallback="product")
@@ -98,6 +169,8 @@ if example_switches.getboolean("DOWNLOAD_SPEC", fallback=False):
 # ================================
 # FETCH ITEM TYPE EXAMPLE
 # ================================
+
+# Get the Alation data product or marketplace example
 
 if example_switches.getboolean("FETCH_EXAMPLE", fallback=False):
     example_item_type = data_product_settings.get("EXAMPLE_ITEM_TYPE", fallback="product")
@@ -133,6 +206,9 @@ if example_switches.getboolean("CREATE_DATA_PRODUCT"):
     created_data_product = alation.data_product.create_data_product(data_product_spec=data_product_spec)
     logging.info(f"Create data product result: {created_data_product}")
 
+
+
+
 # ================================
 # ADD A SOURCE TO A DATA PRODUCT
 # ================================
@@ -165,25 +241,31 @@ if example_switches.getboolean("FETCH_A_SINGLE_DATA_PRODUCT"):
     data_product = alation.data_product.get_data_product(data_product_id=DATA_PRODUCT_ID)
     logging.info(f"Fetched data product {data_product.product_id} version {data_product.version_id} with status {data_product.status}.")
 
-    data_product_yaml = alation.data_product.get_data_product(
-        data_product_id=DATA_PRODUCT_ID,
-        output_format="yaml",
-    )
-    logging.info(f"Data product specification as YAML:\n{data_product_yaml}")
+    if data_product.spec is not None and data_product.spec.product is not None:
+        logging.info(f"Product ID in the typed specification: {data_product.spec.product.productId}")
+    if data_product.spec_yaml is not None:
+        logging.info(f"Data product specification as YAML:\n{data_product.spec_yaml}")
+    if data_product.spec_json is not None:
+        logging.info(f"Data product specification as JSON:\n{json.dumps(data_product.spec_json, indent=2, ensure_ascii=False)}")
 
-    data_product_json = alation.data_product.get_data_product(
-        data_product_id=DATA_PRODUCT_ID,
-        output_format="json",
-    )
-    logging.info(f"Data product specification as JSON:\n{json.dumps(data_product_json, indent=2, ensure_ascii=False)}")
+# ================================
+# PARTIALLY UPDATE THE LATEST DATA PRODUCT VERSION
+# ================================
 
+# To enable Chat with Data, set DATA_PRODUCT_PARTIAL_UPDATE_JSON to {"chat_enabled": true}.
+if example_switches.getboolean("PARTIAL_UPDATE_DATA_PRODUCT", fallback='{"chat_enabled": true}'):
+    setting_changes_json = data_product_settings["DATA_PRODUCT_PARTIAL_UPDATE_JSON"]
+    setting_changes = json.loads(setting_changes_json)
+    partial_update = allie.DataProductVersionPartialUpdate(**setting_changes)
+    partial_update_job = alation.data_product.partial_update_data_product(product_id=DATA_PRODUCT_ID, update=partial_update)
+    logging.info(f"Partial update of data product '{DATA_PRODUCT_ID}' version '{partial_update_job.result.version_id}': {partial_update_job.status}")
 
 # ================================
 # CREATE A MANUAL DATA PRODUCT NOTIFICATION
 # ================================
 
 notification_id = data_product_settings.get("NOTIFICATION_ID")
-if example_switches.getboolean("CREATE_DATA_PRODUCT_NOTIFICATION", fallback=False):
+if create_notification:
     notification_job = alation.data_product.create_data_product_notification(
         product_id=DATA_PRODUCT_ID,
         notification=allie.DataProductNotificationCreate(
@@ -215,10 +297,8 @@ if example_switches.getboolean("LIST_DATA_PRODUCT_NOTIFICATIONS", fallback=False
             offset=data_product_settings.getint("NOTIFICATIONS_OFFSET") if data_product_settings.get("NOTIFICATIONS_OFFSET") else None,
         ),
     )
-    logging.info(f"Fetched {len(notifications.data)} of {notifications.total} matching notification(s) for {DATA_PRODUCT_ID}.")
-    if notifications.unread_count is not None:
-        logging.info(f"Unread notifications: {notifications.unread_count}.")
-    for notification in notifications.data:
+    logging.info(f"Fetched {len(notifications)} matching notification(s) for {DATA_PRODUCT_ID}.")
+    for notification in notifications:
         logging.info(f"{notification.ts_created}: {notification.title} ({notification.entry_type}, {notification.status})")
 
 # ================================
@@ -247,22 +327,6 @@ if example_switches.getboolean("UPDATE_DATA_PRODUCT_NOTIFICATION_SETTINGS", fall
     settings_job = alation.data_product.update_data_product_notification_settings(product_id=DATA_PRODUCT_ID, settings=settings_update)
     logging.info(f"Updated notification settings for {DATA_PRODUCT_ID} to {settings_job.result}.")
 
-# ================================
-# LIST FEEDS LINKED TO A DATA PRODUCT
-# ================================
-
-if example_switches.getboolean("LIST_RELATED_FEEDS", fallback=False):
-    related_feeds = alation.data_product.get_related_feeds(
-        external_product_id=DATA_PRODUCT_ID,
-        query_params=allie.DataProductRelatedFeedsParams(
-            limit=data_product_settings.getint("RELATED_FEEDS_LIMIT", fallback=None),
-            offset=data_product_settings.getint("RELATED_FEEDS_OFFSET", fallback=None),
-        ),
-    )
-    logging.info(f"Fetched {len(related_feeds.results)} of {related_feeds.count} visible feeds linked to {DATA_PRODUCT_ID}.")
-    for feed in related_feeds.results:
-        logging.info(f"Feed {feed.external_feed_id} has {feed.page_count} page(s).")
-
 
 # ================================
 # LIST DATA PRODUCTS
@@ -277,8 +341,6 @@ if example_switches.getboolean("LIST_DATA_PRODUCTS"):
     )
     logging.info(f"Fetched {len(data_products)} data product row(s).")
 
-
-
 # ================================
 # BOOKMARK A DATA PRODUCT
 # ================================
@@ -287,61 +349,24 @@ if example_switches.getboolean("BOOKMARK_DATA_PRODUCT", fallback=False):
     bookmark_job = alation.data_product.bookmark_data_product(product_id=DATA_PRODUCT_ID)
     logging.info(f"{DATA_PRODUCT_ID}: {bookmark_job.result['message']}")
 
-# ================================
+# ================================ 
 # LIST BOOKMARKED DATA PRODUCTS
 # ================================
 
 if example_switches.getboolean("LIST_BOOKMARKED_DATA_PRODUCTS", fallback=False):
     bookmarks = alation.data_product.get_bookmarked_data_products(
         query_params=allie.BookmarkedDataProductParams(
-            marketplace_id=data_product_settings.get("BOOKMARKS_MARKETPLACE_ID", fallback="").strip() or None,
+            # marketplace_id=data_product_settings.get("MARKETPLACE_ID", fallback="").strip() or None, # disabling since marketplace doesn't exist yet
             show_pending_reviews=data_product_settings.getboolean("BOOKMARKS_SHOW_PENDING_REVIEWS", fallback=False),
         )
     )
-    logging.info(f"Found {bookmarks.count} bookmarked data product(s).")
-    for product in bookmarks.results:
+    logging.info(f"Found {len(bookmarks)} bookmarked data product(s).")
+    for product in bookmarks:
         logging.info(f"{product.product_id} version {product.version_id} was bookmarked on {product.bookmarked_at}.")
         if product.bookmark_count is not None:
             logging.info(f"{product.bookmark_count} user(s) in the tenant bookmarked this product.")
         if product.pending_review_count is not None:
             logging.info(f"This product has {product.pending_review_count} pending review(s).")
-
-# ================================
-# LIST OWNED PRODUCTS WITH PENDING REVIEWS
-# ================================
-
-if example_switches.getboolean("LIST_DATA_PRODUCT_REVIEWS", fallback=False):
-    pending_reviews = alation.data_product.get_data_product_reviews(
-        query_params=allie.DataProductReviewsParams(
-            items_limit=data_product_settings.getint("REVIEWS_ITEMS_LIMIT", fallback=100),
-            include_contract_alerts=data_product_settings.getboolean("REVIEWS_INCLUDE_CONTRACT_ALERTS", fallback=True),
-        )
-    )
-    logging.info(f"Found {pending_reviews.total_pending_count} pending review item(s) across {pending_reviews.total} owned product(s).")
-    for product_reviews in pending_reviews.data:
-        logging.info(f"{product_reviews.external_product_id} has {product_reviews.total_count} pending review item(s) and returned {product_reviews.count}.")
-        for review in product_reviews.items:
-            if isinstance(review, allie.DataProductContractReviewItem):
-                logging.info(f"Version {review.external_version_id} has {review.count} open contract issue(s).")
-            else:
-                logging.info(f"Version {review.external_version_id} has a pending {review.type} peer revision ({review.target_id}).")
-
-
-# ================================
-# LIST ACTIVE-DRAFT CANDIDATES
-# ================================
-
-if example_switches.getboolean("LIST_DATA_PRODUCT_ACTIVE_DRAFTS", fallback=False):
-    active_drafts = alation.data_product.get_data_product_active_drafts(
-        product_id=DATA_PRODUCT_ID,
-        marketplace_id=data_product_settings.get("ACTIVE_DRAFTS_MARKETPLACE_ID", fallback="") or None,
-    )
-    logging.info(f"Found {len(active_drafts.candidates)} active-draft candidate(s) in {active_drafts.marketplace_id}.")
-    if active_drafts.resolved_version_id is not None:
-        logging.info(f"Alation would select version {active_drafts.resolved_version_id}.")
-    for candidate in active_drafts.candidates:
-        logging.info(f"Candidate version {candidate.version_id} has status {candidate.status}.")
-
 
 # ================================
 # FETCH A DATA PRODUCT VERSION
@@ -354,25 +379,18 @@ if example_switches.getboolean("FETCH_DATA_PRODUCT_VERSION"):
     )
     logging.info(f"Fetched version {data_product_version.version_id} with status {data_product_version.status}.")
 
-    data_product_version_yaml = alation.data_product.get_data_product_version(
-        product_id=DATA_PRODUCT_ID,
-        version_id=DATA_PRODUCT_VERSION,
-        output_format="yaml",
-    )
-    logging.info(f"Data product version specification as YAML:\n{data_product_version_yaml}")
-
-    data_product_version_json = alation.data_product.get_data_product_version(
-        product_id=DATA_PRODUCT_ID,
-        version_id=DATA_PRODUCT_VERSION,
-        output_format="json",
-    )
-    logging.info(f"Data product version specification as JSON:\n{json.dumps(data_product_version_json, indent=2, ensure_ascii=False)}")
+    if data_product_version.spec is not None and data_product_version.spec.product is not None:
+        logging.info(f"Version in the typed specification: {data_product_version.spec.product.version}")
+    if data_product_version.spec_yaml is not None:
+        logging.info(f"Data product version specification as YAML:\n{data_product_version.spec_yaml}")
+    if data_product_version.spec_json is not None:
+        logging.info(f"Data product version specification as JSON:\n{json.dumps(data_product_version.spec_json, indent=2, ensure_ascii=False)}")
 
 # ================================
 # UPDATE DATA PRODUCT VERSION STATUS
 # ================================
 
-if example_switches.getboolean("UPDATE_DATA_PRODUCT_VERSION_STATUS", fallback=False):
+if example_switches.getboolean("UPDATE_DATA_PRODUCT_VERSION_STATUS"):
     update_result = alation.data_product.update_data_product_version_status(
         product_id=DATA_PRODUCT_ID,
         version_id=DATA_PRODUCT_VERSION,
@@ -392,7 +410,6 @@ if example_switches.getboolean("TRIGGER_DRIFT_CHECK", fallback=False):
         version_id=DATA_PRODUCT_VERSION,
     )
     logging.info(f"Drift check completed with status {drift_check_job.status}, peer_created={drift_check_job.result.peer_created}.")
-
 
 
 # ================================
@@ -431,16 +448,15 @@ if example_switches.getboolean("LIST_DATA_MARKETPLACES"):
 if example_switches.getboolean("UPDATE_DATA_MARKETPLACE"):
     marketplace_spec.marketplace.en.description = data_product_settings["UPDATED_MARKETPLACE_DESCRIPTION"]
     update_result = alation.data_product.update_data_marketplace(marketplace_spec=marketplace_spec)
-    updated_marketplace = update_result.result
-    logging.info(f"Marketplace update status: {update_result.status}.")
-    logging.info(f"Updated marketplace {updated_marketplace.external_marketplace_id}.")
+    logging.info(f"Marketplace update status: {update_result.status}. Message: {update_result.msg}")
 
 # ================================
 # PUBLISH PRODUCT TO MARKETPLACE
 # ================================
 
-RETRIEVED_WORKFLOW_REQUEST_ID = None
-if example_switches.getboolean("PUBLISH_DATA_PRODUCT_TO_MARKETPLACE"):
+pending_publication_workflow_id = None
+publish_data_product = example_switches.getboolean("PUBLISH_DATA_PRODUCT_TO_MARKETPLACE")
+if publish_data_product:
     publication_job = alation.data_product.publish_data_product(
         marketplace_id=MARKETPLACE_ID,
         product_id=DATA_PRODUCT_ID,
@@ -448,24 +464,19 @@ if example_switches.getboolean("PUBLISH_DATA_PRODUCT_TO_MARKETPLACE"):
     )
     logging.info(f"Publish request status: {publication_job.status}")
     logging.info(f"Publish response: {publication_job.result.message}")
-    RETRIEVED_WORKFLOW_REQUEST_ID = publication_job.result.workflow_request_id
-    logging.info(f"Approval workflow request ID: {RETRIEVED_WORKFLOW_REQUEST_ID}")
+    pending_publication_workflow_id = publication_job.result.workflow_request_id
+    logging.info(f"Approval workflow request ID: {pending_publication_workflow_id}")
 
 # ================================
 # GET WORKFLOW REQUESTS
 # ================================
 
-# Publication responses expose the new request's ID in
-# publication_job.result.workflow_request_id. List requests to inspect approvals.
+workflow_requests: list[allie.DataProductWorkflowRequest] = []
 if example_switches.getboolean("LIST_WORKFLOW_REQUESTS", fallback=False):
-    WORKFLOW_REQUEST_ID_FROM_CONFIG = data_product_settings.get("WORKFLOW_REQUEST_ID", fallback=None)
-    WORKFLOW_REQUEST_ID = WORKFLOW_REQUEST_ID_FROM_CONFIG if RETRIEVED_WORKFLOW_REQUEST_ID is None else RETRIEVED_WORKFLOW_REQUEST_ID
-
     workflow_requests = alation.data_product.get_workflow_requests(
         query_params=allie.DataProductWorkflowRequestParams(
             data_product_id=DATA_PRODUCT_ID,
             marketplace_id=MARKETPLACE_ID,
-            target_id=WORKFLOW_REQUEST_ID or None,
             status=data_product_settings.get("WORKFLOW_STATUS", fallback="pending_approval") or None,
             created_by_me=data_product_settings.getboolean("WORKFLOW_CREATED_BY_ME", fallback=False),
             limit=data_product_settings.getint("LIST_LIMIT"),
@@ -478,55 +489,36 @@ if example_switches.getboolean("LIST_WORKFLOW_REQUESTS", fallback=False):
             f"Workflow request {workflow_request.id}: {workflow_request.status}; "
             f"approvals {workflow_request.current_approval_count}/{workflow_request.required_approval_count}; "
             f"target {workflow_request.target_kind} {workflow_request.target_id}."
-            f"workflow id {workflow_request.id}."
         )
 
 # ================================
 # APPROVE WORKFLOW REQUESTS
 # ================================
 
-# Set WORKFLOW_REQUEST_ID to publication_job.result.workflow_request_id or an id
-# returned by get_workflow_requests. The authenticated user must be an approver.
+# Set WORKFLOW_REQUEST_ID to approve an existing request by ID. The authenticated
+# user must be an approver.
 if example_switches.getboolean("APPROVE_WORKFLOW_REQUEST", fallback=False):
+    workflow_request_id = pending_publication_workflow_id or data_product_settings.get("WORKFLOW_REQUEST_ID", fallback="").strip()
+    if not workflow_request_id and not publish_data_product:
+        pending_workflow_ids = [
+            request.id for request in workflow_requests if request.id and request.status == "pending_approval"
+        ]
+        if len(pending_workflow_ids) != 1:
+            message = "Set WORKFLOW_REQUEST_ID or list a single pending workflow request for this product and marketplace."
+            logging.error(message)
+            raise ValueError(message)
+        workflow_request_id = pending_workflow_ids[0]
 
-    # There are several options where the workflow request ID can come from:
-    # This is a bit convoluted here but it allows maximum flexibility (with switching certain examples on or off)
-    # 1. The config.ini file
-    WORKFLOW_REQUEST_ID_FROM_CONFIG = data_product_settings.get("WORKFLOW_REQUEST_ID", fallback="")
-    # 2. From the Get workflow requests listing run above
-    if example_switches.getboolean("LIST_WORKFLOW_REQUESTS", fallback=False):
-        for workflow_request in workflow_requests:
-            if workflow_request.product.external_product_id == DATA_PRODUCT_ID:
-                WORKFLOW_REQUEST_ID_FROM_LISTING = workflow_request.id
-                continue
-
-    # 3. From the publish data product call early on (ran further up) => Check RETRIEVED_WORKFLOW_REQUEST_ID
-
-    # logic to figure out which one should be picked:
-    # prefer the workflow request id retrieved from the publish data product call
-    if RETRIEVED_WORKFLOW_REQUEST_ID is not None:
-        WORKFLOW_REQUEST_ID = RETRIEVED_WORKFLOW_REQUEST_ID
-    # otherwise we retrieve the workflow request id from the listing call
-    elif WORKFLOW_REQUEST_ID_FROM_LISTING is not None:
-        WORKFLOW_REQUEST_ID = WORKFLOW_REQUEST_ID_FROM_LISTING
-    # as the last option we choose the workflow request id from the config.ini file
+    if workflow_request_id:
+        approval_comment = data_product_settings.get("WORKFLOW_APPROVAL_COMMENT", fallback="")
+        workflow_approved = approve_workflow(alation, workflow_request_id, approval_comment)
+        if workflow_approved and workflow_request_id == pending_publication_workflow_id:
+            pending_publication_workflow_id = None
     else:
-        WORKFLOW_REQUEST_ID = WORKFLOW_REQUEST_ID_FROM_CONFIG
-
-    approval_comment = data_product_settings.get("WORKFLOW_APPROVAL_COMMENT", fallback="")
-    approval_job = alation.data_product.approve_workflow_request(
-        workflow_request_id=WORKFLOW_REQUEST_ID,
-        action_request=allie.DataProductWorkflowActionRequest(comment=approval_comment) if approval_comment else None,
-    )
-    approved_workflow = approval_job.result
-    logging.info(f"Approval operation status: {approval_job.status}.")
-    logging.info(
-        f"Workflow request {approved_workflow.id}: {approved_workflow.status}; "
-        f"approvals {approved_workflow.current_approval_count}/{approved_workflow.required_approval_count}."
-    )
+        logging.info("Publishing returned no approval workflow request.")
 
 # ================================
-# BROWSE MARKETPLACE FILTERS AND PUBLISHED DATA PRODUCTS
+# LIST MARKETPLACE FILTERS
 # ================================
 
 if example_switches.getboolean("LIST_MARKETPLACE_FILTER_OPTIONS", fallback=False):
@@ -534,8 +526,12 @@ if example_switches.getboolean("LIST_MARKETPLACE_FILTER_OPTIONS", fallback=False
     for group in filter_options.groups:
         logging.info(f"Marketplace filter '{group.name}' ({group.type}): {group.options}")
 
+# ================================
+# LIST PUBLISHED DATA PRODUCTS
+# ================================
+
 if example_switches.getboolean("LIST_PUBLISHED_DATA_PRODUCTS"):
-    published_products = alation.data_product.get_published_data_products(
+    published_data_products = alation.data_product.get_published_data_products(
         marketplace_id=MARKETPLACE_ID,
         query_params=allie.PublishedDataProductParams(
             limit=data_product_settings.getint("LIST_LIMIT"),
@@ -545,17 +541,21 @@ if example_switches.getboolean("LIST_PUBLISHED_DATA_PRODUCTS"):
             count=data_product_settings.getboolean("PUBLISHED_PRODUCT_INCLUDE_VISIT_COUNTS", fallback=None),
         ),
     )
-    logging.info(f"Fetched {len(published_products)} published product(s).")
-    for product in published_products:
+    logging.info(f"Fetched {len(published_data_products)} published product(s).")
+    for product in published_data_products:
         if product.count is not None:
             logging.info(f"Product '{product.product_id}' has {product.count} marketplace page visits.")
 
+# ================================
+# LIST PUBLISHED DATA PRODUCT
+# ================================
+
 if example_switches.getboolean("FETCH_PUBLISHED_DATA_PRODUCT"):
-    published_product_details = alation.data_product.get_published_data_product(
+    published_data_product_details = alation.data_product.get_published_data_product(
         marketplace_id=MARKETPLACE_ID,
         product_id=DATA_PRODUCT_ID,
     )
-    logging.info(f"Fetched published product {published_product_details.product_id} version {published_product_details.version_id}.")
+    logging.info(f"Fetched published product {published_data_product_details.product_id} version {published_data_product_details.version_id}.")
 
 # ================================
 # UPDATE DATA PRODUCT
@@ -570,19 +570,26 @@ if example_switches.getboolean("UPDATE_DATA_PRODUCT"):
 
 
 # ================================
-# PARTIALLY UPDATE THE LATEST DATA PRODUCT VERSION
+# LIST ACTIVE-DRAFT CANDIDATES
 # ================================
 
-# To enable Chat with Data, set DATA_PRODUCT_PARTIAL_UPDATE to {"chat_enabled": true}.
-if example_switches.getboolean("PARTIAL_UPDATE_DATA_PRODUCT", fallback=False):
-    partial_update = allie.DataProductVersionPartialUpdate(**json.loads(data_product_settings["DATA_PRODUCT_PARTIAL_UPDATE"]))
-    partial_update_job = alation.data_product.partial_update_data_product(product_id=DATA_PRODUCT_ID, update=partial_update)
-    logging.info(f"Partial update of data product '{DATA_PRODUCT_ID}' version '{partial_update_job.result.version_id}': {partial_update_job.status}")
+if example_switches.getboolean("LIST_DATA_PRODUCT_ACTIVE_DRAFTS", fallback=False):
+    active_drafts = alation.data_product.get_data_product_active_drafts(
+        product_id=DATA_PRODUCT_ID,
+        marketplace_id=MARKETPLACE_ID.strip() or None,
+    )
+    logging.info(f"Found {len(active_drafts.candidates)} active-draft candidate(s) in {active_drafts.marketplace_id}.")
+    if active_drafts.resolved_version_id is not None:
+        logging.info(f"Alation would select version {active_drafts.resolved_version_id}.")
+    for candidate in active_drafts.candidates:
+        logging.info(f"Candidate version {candidate.version_id} has status {candidate.status}.")
 
 
 # ================================
 # UPDATE DATA PRODUCT SYNC CONFIGURATION
 # ================================
+
+# Note: Sync settings require a semantic model source on this data product.
 
 if example_switches.getboolean("UPDATE_DATA_PRODUCT_SYNC_CONFIG", fallback=False):
     sync_config_job = alation.data_product.update_data_product_sync_config(
@@ -595,7 +602,7 @@ if example_switches.getboolean("UPDATE_DATA_PRODUCT_SYNC_CONFIG", fallback=False
     logging.info(f"Updated sync configuration for {DATA_PRODUCT_ID}: {sync_config_job.result}")
 
 # ================================
-# UPDATE A PUBLISHED DATA PRODUCT
+# UPDATE A PUBLISHED DATA PRODUCT (aka Publish Data Product Changes)
 # ================================
 
 r"""
@@ -604,6 +611,7 @@ approved and only then the new data product version will show up in the data mar
 """
 
 if example_switches.getboolean("UPDATE_PUBLISHED_DATA_PRODUCT"):
+    require_completed_publication_workflow(pending_publication_workflow_id)
     publication_job = alation.data_product.update_published_data_product(
         marketplace_id=MARKETPLACE_ID,
         product_id=DATA_PRODUCT_ID,
@@ -611,17 +619,53 @@ if example_switches.getboolean("UPDATE_PUBLISHED_DATA_PRODUCT"):
         # this will automatically pick the latest version
     )
 
-    workflow_request_id = publication_job.result.workflow_request_id
-
+    pending_publication_workflow_id = publication_job.result.workflow_request_id
     logging.info(f"Publication update status: {publication_job.status}")
     logging.info(f"Publication update response: {publication_job.result.message}")
-    logging.info(f"Approval workflow request ID: {workflow_request_id}")
-    # Note: You can use the returned workflow_request_id to approve the publish request.
-    approve_publish_request_result = alation.data_product.approve_workflow_request(
-        workflow_request_id=workflow_request_id,
-        action_request=allie.DataProductWorkflowActionRequest(comment="Contact email address updated.")
-    )
+    logging.info(f"Approval workflow request ID: {pending_publication_workflow_id}")
+    if pending_publication_workflow_id and approve_workflow(
+            alation = alation, 
+            workflow_request_id = pending_publication_workflow_id, 
+            comment= "Contact email address updated."
+        ):
+        pending_publication_workflow_id = None
 
+
+# ================================ 
+# LIST OWNED PRODUCTS WITH PENDING REVIEWS
+# ================================
+
+if example_switches.getboolean("LIST_DATA_PRODUCT_REVIEWS", fallback=False):
+    pending_reviews = alation.data_product.get_data_product_reviews(
+        query_params=allie.DataProductReviewsParams(
+            items_limit=data_product_settings.getint("REVIEWS_ITEMS_LIMIT", fallback=100),
+            include_contract_alerts=data_product_settings.getboolean("REVIEWS_INCLUDE_CONTRACT_ALERTS", fallback=True),
+        )
+    )
+    logging.info(f"Found {len(pending_reviews)} owned product(s) with pending reviews.")
+    for product_reviews in pending_reviews:
+        logging.info(f"{product_reviews.external_product_id} has {product_reviews.total_count} pending review item(s) and returned {product_reviews.count}.")
+        for review in product_reviews.items:
+            if isinstance(review, allie.DataProductContractReviewItem):
+                logging.info(f"Version {review.external_version_id} has {review.count} open contract issue(s).")
+            else:
+                logging.info(f"Version {review.external_version_id} has a pending {review.type} peer revision ({review.target_id}).")
+
+# ================================ 
+# LIST FEEDS LINKED TO A DATA PRODUCT
+# ================================
+
+if example_switches.getboolean("LIST_RELATED_FEEDS", fallback=False):
+    related_feeds = alation.data_product.get_related_feeds(
+        external_product_id=DATA_PRODUCT_ID,
+        query_params=allie.DataProductRelatedFeedsParams(
+            limit=data_product_settings.getint("RELATED_FEEDS_LIMIT", fallback=None),
+            offset=data_product_settings.getint("RELATED_FEEDS_OFFSET", fallback=None),
+        ),
+    )
+    logging.info(f"Fetched {len(related_feeds)} visible feeds linked to {DATA_PRODUCT_ID}.")
+    for feed in related_feeds:
+        logging.info(f"Feed {feed.external_feed_id} has {feed.page_count} page(s).")
 
 # ================================
 # SEARCH PRODUCTS INSIDE A MARKETPLACE
@@ -696,35 +740,40 @@ if example_switches.getboolean("UNBOOKMARK_DATA_PRODUCT", fallback=False):
     logging.info("Remove bookmark result for %s (%s) %s", DATA_PRODUCT_ID, unbookmark_job.status, unbookmark_job.msg)
 
 if example_switches.getboolean("UNPUBLISH_PRODUCT_FROM_MARKETPLACE"):
+    require_completed_publication_workflow(pending_publication_workflow_id)
     unpublication_job = alation.data_product.unpublish_data_product(
         marketplace_id=MARKETPLACE_ID,
         product_id=DATA_PRODUCT_ID,
     )
     logging.info(f"Unpublish request status: {unpublication_job.status}")
     logging.info(f"Unpublish response: {unpublication_job.result.message}")
-    logging.info(f"Approval workflow request ID: {unpublication_job.result.workflow_request_id}")
-    # Note: You can use the returned workflow_request_id to approve the unpublish request.
-    approve_unpublish_request_result = alation.data_product.approve_workflow_request(
-        workflow_request_id=unpublication_job.result.workflow_request_id,
-        action_request=allie.DataProductWorkflowActionRequest(comment="No longer needed.")
-    )
+    pending_publication_workflow_id = unpublication_job.result.workflow_request_id
+    logging.info(f"Approval workflow request ID: {pending_publication_workflow_id}")
+    if pending_publication_workflow_id and approve_workflow(alation, pending_publication_workflow_id, "No longer needed."):
+        pending_publication_workflow_id = None
 
 if example_switches.getboolean("DELETE_PERMISSION"):
     # Use the current role, including any change made by UPDATE_PERMISSION.
     deleted_permission = alation.data_product.delete_permission(permission=permission)
     logging.info(f"Delete permission result: {deleted_permission}")
 
-if example_switches.getboolean("DELETE_DATA_PRODUCT_VERSION"):
+delete_version = example_switches.getboolean("DELETE_DATA_PRODUCT_VERSION")
+delete_product = example_switches.getboolean("DELETE_DATA_PRODUCT")
+delete_marketplace = example_switches.getboolean("DELETE_DATA_MARKETPLACE")
+if delete_version or delete_product or delete_marketplace:
+    require_completed_publication_workflow(pending_publication_workflow_id)
+
+if delete_version:
     deleted_version = alation.data_product.delete_data_product_version(
         product_id=DATA_PRODUCT_ID,
         version_id=DATA_PRODUCT_VERSION,
     )
     logging.info(f"Delete product version result: {deleted_version}")
 
-if example_switches.getboolean("DELETE_DATA_PRODUCT"):
+if delete_product:
     deleted_product = alation.data_product.delete_data_product(product_id=DATA_PRODUCT_ID)
     logging.info(f"Delete product result: {deleted_product}")
 
-if example_switches.getboolean("DELETE_DATA_MARKETPLACE"):
+if delete_marketplace:
     deleted_marketplace = alation.data_product.delete_data_marketplace(marketplace_id=MARKETPLACE_ID)
     logging.info(f"Delete marketplace result: {deleted_marketplace}")

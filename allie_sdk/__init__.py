@@ -230,6 +230,7 @@ from .models import (
     OwnerFilterOption,
     PolicyGroup,
     PolicyGroupParams,
+    ProductNameFilterOption as ProductNameFilterOption,
     PublishInfo,
     PublishedDataProductParams,
     Query,

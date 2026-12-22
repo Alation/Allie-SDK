@@ -256,6 +256,25 @@ class TestRequestHandler:
         assert second_request.url == next_request_url
         assert second_request.headers["Authorization"] == "Bearer test_token"
 
+    def test_get_nested_results_uses_selected_key_on_every_page(self, requests_mock: Mocker) -> None:
+        """Read only the requested list from each linked response.
+
+        Args:
+            requests_mock: Fixture intercepting HTTP requests.
+
+        Returns:
+            None. Checks the combined list in page order.
+        """
+        requests_mock.get(
+            "/test/nested-get",
+            [
+                {"json": {"data": [{"id": 1}], "results": [], "next": "?offset=1"}},
+                {"json": {"data": [{"id": 2}], "results": [], "next": None}},
+            ],
+        )
+
+        assert self.handler.get_nested_results("/test/nested-get", items_key="data") == [{"id": 1}, {"id": 2}]
+
     def test_get_nested_results_error(self, requests_mock):
         requests_mock.get(
             'https://test.alation.com/test/nested-get',

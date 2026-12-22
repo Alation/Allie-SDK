@@ -6,6 +6,8 @@ from datetime import datetime
 from enum import Enum, IntEnum
 from typing import Any, Literal, Self
 
+import yaml
+
 from ..core.custom_exceptions import InvalidPostBody, validate_rest_payload
 from ..core.data_structures import BaseClass, BaseParams
 
@@ -50,7 +52,7 @@ DATA_PRODUCT_VERSION_STATUSES = {
 }
 
 
-def _validate_extensions(extensions: dict[str, Any], field_name: str):
+def _validate_extensions(extensions: dict[str, Any], field_name: str) -> None:
     """Validate custom extension properties."""
 
     if not extensions:
@@ -59,7 +61,7 @@ def _validate_extensions(extensions: dict[str, Any], field_name: str):
     if not isinstance(extensions, dict):
         raise InvalidPostBody(f"'{field_name}' must be a dictionary of x- properties.")
 
-    invalid_keys = [key for key in extensions if not str(key).startswith("x-")]
+    invalid_keys = [key for key in extensions if not key.startswith("x-")]
     if invalid_keys:
         raise InvalidPostBody(
             f"All custom properties in '{field_name}' must start with 'x-'. Invalid keys: {invalid_keys}"
@@ -128,10 +130,10 @@ def _map_dict_values(items: dict[str, Any] | None, model_class: type[BaseClass])
 class DataProductDescription(BaseClass):
     """Localized data product properties."""
 
-    name: str = field(default=None)
-    description: str = field(default=None)
-    shortDescription: str = field(default=None)
-    logoUrl: str = field(default=None)
+    name: str | None = field(default=None)
+    description: str | None = field(default=None)
+    shortDescription: str | None = field(default=None)
+    logoUrl: str | None = field(default=None)
     extensions: dict[str, Any] = field(default_factory=dict)
 
     def generate_api_payload(self) -> dict[str, Any]:
@@ -155,11 +157,11 @@ class DataProductDescription(BaseClass):
 class DataProductAccessRequestInstruction(BaseClass):
     """Access instructions for a delivery system."""
 
-    type: str = field(default=None)
-    instruction: str = field(default=None)
-    request: str = field(default=None)
-    uri: str = field(default=None)
-    provider: str = field(default=None)
+    type: str | None = field(default=None)
+    instruction: str | None = field(default=None)
+    request: str | None = field(default=None)
+    uri: str | None = field(default=None)
+    provider: str | None = field(default=None)
 
     def generate_api_payload(self) -> dict[str, Any]:
         """Generate the API payload for access request instructions."""
@@ -203,12 +205,12 @@ class DataProductAccessRequestInstruction(BaseClass):
 class DataProductDeliverySystem(BaseClass):
     """Delivery system definition within a data product spec."""
 
-    type: str = field(default=None)
-    uri: str = field(default=None)
-    datasourceId: int = field(default=None)
-    accessRequestInstruction: DataProductAccessRequestInstruction = field(default=None)
+    type: str | None = field(default=None)
+    uri: str | None = field(default=None)
+    datasourceId: int | None = field(default=None)
+    accessRequestInstruction: DataProductAccessRequestInstruction | None = field(default=None)
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         if isinstance(self.accessRequestInstruction, dict):
             self.accessRequestInstruction = DataProductAccessRequestInstruction.from_api_response(
                 self.accessRequestInstruction
@@ -222,7 +224,7 @@ class DataProductDeliverySystem(BaseClass):
         if self.uri is None:
             raise InvalidPostBody("'uri' is a required field for Data Product delivery system payload bodies")
 
-        payload = {
+        payload: dict[str, Any] = {
             "type": self.type,
             "uri": self.uri,
         }
@@ -237,10 +239,10 @@ class DataProductDeliverySystem(BaseClass):
 class DataProductRecordSetField(BaseClass):
     """Schema field definition for a record set."""
 
-    name: str = field(default=None)
-    displayName: str = field(default=None)
-    description: str = field(default=None)
-    type: str = field(default=None)
+    name: str | None = field(default=None)
+    displayName: str | None = field(default=None)
+    description: str | None = field(default=None)
+    type: str | None = field(default=None)
     extensions: dict[str, Any] = field(default_factory=dict)
 
     def generate_api_payload(self) -> dict[str, Any]:
@@ -267,8 +269,8 @@ class DataProductRecordSetField(BaseClass):
 class DataProductRecordSetSample(BaseClass):
     """Sample data attached to a record set."""
 
-    type: str = field(default=None)
-    data: str = field(default=None)
+    type: str | None = field(default=None)
+    data: str | None = field(default=None)
 
     def generate_api_payload(self) -> dict[str, Any]:
         """Generate the API payload for record set samples."""
@@ -287,10 +289,10 @@ class DataProductRecordSetSample(BaseClass):
 class DataProductQualifiedName(BaseClass):
     """Qualified object name used in SQL data access definitions."""
 
-    database: str = field(default=None)
-    schema: str = field(default=None)
-    table: str = field(default=None)
-    column: str = field(default=None)
+    database: str | None = field(default=None)
+    schema: str | None = field(default=None)
+    table: str | None = field(default=None)
+    column: str | None = field(default=None)
 
     def generate_api_payload(self) -> dict[str, Any]:
         """Generate the API payload for qualified object names."""
@@ -315,14 +317,14 @@ class DataProductQualifiedName(BaseClass):
 class DataProductDataAccess(BaseClass):
     """Data access definition for a record set."""
 
-    type: str = field(default=None)
-    format: str = field(default=None)
-    host: str = field(default=None)
-    qualifiedName: DataProductQualifiedName = field(default=None)
-    documentationUrl: str = field(default=None)
+    type: str | None = field(default=None)
+    format: str | None = field(default=None)
+    host: str | None = field(default=None)
+    qualifiedName: DataProductQualifiedName | None = field(default=None)
+    documentationUrl: str | None = field(default=None)
     extensions: dict[str, Any] = field(default_factory=dict)
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         if isinstance(self.qualifiedName, dict):
             self.qualifiedName = DataProductQualifiedName.from_api_response(self.qualifiedName)
 
@@ -332,7 +334,7 @@ class DataProductDataAccess(BaseClass):
         if self.type is None:
             raise InvalidPostBody("'type' is a required field for Data Product data access payload bodies")
 
-        payload = {"type": self.type}
+        payload:dict[str, Any] = {"type": self.type}
 
         if self.format is not None:
             payload["format"] = self.format
@@ -350,14 +352,14 @@ class DataProductDataAccess(BaseClass):
 class DataProductRelationship(BaseClass):
     """Relationship between record sets."""
 
-    name: str = field(default=None)
-    rightTable: str = field(default=None)
-    expression: str = field(default=None)
-    sqlDialect: str = field(default=None)
-    cardinality: str = field(default=None)
-    leftNullable: bool = field(default=None)
-    rightNullable: bool = field(default=None)
-    notes: str = field(default=None)
+    name: str | None = field(default=None)
+    rightTable: str | None = field(default=None)
+    expression: str | None = field(default=None)
+    sqlDialect: str | None = field(default=None)
+    cardinality: str | None = field(default=None)
+    leftNullable: bool | None = field(default=None)
+    rightNullable: bool | None = field(default=None)
+    notes: str | None = field(default=None)
     extensions: dict[str, Any] = field(default_factory=dict)
 
     def generate_api_payload(self) -> dict[str, Any]:
@@ -397,16 +399,16 @@ class DataProductRelationship(BaseClass):
 class DataProductRecordSet(BaseClass):
     """Record set definition inside a data product spec."""
 
-    name: str = field(default=None)
-    displayName: str = field(default=None)
-    description: str = field(default=None)
+    name: str | None = field(default=None)
+    displayName: str | None = field(default=None)
+    description: str | None = field(default=None)
     schema: list[DataProductRecordSetField] = field(default_factory=list)
-    sample: DataProductRecordSetSample = field(default=None)
+    sample: DataProductRecordSetSample | None = field(default=None)
     dataAccess: list[DataProductDataAccess] = field(default_factory=list)
     relationships: list[DataProductRelationship] = field(default_factory=list)
     extensions: dict[str, Any] = field(default_factory=dict)
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         self.schema = _map_list(self.schema, DataProductRecordSetField)
         if isinstance(self.sample, dict):
             self.sample = DataProductRecordSetSample.from_api_response(self.sample)
@@ -416,7 +418,7 @@ class DataProductRecordSet(BaseClass):
     def generate_api_payload(self) -> dict[str, Any]:
         """Generate the API payload for record sets."""
 
-        payload = {}
+        payload:dict[str, Any] = {}
         if self.name is not None:
             payload["name"] = self.name
         if self.displayName is not None:
@@ -442,10 +444,10 @@ class DataProductRecordSet(BaseClass):
 class DataProductMetric(BaseClass):
     """Metric definition inside data product metadata."""
 
-    displayName: str = field(default=None)
-    description: str = field(default=None)
-    type: str = field(default=None)
-    expression: str = field(default=None)
+    displayName: str | None = field(default=None)
+    description: str | None = field(default=None)
+    type: str | None = field(default=None)
+    expression: str | None = field(default=None)
     columns: list[str] = field(default_factory=list)
 
     def generate_api_payload(self) -> dict[str, Any]:
@@ -458,7 +460,7 @@ class DataProductMetric(BaseClass):
         if self.expression is None:
             raise InvalidPostBody("'expression' is a required field for Data Product metric payload bodies")
 
-        payload = {
+        payload:dict[str, Any] = {
             "displayName": self.displayName,
             "description": self.description,
             "expression": self.expression,
@@ -477,7 +479,7 @@ class DataProductMetadata(BaseClass):
     metrics: dict[str, DataProductMetric] = field(default_factory=dict)
     extensions: dict[str, Any] = field(default_factory=dict)
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         self.metrics = _map_dict_values(self.metrics, DataProductMetric)
 
     def generate_api_payload(self) -> dict[str, Any]:
@@ -496,14 +498,14 @@ class DataProductMetadata(BaseClass):
 class DataProductSpecDefinition(BaseClass):
     """Top-level ``product`` block in a data product spec."""
 
-    productId: str = field(default=None)
-    version: str = field(default=None)
-    contactEmail: str = field(default=None)
-    contactName: str = field(default=None)
-    en: DataProductDescription = field(default=None)
+    productId: str | None = field(default=None)
+    version: str | None = field(default=None)
+    contactEmail: str | None = field(default=None)
+    contactName: str | None = field(default=None)
+    en: DataProductDescription | None = field(default=None)
     deliverySystems: dict[str, DataProductDeliverySystem] = field(default_factory=dict)
     recordSets: dict[str, DataProductRecordSet] = field(default_factory=dict)
-    metadata: DataProductMetadata = field(default=None)
+    metadata: DataProductMetadata | None = field(default=None)
     extensions: dict[str, Any] = field(default_factory=dict)
 
     @classmethod
@@ -522,7 +524,7 @@ class DataProductSpecDefinition(BaseClass):
             body_params = {**body_params, "extensions": {**extension_values, **(explicit_extensions or {})}}
         return super().from_api_response(body_params)
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         if isinstance(self.en, dict):
             self.en = DataProductDescription.from_api_response(self.en)
         self.deliverySystems = _map_dict_values(self.deliverySystems, DataProductDeliverySystem)
@@ -546,7 +548,11 @@ class DataProductSpecDefinition(BaseClass):
                 f"Missing required fields for Data Product spec payload bodies: {missing_fields}"
             )
 
-        payload = {
+        # Redundant at runtime, but narrows self.en to DataProductDescription for the type checker
+        if self.en is None:
+            raise InvalidPostBody("'en' is a required field for Data Product spec payload bodies")
+
+        payload: dict[str, Any] = {
             "productId": self.productId,
             "version": self.version,
             "contactEmail": self.contactEmail,
@@ -571,13 +577,13 @@ class DataProductSpecDefinition(BaseClass):
 
 @dataclass(kw_only=True)
 class DataProductSpec(BaseClass):
-    """Data product specification payload used for create and update calls."""
+    """Typed data product specification used in requests and responses."""
 
-    schema: str = field(default=None)
-    product: DataProductSpecDefinition = field(default=None)
+    schema: str | None = field(default=None)
+    product: DataProductSpecDefinition | None = field(default=None)
     extensions: dict[str, Any] = field(default_factory=dict)
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         if isinstance(self.product, dict):
             self.product = DataProductSpecDefinition.from_api_response(self.product)
 
@@ -587,7 +593,7 @@ class DataProductSpec(BaseClass):
         if self.product is None:
             raise InvalidPostBody("'product' is a required field for Data Product spec payload bodies")
 
-        payload = {"product": self.product.generate_api_payload()}
+        payload:dict[str, Any] = {"product": self.product.generate_api_payload()}
         if self.schema is not None:
             payload["schema"] = self.schema
         return _merge_extensions(payload, self.extensions, "extensions")
@@ -597,7 +603,7 @@ class DataProductSpec(BaseClass):
 class DataProductStandardDisplayName(BaseClass):
     """Display name structure used by marketplace standards."""
 
-    en: str = field(default=None)
+    en: str | None = field(default=None)
 
     def generate_api_payload(self) -> dict[str, Any]:
         """Generate the API payload for standard display names."""
@@ -611,14 +617,14 @@ class DataProductStandardDisplayName(BaseClass):
 class DataProductStandard(BaseClass):
     """Marketplace badge or standard definition."""
 
-    type: str = field(default=None)
-    check: str = field(default=None)
-    key: str = field(default=None)
-    report_key: str = field(default=None)
-    displayName: DataProductStandardDisplayName = field(default=None)
-    onFail: str = field(default=None)
+    type: str | None = field(default=None)
+    check: str | None = field(default=None)
+    key: str | None = field(default=None)
+    report_key: str | None = field(default=None)
+    displayName: DataProductStandardDisplayName | None = field(default=None)
+    onFail: str | None = field(default=None)
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         if isinstance(self.displayName, dict):
             self.displayName = DataProductStandardDisplayName.from_api_response(self.displayName)
 
@@ -656,10 +662,10 @@ class DataProductStandard(BaseClass):
 class DataMarketplaceLanguage(BaseClass):
     """Localized marketplace properties."""
 
-    name: str = field(default=None)
-    description: str = field(default=None)
-    shortDescription: str = field(default=None)
-    heroImage: str = field(default=None)
+    name: str | None = field(default=None)
+    description: str | None = field(default=None)
+    shortDescription: str | None = field(default=None)
+    heroImage: str | None = field(default=None)
     extensions: dict[str, Any] = field(default_factory=dict)
 
     def generate_api_payload(self) -> dict[str, Any]:
@@ -683,17 +689,17 @@ class DataMarketplaceLanguage(BaseClass):
 class DataMarketplaceDefinition(BaseClass):
     """Top-level ``marketplace`` block in a marketplace spec."""
 
-    marketplaceId: str = field(default=None)
-    contactName: str = field(default=None)
-    contactEmail: str = field(default=None)
+    marketplaceId: str | None = field(default=None)
+    contactName: str | None = field(default=None)
+    contactEmail: str | None = field(default=None)
     dataProductRequirementsSchema: dict[str, Any] = field(default_factory=dict)
-    heroBackgroundColor: str = field(default=None)
+    heroBackgroundColor: str | None = field(default=None)
     badges: list[DataProductStandard] = field(default_factory=list)
     minimumStandard: list[DataProductStandard] = field(default_factory=list)
-    en: DataMarketplaceLanguage = field(default=None)
+    en: DataMarketplaceLanguage | None = field(default=None)
     extensions: dict[str, Any] = field(default_factory=dict)
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         self.badges = _map_list(self.badges, DataProductStandard)
         self.minimumStandard = _map_list(self.minimumStandard, DataProductStandard)
         if isinstance(self.en, dict):
@@ -713,8 +719,12 @@ class DataMarketplaceDefinition(BaseClass):
             raise InvalidPostBody(
                 f"Missing required fields for Data Marketplace spec payload bodies: {missing_fields}"
             )
+        
+        if self.en is None:  # narrows self.en to DataProductDescription for the type checker
+            raise InvalidPostBody("'en' is a required field for Data Product spec payload bodies")
 
-        payload = {
+
+        payload:dict[str, Any] = {
             "marketplaceId": self.marketplaceId,
             "contactName": self.contactName,
             "contactEmail": self.contactEmail,
@@ -740,11 +750,11 @@ class DataMarketplaceDefinition(BaseClass):
 class DataMarketplaceSpec(BaseClass):
     """Marketplace specification payload used for create and update calls."""
 
-    schema: str = field(default=None)
-    marketplace: DataMarketplaceDefinition = field(default=None)
+    schema: str | None = field(default=None)
+    marketplace: DataMarketplaceDefinition | None = field(default=None)
     extensions: dict[str, Any] = field(default_factory=dict)
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         if isinstance(self.marketplace, dict):
             self.marketplace = DataMarketplaceDefinition.from_api_response(self.marketplace)
 
@@ -754,7 +764,7 @@ class DataMarketplaceSpec(BaseClass):
         if self.marketplace is None:
             raise InvalidPostBody("'marketplace' is a required field for Data Marketplace spec payload bodies")
 
-        payload = {"marketplace": self.marketplace.generate_api_payload()}
+        payload:dict[str, Any] = {"marketplace": self.marketplace.generate_api_payload()}
         if self.schema is not None:
             payload["schema"] = self.schema
         return _merge_extensions(payload, self.extensions, "extensions")
@@ -764,19 +774,19 @@ class DataMarketplaceSpec(BaseClass):
 class DataProductMarketplaceAssociationMarketplace(BaseClass):
     """Marketplace summary attached to a published data product."""
 
-    external_id: str = field(default=None)
-    name: str = field(default=None)
+    external_id: str | None = field(default=None)
+    name: str | None = field(default=None)
 
 
 @dataclass(kw_only=True)
 class DataProductMarketplaceAssociationState(BaseClass):
     """Association state for a published data product."""
 
-    status: str = field(default=None)
+    status: str | None = field(default=None)
     ts_created: datetime | None = field(default=None)
     ts_updated: datetime | None = field(default=None)
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         self.ts_created = _convert_timestamp(self.ts_created)
         self.ts_updated = _convert_timestamp(self.ts_updated)
 
@@ -785,10 +795,10 @@ class DataProductMarketplaceAssociationState(BaseClass):
 class DataProductMarketplaceAssociation(BaseClass):
     """Marketplace association entry on a data product response."""
 
-    marketplace: DataProductMarketplaceAssociationMarketplace = field(default=None)
-    state: DataProductMarketplaceAssociationState = field(default=None)
+    marketplace: DataProductMarketplaceAssociationMarketplace | None = field(default=None)
+    state: DataProductMarketplaceAssociationState | None = field(default=None)
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         if isinstance(self.marketplace, dict):
             self.marketplace = DataProductMarketplaceAssociationMarketplace.from_api_response(
                 self.marketplace
@@ -801,8 +811,8 @@ class DataProductMarketplaceAssociation(BaseClass):
 class DataProductVersionSummary(BaseClass):
     """Version summary returned when ``group_by_product=true``."""
 
-    version_id: str = field(default=None)
-    name: str = field(default=None)
+    version_id: str | None = field(default=None)
+    name: str | None = field(default=None)
     status: int | str | None = None
     ts_created: datetime | None = field(default=None)
     ts_updated: datetime | None = field(default=None)
@@ -864,21 +874,54 @@ class DataProductActiveDraftsResponse(BaseClass):
 
 @dataclass(kw_only=True)
 class DataProduct(BaseClass):
-    """Data product returned by the Data Products API."""
+    """Data product returned by the Data Products API.
 
-    product_id: str = field(default=None)
-    version_id: str = field(default=None)
+    Attributes:
+        spec_json: Original JSON specification dictionary supplied by Alation.
+        spec_yaml: Original YAML specification text supplied by Alation.
+        spec: Typed specification, populated from JSON or from YAML when JSON is absent.
+    """
+
+    product_id: str | None = field(default=None)
+    version_id: str | None = field(default=None)
     status: int | str | None = None
-    spec_json: DataProductSpec = field(default=None)
-    spec_yaml: str = field(default=None)
+    spec_json: dict[str, Any] | None = None
+    spec_yaml: str | None = None
+    spec: DataProductSpec | None = None # extra property for Allie-SDK to a convenient data class based object
     ts_created: datetime | None = field(default=None)
     ts_updated: datetime | None = field(default=None)
     marketplace_associations: list[DataProductMarketplaceAssociation] = field(default_factory=list)
     versions_details: list[DataProductVersionSummary] = field(default_factory=list)
 
-    def __post_init__(self):
-        if isinstance(self.spec_json, dict):
-            self.spec_json = DataProductSpec.from_api_response(self.spec_json)
+    def __post_init__(self) -> None:
+        """Map the specification and normalize timestamps and related models.
+
+        Args:
+            self: Product response to normalize.
+
+        Returns:
+            None. Updates the typed fields in place.
+
+        Raises:
+            ValueError: If the specification is malformed YAML or is not a mapping.
+        """
+        specification = self.spec if self.spec is not None else self.spec_json
+        if not specification and isinstance(self.spec_yaml, str) and self.spec_yaml.strip():
+            try:
+                specification = yaml.safe_load(self.spec_yaml)
+            except yaml.YAMLError as error:
+                message = f"Data product '{self.product_id}' returned invalid YAML in 'spec_yaml'."
+                LOGGER.error(message)
+                raise ValueError(message) from error
+
+        if isinstance(specification, dict):
+            specification = DataProductSpec.from_api_response(specification) if specification else None
+        if specification is not None and not isinstance(specification, DataProductSpec):
+            message = f"Data product '{self.product_id}' specification must be a mapping."
+            LOGGER.error(message)
+            raise ValueError(message)
+
+        self.spec = specification
         self.ts_created = _convert_timestamp(self.ts_created)
         self.ts_updated = _convert_timestamp(self.ts_updated)
         self.marketplace_associations = _map_list(
@@ -894,7 +937,7 @@ class DataProductMarketplaceContext(BaseClass):
 
     badges: list[DataProductStandard] = field(default_factory=list)
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         self.badges = _map_list(self.badges, DataProductStandard)
 
 
@@ -902,10 +945,10 @@ class DataProductMarketplaceContext(BaseClass):
 class DataProductWithMarketplaceInfo(DataProduct):
     """Data product with marketplace context and a page-visit total when requested."""
 
-    marketplace_context: DataProductMarketplaceContext = field(default=None)
+    marketplace_context: DataProductMarketplaceContext | None = field(default=None)
     count: int | None = None
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         super().__post_init__()
         if isinstance(self.marketplace_context, dict):
             self.marketplace_context = DataProductMarketplaceContext.from_api_response(
@@ -936,6 +979,23 @@ class OwnerFilterOption(BaseClass):
 
 
 @dataclass(kw_only=True)
+class ProductNameFilterOption(BaseClass):
+    """A product name and the number of listed products sharing it.
+
+    Attributes:
+        id: Value accepted by the product listing's ``product_name`` filter.
+        name: Display name returned by Alation.
+        product_count: Number of listed products matching this name.
+
+    Official documentation: https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplace-listings/list_marketplace_filter_options.md
+    """
+
+    id: str
+    name: str
+    product_count: int
+
+
+@dataclass(kw_only=True)
 class CustomFieldFilterOption(BaseClass):
     """A case-sensitive pick-list value and its matching product count."""
 
@@ -945,16 +1005,20 @@ class CustomFieldFilterOption(BaseClass):
 
 @dataclass(kw_only=True)
 class MarketplaceFilterGroup(BaseClass):
-    """A configured filter group with its options in display order."""
+    """A configured filter group with its options in display order.
 
-    type: Literal["badge", "owner", "customField"]
+    A ``domain`` group only sets the filter's position. Its ``options`` are
+    ``None`` because Alation lists domains separately.
+    """
+
+    type: Literal["domain", "badge", "owner", "productName", "customField"]
     name: str
-    options: list[BadgeFilterOption | OwnerFilterOption | CustomFieldFilterOption]
+    options: list[BadgeFilterOption | OwnerFilterOption | ProductNameFilterOption | CustomFieldFilterOption] | None = None
     fieldId: str | None = None
     source: Literal["catalog", "template"] | None = None
 
     def __post_init__(self) -> None:
-        """Parse each option into the SDK model for its group type.
+        """Parse each option into the SDK data model for its group type.
 
         Args:
             self: Filter group to normalize.
@@ -963,14 +1027,36 @@ class MarketplaceFilterGroup(BaseClass):
             None. Updates options in their original order.
 
         Raises:
-            ValueError: If the group has an unsupported type.
+            ValueError: If the group type is unsupported or a domain group supplies inline options.
+
+        Official documentation: https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplace-listings/list_marketplace_filter_options.md
         """
-        option_model = {"badge": BadgeFilterOption, "owner": OwnerFilterOption, "customField": CustomFieldFilterOption}.get(self.type)
-        if option_model is None:
+        if self.type == "domain":
+            if self.options:
+                message = "Unexpected inline domain filter options. Fetch domain choices from the marketplace domains endpoint."
+                LOGGER.error(message)
+                raise ValueError(message)
+            self.options = None
+            return
+
+        # Figure out which option class to use for a filter group
+        # Create a lookup table which maps each allowed group type to its option data model
+        allowed_group_types: dict[str, type[BaseClass]] = {
+            "badge": BadgeFilterOption,
+            "owner": OwnerFilterOption,
+            "productName": ProductNameFilterOption,
+            "customField": CustomFieldFilterOption,
+        }
+        # Looks up this group's type
+        # Note: type is defined as a property of this data class and restricted to certain values by `Literal`.
+        required_option_model = allowed_group_types.get(self.type)
+        # .get(self.type) returns the matching class. If the type isn't in the dict, it returns None and doesn't raise a KeyError.
+        if required_option_model is None:
             message = f"Unsupported marketplace filter group type: {self.type!r}."
             LOGGER.error(message)
             raise ValueError(message)
-        self.options = _map_list(self.options, option_model)
+        # Convert each raw option from the API response into an instance of that class.
+        self.options = _map_list(self.options, required_option_model)
 
 
 @dataclass(kw_only=True)
@@ -2295,14 +2381,14 @@ class DataProductWorkflowRequestParams(BaseParams):
 class DataMarketplace(BaseClass):
     """Marketplace returned by the Data Products API."""
 
-    external_marketplace_id: str = field(default=None)
-    name: str = field(default=None)
-    spec: DataMarketplaceSpec = field(default=None)
-    spec_yaml: str = field(default=None)
+    external_marketplace_id: str | None = field(default=None)
+    name: str | None = field(default=None)
+    spec: DataMarketplaceSpec | None = field(default=None)
+    spec_yaml: str | None = field(default=None)
     products: list[DataProduct] = field(default_factory=list)
-    products_total: int = field(default=None)
+    products_total: int | None = field(default=None)
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         if isinstance(self.spec, dict):
             self.spec = DataMarketplaceSpec.from_api_response(self.spec)
         self.products = _map_list(self.products, DataProduct)
@@ -2312,18 +2398,18 @@ class DataMarketplace(BaseClass):
 class DataProductParams(BaseParams):
     """Optional filters for listing data products."""
 
-    limit: int = field(default=None)
-    offset: int = field(default=None)
-    order_by: str = field(default=None)
-    role: str = field(default=None)
-    action: str = field(default=None)
+    limit: int | None = field(default=None)
+    offset: int | None = field(default=None)
+    order_by: str | None = field(default=None)
+    role: str | None = field(default=None)
+    action: str | None = field(default=None)
     product_ids: list[str] = field(default_factory=list)
     group_by_product: bool | None = field(default=None)
 
     def generate_params_dict(self) -> dict[str, Any]:
         """Generate query parameters for listing data products."""
 
-        params = {}
+        params:dict[str, Any] = {}
         if self.limit is not None:
             params["limit"] = self.limit
         if self.offset is not None:
@@ -2396,8 +2482,8 @@ class BookmarkedDataProductParams(BaseParams):
 class DataMarketplaceParams(BaseParams):
     """Optional filters for marketplace list and detail calls."""
 
-    limit: int = field(default=None)
-    offset: int = field(default=None)
+    limit: int | None = field(default=None)
+    offset: int | None = field(default=None)
 
     def generate_params_dict(self) -> dict[str, Any]:
         """Generate query parameters for marketplace list and detail calls."""
@@ -2463,7 +2549,7 @@ class PublishedDataProductParams(BaseParams):
 class DataProductPublishParams(BaseParams):
     """Optional version parameter used by publish and update-published endpoints."""
 
-    version: str = field(default=None)
+    version: str | None = field(default=None)
 
     def generate_params_dict(self) -> dict[str, Any]:
         """Generate query parameters for publish and update-published calls."""
@@ -2621,7 +2707,7 @@ class DataProductVersionPartialUpdate(BaseClass):
 class DataProductVersionStatusUpdate(BaseClass):
     """Payload used to update a data product version status."""
 
-    status: str = field(default=None)
+    status: str | None = field(default=None)
 
     def generate_api_payload(self) -> dict[str, Any]:
         """Generate the API payload for version updates."""
@@ -2639,8 +2725,8 @@ class DataProductVersionStatusUpdate(BaseClass):
 class PublishInfo(BaseClass):
     """Product/version identifier used in publish operations."""
 
-    product_id: str = field(default=None)
-    version_id: str = field(default=None)
+    product_id: str | None = field(default=None)
+    version_id: str | None = field(default=None)
 
     def generate_api_payload(self) -> dict[str, Any]:
         """Generate the API payload for a publish operation entry."""
@@ -2655,39 +2741,6 @@ class PublishInfo(BaseClass):
 
 
 @dataclass(kw_only=True)
-class ProductReportResult(BaseClass):
-    """Report result payload for a single data product."""
-
-    report_key: str = field(default=None)
-    value: Any = field(default=None)
-    extra_fields: dict[str, Any] = field(default_factory=dict)
-
-    @classmethod
-    def from_api_response(cls, body_params: dict):
-        body = dict(body_params)
-        report_key = body.pop("report_key", None)
-        value = body.pop("value", None)
-        extra_fields = body.pop("extra_fields", {}) or {}
-        if body:
-            extra_fields = {**body, **extra_fields}
-        return cls(report_key=report_key, value=value, extra_fields=extra_fields)
-
-    def generate_api_payload(self) -> dict[str, Any]:
-        """Generate the API payload for a product report result."""
-
-        if self.report_key is None:
-            raise InvalidPostBody("'report_key' is a required field for Product Report payload bodies")
-
-        payload = {
-            "report_key": self.report_key,
-            "value": self.value,
-        }
-        if self.extra_fields:
-            payload.update(self.extra_fields)
-        return payload
-
-
-@dataclass(kw_only=True)
 class DataProductCheckStandard(BaseClass):
     """Standard used when checking a product against marketplace rules.
 
@@ -2698,9 +2751,9 @@ class DataProductCheckStandard(BaseClass):
         oneOf: Allowed options for a template pick-list field.
     """
 
-    type: str = field(default=None)
-    check: str = field(default=None)
-    key: str = field(default=None)
+    type: str | None = field(default=None)
+    check: str | None = field(default=None)
+    key: str | None = field(default=None)
     oneOf: list[Any] | None = None
 
     def generate_api_payload(self) -> dict[str, Any]:
@@ -2745,7 +2798,7 @@ class DataProductCheck(BaseClass):
         product_id: External product identifier for looking up stored domains or custom fields.
     """
 
-    product_spec: DataProductSpec = field(default=None)
+    product_spec: DataProductSpec | None = field(default=None)
     standards: list[DataProductCheckStandard] = field(default_factory=list)
     marketplace_id: str | None = None
     product_id: str | None = None
@@ -2811,7 +2864,7 @@ class DataProductCheckResultItem(BaseClass):
 class DataProductSearchQuery(BaseClass):
     """Natural-language marketplace search request."""
 
-    user_query: str = field(default=None)
+    user_query: str | None = field(default=None)
 
     def generate_api_payload(self) -> dict[str, Any]:
         """Generate the API payload for an internal marketplace search request."""
@@ -2825,11 +2878,11 @@ class DataProductSearchQuery(BaseClass):
 class DataProductPermission(BaseClass):
     """Permission request and response payload."""
 
-    subject_type: str = field(default=None)
-    subject_id: str = field(default=None)
-    object_type: str = field(default=None)
-    object_id: str = field(default=None)
-    role: str = field(default=None)
+    subject_type: str | None = field(default=None)
+    subject_id: str | None = field(default=None)
+    object_type: str | None = field(default=None)
+    object_id: str | None = field(default=None)
+    role: str | None = field(default=None)
 
     def generate_api_payload(self) -> dict[str, Any]:
         """Generate the API payload for permission management endpoints."""
@@ -2873,16 +2926,16 @@ class DataProductPermission(BaseClass):
 class DataProductPermissionParams(BaseParams):
     """Optional filters for listing permissions."""
 
-    subject_type: str = field(default=None)
-    subject_id: str = field(default=None)
-    object_type: str = field(default=None)
-    object_id: str = field(default=None)
-    role: str = field(default=None)
+    subject_type: str | None = field(default=None)
+    subject_id: str | None = field(default=None)
+    object_type: str | None = field(default=None)
+    object_id: str | None = field(default=None)
+    role: str | None = field(default=None)
 
     def generate_params_dict(self) -> dict[str, Any]:
         """Generate query parameters for listing permissions."""
 
-        params = {}
+        params:dict[str, Any] = {}
         if (self.subject_type is None) != (self.subject_id is None):
             raise InvalidPostBody("'subject_type' and 'subject_id' must be provided together")
         if (self.object_type is None) != (self.object_id is None):
