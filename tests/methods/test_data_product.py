@@ -1,8 +1,13 @@
-"""Tests for the Data Products API methods."""
+"""Tests for the Data Products API methods.
+
+Validation tests use cast on deliberately invalid inputs. This preserves the
+runtime values while keeping the rest of each call type-checked.
+"""
 
 import json
+from collections.abc import Mapping
 from dataclasses import asdict
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any, Literal, cast
 from urllib.parse import parse_qs, urlsplit
 
@@ -228,19 +233,26 @@ class TestDataProductMethods:
             json={**response_fields, "ts_created": "2026-12-14T10:00:00.123456Z", "ts_updated": "2026-12-14T11:00:00+01:00"},
         )
 
-        job = self.mock_data_product.create_data_product_source("finance:sales#1", allie.DataProductSourceCreate(**payload))
-
-        assert job == JobDetails(
-            status="successful",
-            msg="",
-            result=allie.DataProductSourceResponse(
-                **response_fields,
-                ts_created=datetime.fromisoformat("2026-12-14T10:00:00.123456+00:00"),
-                ts_updated=datetime.fromisoformat("2026-12-14T11:00:00+01:00"),
-            ),
+        source = allie.DataProductSourceCreate(
+            source_name=source_fields["source_name"],
+            source_provider=source_fields["source_provider"],
+            source_type=source_fields["source_type"],
+            **catalog_fields,
         )
+        job = self.mock_data_product.create_data_product_source("finance:sales#1", source)
+
+        assert isinstance(job, JobDetails)
+        assert job.status == "successful"
+        assert job.msg == ""
+        assert isinstance(job.result, allie.DataProductSourceResponse)
+        assert asdict(job.result) == {
+            **response_fields,
+            "ts_created": datetime.fromisoformat("2026-12-14T10:00:00.123456+00:00"),
+            "ts_updated": datetime.fromisoformat("2026-12-14T11:00:00+01:00"),
+        }
         assert job.result.ts_updated.isoformat() == "2026-12-14T11:00:00+01:00"
         assert request.call_count == 1
+        assert request.last_request is not None
         assert request.last_request.url == url
         assert request.last_request.headers["TOKEN"] == "test-token"
         assert request.last_request.headers["Content-Type"].startswith("application/json")
@@ -259,7 +271,7 @@ class TestDataProductMethods:
         """
         source = allie.DataProductSourceCreate(source_name="SV_SALES_ANALYSIS", source_provider="snowflake", source_type="semantic_view")
         with pytest.raises(InvalidPostBody, match="product_id"):
-            self.mock_data_product.create_data_product_source(product_id, source)
+            self.mock_data_product.create_data_product_source(cast(str, product_id), source)
         assert not requests_mock.called
 
     def test_create_data_product_source_rejects_wrong_body(self, requests_mock: Mocker) -> None:
@@ -272,7 +284,7 @@ class TestDataProductMethods:
             None. Checks for an unsupported body error and no HTTP calls.
         """
         with pytest.raises(UnsupportedPostBody, match="DataProductSourceCreate"):
-            self.mock_data_product.create_data_product_source("finance:sales", {})
+            self.mock_data_product.create_data_product_source("finance:sales", cast(allie.DataProductSourceCreate, {}))
         assert not requests_mock.called
 
     @pytest.mark.parametrize("status_code", [403, 404, 422, 429])
@@ -295,6 +307,7 @@ class TestDataProductMethods:
 
         with pytest.raises(requests.HTTPError) as error:
             self.mock_data_product.create_data_product_source("finance:sales", source)
+        assert error.value.response is not None
         assert error.value.response.status_code == status_code
 
     @pytest.mark.parametrize("response", ["", "[]", '{"source_name": "SV_SALES_ANALYSIS"}'])
@@ -344,6 +357,7 @@ class TestDataProductMethods:
         assert job.result == allie.DataProductSyncConfigResponse(**response)
         assert requests_mock.call_count == 1
         request = requests_mock.last_request
+        assert request is not None
         assert request.method == "PATCH"
         assert request.url == url
         assert request.headers["Token"] == "test-token"
@@ -374,9 +388,9 @@ class TestDataProductMethods:
         Returns:
             None: Assertions verify the exception and absence of HTTP calls.
         """
-        unsupported_body: Any = {"auto_sync_on_mde": True}
+        unsupported_body = {"auto_sync_on_mde": True}
         with pytest.raises(UnsupportedPostBody, match="DataProductSyncConfigUpdate"):
-            self.mock_data_product.update_data_product_sync_config("finance:sales", unsupported_body)
+            self.mock_data_product.update_data_product_sync_config("finance:sales", cast(DataProductSyncConfigUpdate, unsupported_body))
         assert not requests_mock.called
 
     @pytest.mark.parametrize("status_code", [401, 403, 404, 422, 429, 500])
@@ -396,6 +410,7 @@ class TestDataProductMethods:
         with pytest.raises(requests.HTTPError) as error:
             self.mock_data_product.update_data_product_sync_config("finance:sales", DataProductSyncConfigUpdate(auto_sync_on_mde=True))
 
+        assert error.value.response is not None
         assert error.value.response.status_code == status_code
         assert error.value.response.json() == error_detail
 
@@ -441,6 +456,7 @@ class TestDataProductMethods:
 
         assert self.mock_data_product.get_spec(item_type=item_type) == schema_yaml
         assert request.call_count == 1
+        assert request.last_request is not None
         assert request.last_request.url == url
         assert request.last_request.headers["TOKEN"] == "test-token"
 
@@ -499,10 +515,11 @@ class TestDataProductMethods:
         Returns:
             None. Checks the validation error and absence of HTTP calls.
         """
+        invalid_item_type = cast(Literal["product", "marketplace", "template"], item_type)
         with pytest.raises(ValueError, match="item_type"):
-            self.mock_data_product.get_spec(item_type)  # type: ignore[arg-type]
+            self.mock_data_product.get_spec(invalid_item_type)
         with pytest.raises(ValueError, match="item_type"):
-            self.mock_data_product.download_spec(item_type)  # type: ignore[arg-type]
+            self.mock_data_product.download_spec(invalid_item_type)
         assert requests_mock.call_count == 0
 
     @pytest.mark.parametrize("response_body", [b"", b"null", b"[]", b"42", b"unexpected", b"properties: [", b"\xff"])
@@ -536,6 +553,7 @@ class TestDataProductMethods:
 
         with pytest.raises(requests.HTTPError) as error:
             self.mock_data_product.get_spec("template")
+        assert error.value.response is not None
         assert error.value.response.status_code == status_code
         assert error.value.response.json() == {"detail": "Rejected"}
 
@@ -560,6 +578,7 @@ class TestDataProductMethods:
 
         assert self.mock_data_product.download_spec(item_type=item_type) == schema_bytes
         assert request.call_count == 1
+        assert request.last_request is not None
         assert request.last_request.url == url
         assert request.last_request.headers["TOKEN"] == "test-token"
 
@@ -606,6 +625,7 @@ class TestDataProductMethods:
 
         with pytest.raises(requests.HTTPError) as error:
             self.mock_data_product.download_spec("product")
+        assert error.value.response is not None
         assert error.value.response.status_code == status_code
         assert error.value.response.json() == {"detail": "Rejected"}
 
@@ -630,6 +650,7 @@ class TestDataProductMethods:
 
         assert self.mock_data_product.get_example(item_type=item_type) == example_yaml
         assert request.call_count == 1
+        assert request.last_request is not None
         assert request.last_request.url == url
         assert request.last_request.headers["TOKEN"] == "test-token"
 
@@ -690,7 +711,7 @@ class TestDataProductMethods:
             None. Checks the validation error and absence of HTTP calls.
         """
         with pytest.raises(ValueError, match="'item_type' must be 'product' or 'marketplace'"):
-            self.mock_data_product.get_example(item_type)  # type: ignore[arg-type]
+            self.mock_data_product.get_example(cast(Literal["product", "marketplace"], item_type))
         assert requests_mock.call_count == 0
 
     @pytest.mark.parametrize("response_body", [b"", b" \n", b"null", b"{}", b"[]", b"product: [", b"\xff"])
@@ -724,6 +745,7 @@ class TestDataProductMethods:
 
         with pytest.raises(requests.HTTPError) as error:
             self.mock_data_product.get_example("marketplace")
+        assert error.value.response is not None
         assert error.value.response.status_code == status_code
         assert error.value.response.json() == {"detail": "Rejected"}
 
@@ -765,6 +787,7 @@ class TestDataProductMethods:
 
         request = requests_mock.last_request
         assert requests_mock.call_count == 1
+        assert request is not None
         assert urlsplit(request.url).path == path
         assert request.headers["TOKEN"] == "test-token"
         assert request.json() == payload
@@ -791,7 +814,7 @@ class TestDataProductMethods:
         with pytest.raises(InvalidPostBody, match="'product_id'"):
             self.mock_data_product.create_data_product_notification(" ", notification)
         with pytest.raises(UnsupportedPostBody, match="DataProductNotificationCreate"):
-            self.mock_data_product.create_data_product_notification("finance:sales", None)  # type: ignore[arg-type]
+            self.mock_data_product.create_data_product_notification("finance:sales", cast(allie.DataProductNotificationCreate, None))
         notification.title = "a" * 201
         with pytest.raises(InvalidPostBody, match="'title'"):
             self.mock_data_product.create_data_product_notification("finance:sales", notification)
@@ -820,6 +843,7 @@ class TestDataProductMethods:
 
         with pytest.raises(requests.HTTPError) as error:
             self.mock_data_product.create_data_product_notification("finance:sales", allie.DataProductNotificationCreate(title="Maintenance"))
+        assert error.value.response is not None
         assert error.value.response.status_code == status_code
         assert error.value.response.json() == response
 
@@ -862,6 +886,7 @@ class TestDataProductMethods:
         )
 
         assert requests_mock.call_count == 1
+        assert requests_mock.last_request is not None
         assert parse_qs(urlsplit(requests_mock.last_request.url).query) == {
             "visibility": ["consumer"],
             "entry_type": ["version_published"],
@@ -947,6 +972,7 @@ class TestDataProductMethods:
         else:
             with pytest.raises(requests.HTTPError) as error:
                 self.mock_data_product.get_data_product_notifications("finance:sales")
+            assert error.value.response is not None
             assert error.value.response.status_code == status_code
         assert requests_mock.call_count == 2
 
@@ -994,7 +1020,7 @@ class TestDataProductMethods:
         with pytest.raises(InvalidPostBody, match="product_id"):
             self.mock_data_product.get_data_product_notifications(" ")
         with pytest.raises(UnsupportedQueryParams, match="DataProductNotificationParams"):
-            self.mock_data_product.get_data_product_notifications("finance:sales", DataProductParams())  # type: ignore[arg-type]
+            self.mock_data_product.get_data_product_notifications("finance:sales", cast(allie.DataProductNotificationParams, DataProductParams()))
         with pytest.raises(ValueError, match="'limit'"):
             self.mock_data_product.get_data_product_notifications("finance:sales", allie.DataProductNotificationParams(limit=501))
         assert requests_mock.call_count == 0
@@ -1018,6 +1044,7 @@ class TestDataProductMethods:
 
         assert job == JobDetails(status="successful", msg="")
         assert requests_mock.call_count == 1
+        assert requests_mock.last_request is not None
         assert requests_mock.last_request.body is None
         assert urlsplit(requests_mock.last_request.url).query == query.removeprefix("?")
 
@@ -1033,7 +1060,7 @@ class TestDataProductMethods:
             None. Checks the validation error and that no request was made.
         """
         with pytest.raises(InvalidPostBody, match="'notification_id'"):
-            self.mock_data_product.delete_data_product_notification("finance:sales", notification_id)  # type: ignore[arg-type]
+            self.mock_data_product.delete_data_product_notification("finance:sales", cast(str, notification_id))
         assert requests_mock.call_count == 0
 
     def test_delete_data_product_notification_validates_product_and_permanent(self, requests_mock: Mocker) -> None:
@@ -1048,7 +1075,7 @@ class TestDataProductMethods:
         with pytest.raises(InvalidPostBody, match="'product_id'"):
             self.mock_data_product.delete_data_product_notification(" ", NOTIFICATION_ID)
         with pytest.raises(ValueError, match="'permanent'"):
-            self.mock_data_product.delete_data_product_notification("finance:sales", NOTIFICATION_ID, permanent="false")  # type: ignore[arg-type]
+            self.mock_data_product.delete_data_product_notification("finance:sales", NOTIFICATION_ID, permanent=cast(bool, "false"))
         assert requests_mock.call_count == 0
 
     @pytest.mark.parametrize(
@@ -1074,6 +1101,7 @@ class TestDataProductMethods:
 
         with pytest.raises(requests.HTTPError) as error:
             self.mock_data_product.delete_data_product_notification("finance:sales", NOTIFICATION_ID, permanent=True)
+        assert error.value.response is not None
         assert error.value.response.status_code == status_code
         assert error.value.response.json() == response
 
@@ -1098,6 +1126,7 @@ class TestDataProductMethods:
         settings = self.mock_data_product.get_data_product_notification_settings("finance:sales/summary?")
 
         assert requests_mock.call_count == 1
+        assert requests_mock.last_request is not None
         assert requests_mock.last_request.headers["TOKEN"] == "test-token"
         assert settings == allie.DataProductNotificationSettings(**payload)
 
@@ -1129,6 +1158,7 @@ class TestDataProductMethods:
 
         with pytest.raises(requests.HTTPError) as error:
             self.mock_data_product.get_data_product_notification_settings("finance:sales")
+        assert error.value.response is not None
         assert error.value.response.status_code == status_code
 
     @pytest.mark.parametrize("response", [[], {"auto_email_enabled": False}])
@@ -1169,6 +1199,7 @@ class TestDataProductMethods:
 
         request = requests_mock.last_request
         assert requests_mock.call_count == 1
+        assert request is not None
         assert urlsplit(request.url).path == path
         assert request.headers["TOKEN"] == "test-token"
         assert request.headers["Content-Type"].partition(";")[0] == "application/json"
@@ -1190,8 +1221,8 @@ class TestDataProductMethods:
         with pytest.raises(InvalidPostBody, match="'product_id'"):
             self.mock_data_product.update_data_product_notification_settings(" ", settings)
         with pytest.raises(UnsupportedPostBody, match="DataProductNotificationSettingsUpdate"):
-            self.mock_data_product.update_data_product_notification_settings("finance:sales", None)  # type: ignore[arg-type]
-        settings.email_on_version = "true"  # type: ignore[assignment]
+            self.mock_data_product.update_data_product_notification_settings("finance:sales", cast(allie.DataProductNotificationSettingsUpdate, None))
+        settings.email_on_version = cast(bool, "true")
         with pytest.raises(InvalidPostBody, match="'email_on_version'"):
             self.mock_data_product.update_data_product_notification_settings("finance:sales", settings)
         assert requests_mock.call_count == 0
@@ -1223,6 +1254,7 @@ class TestDataProductMethods:
             self.mock_data_product.update_data_product_notification_settings(
                 "finance:sales", allie.DataProductNotificationSettingsUpdate(email_on_version=True)
             )
+        assert error.value.response is not None
         assert error.value.response.status_code == status_code
         assert error.value.response.json() == response
 
@@ -1280,6 +1312,7 @@ class TestDataProductMethods:
         assert job.result == response
         assert requests_mock.call_count == 1
         request = requests_mock.last_request
+        assert request is not None
         assert request.url == url
         assert request.qs == {}
         assert request.body is None
@@ -1297,7 +1330,7 @@ class TestDataProductMethods:
             None.
         """
         with pytest.raises(InvalidPostBody, match="product_id"):
-            self.mock_data_product.bookmark_data_product(product_id=product_id)  # type: ignore[arg-type]
+            self.mock_data_product.bookmark_data_product(product_id=cast(str, product_id))
 
         assert requests_mock.call_count == 0
 
@@ -1334,6 +1367,7 @@ class TestDataProductMethods:
         with pytest.raises(requests.HTTPError) as error:
             self.mock_data_product.bookmark_data_product(product_id="finance:sales")
 
+        assert error.value.response is not None
         assert error.value.response.status_code == status_code
         assert error.value.response.json() == response
         assert requests_mock.call_count == 1
@@ -1367,6 +1401,7 @@ class TestDataProductMethods:
 
         assert response == [allie.BookmarkedDataProduct(product_id="finance:sales", version_id="1.0.0", bookmark_count=7)]
         assert requests_mock.call_count == 1
+        assert requests_mock.last_request is not None
         assert requests_mock.last_request.headers["TOKEN"] == "test-token"
         assert requests_mock.last_request.qs == {
             "marketplace_id": ["finance:public"],
@@ -1439,6 +1474,7 @@ class TestDataProductMethods:
         requests_mock.get(f"https://test.com{BOOKMARKS_PATH}", json={"count": 0, "next": None, "previous": None, "results": []})
 
         assert self.mock_data_product.get_bookmarked_data_products() == []
+        assert requests_mock.last_request is not None
         assert requests_mock.last_request.qs == {}
 
     @pytest.mark.parametrize(
@@ -1487,6 +1523,7 @@ class TestDataProductMethods:
         with pytest.raises(requests.HTTPError) as error:
             self.mock_data_product.get_bookmarked_data_products()
 
+        assert error.value.response is not None
         assert error.value.response.status_code == 403
         assert requests_mock.call_count == 2
 
@@ -1500,7 +1537,7 @@ class TestDataProductMethods:
             None. Checks the parameter error and request count.
         """
         with pytest.raises(UnsupportedQueryParams, match="BookmarkedDataProductParams"):
-            self.mock_data_product.get_bookmarked_data_products(DataProductParams(limit=1))
+            self.mock_data_product.get_bookmarked_data_products(cast(allie.BookmarkedDataProductParams, DataProductParams(limit=1)))
 
         assert requests_mock.call_count == 0
 
@@ -1524,6 +1561,7 @@ class TestDataProductMethods:
 
         assert job == JobDetails(status="successful", msg=response["message"], result=response)
         assert request_matcher.call_count == 1
+        assert request_matcher.last_request is not None
         assert request_matcher.last_request.headers["TOKEN"] == "test-token"
         assert request_matcher.last_request.body is None
 
@@ -1539,7 +1577,7 @@ class TestDataProductMethods:
             None. Checks the validation error and request count.
         """
         with pytest.raises(InvalidPostBody, match="'product_id' must be provided"):
-            self.mock_data_product.unbookmark_data_product(product_id=product_id)
+            self.mock_data_product.unbookmark_data_product(product_id=cast(str, product_id))
 
         assert requests_mock.call_count == 0
 
@@ -1563,6 +1601,7 @@ class TestDataProductMethods:
         with pytest.raises(requests.HTTPError) as error:
             self.mock_data_product.unbookmark_data_product(product_id="finance:sales")
 
+        assert error.value.response is not None
         assert error.value.response.status_code == status_code
 
     @pytest.mark.parametrize("response_body", [[], {}, {"message": None}])
@@ -1625,6 +1664,7 @@ class TestDataProductMethods:
         assert [candidate.version_id for candidate in response.candidates] == version_ids
         assert requests_mock.call_count == 1
         request = requests_mock.last_request
+        assert request is not None
         assert request.headers["TOKEN"] == "test-token"
         assert parse_qs(urlsplit(request.url).query) == {"marketplace_id": ["finance:research & development"]}
 
@@ -1646,6 +1686,7 @@ class TestDataProductMethods:
 
         assert response == allie.DataProductActiveDraftsResponse(marketplace_id="finance:public", resolved_version_id=None, candidates=[])
         assert requests_mock.call_count == 1
+        assert requests_mock.last_request is not None
         assert requests_mock.last_request.url == f"https://test.com{ACTIVE_DRAFTS_PATH}"
 
     @pytest.mark.parametrize("status_code", [403, 404, 422])
@@ -1737,6 +1778,7 @@ class TestDataProductMethods:
 
         assert feeds == [allie.DataProductRelatedFeed(id="feed-uuid", external_feed_id="sales-feed")]
         assert requests_mock.call_count == 1
+        assert requests_mock.last_request is not None
         assert requests_mock.last_request.qs == {name: [str(value)] for name, value in bounds.items()}
 
     @pytest.mark.parametrize("next_link", [None, "?limit=1&offset=1", f"https://test.com{RELATED_FEEDS_PATH}?limit=1&offset=1"])
@@ -1865,6 +1907,7 @@ class TestDataProductMethods:
         with pytest.raises(requests.HTTPError) as error:
             self.mock_data_product.get_related_feeds(RELATED_FEEDS_PRODUCT_ID)
 
+        assert error.value.response is not None
         assert error.value.response.status_code == 404
 
     def test_get_related_feeds_rejects_invalid_inputs(self, requests_mock: Mocker) -> None:
@@ -1879,7 +1922,7 @@ class TestDataProductMethods:
         with pytest.raises(ValueError, match="external_product_id"):
             self.mock_data_product.get_related_feeds(" ")
         with pytest.raises(UnsupportedQueryParams, match="DataProductRelatedFeedsParams"):
-            self.mock_data_product.get_related_feeds(RELATED_FEEDS_PRODUCT_ID, query_params=DataProductParams(limit=1))
+            self.mock_data_product.get_related_feeds(RELATED_FEEDS_PRODUCT_ID, query_params=cast(allie.DataProductRelatedFeedsParams, DataProductParams(limit=1)))
         with pytest.raises(ValueError, match="limit"):
             self.mock_data_product.get_related_feeds(RELATED_FEEDS_PRODUCT_ID, query_params=allie.DataProductRelatedFeedsParams(limit=201))
 
@@ -1918,6 +1961,7 @@ class TestDataProductMethods:
         assert (reviews[0].external_product_id, reviews[0].count, reviews[0].total_count) == ("finance:sales", 1, 2)
         assert isinstance(reviews[0].items[0], allie.DataProductPeerReviewItem)
         assert requests_mock.call_count == 1
+        assert requests_mock.last_request is not None
         assert requests_mock.last_request.path == PRODUCT_REVIEWS_PATH
         assert requests_mock.last_request.headers["Token"] == "test-token"
         assert requests_mock.last_request.qs == {**{name: [str(value)] for name, value in bound.items()}, "items_limit": ["1"], "include_contract_alerts": ["false"]}
@@ -1967,6 +2011,7 @@ class TestDataProductMethods:
         requests_mock.get(PRODUCT_REVIEWS_PATH, json=response)
 
         assert self.mock_data_product.get_data_product_reviews() == []
+        assert requests_mock.last_request is not None
         assert requests_mock.last_request.qs == {}
 
     @pytest.mark.parametrize("response", [[], {}, {"data": None}, {"data": {}}, {"data": [None]}, {"data": [{}]}, {"data": [], "next": 2}])
@@ -2020,6 +2065,7 @@ class TestDataProductMethods:
 
         with pytest.raises(requests.HTTPError) as error:
             self.mock_data_product.get_data_product_reviews()
+        assert error.value.response is not None
         assert error.value.response.status_code == 403
 
     def test_get_data_product_reviews_rejects_wrong_query_type(self, requests_mock: Mocker) -> None:
@@ -2032,7 +2078,7 @@ class TestDataProductMethods:
             None. Assertions verify local type validation and the lack of HTTP calls.
         """
         with pytest.raises(UnsupportedQueryParams, match="DataProductReviewsParams"):
-            self.mock_data_product.get_data_product_reviews(DataProductParams(limit=1))
+            self.mock_data_product.get_data_product_reviews(cast(allie.DataProductReviewsParams, DataProductParams(limit=1)))
         assert requests_mock.call_count == 0
 
     def test_get_workflow_requests(self, requests_mock: Mocker) -> None:
@@ -2071,13 +2117,16 @@ class TestDataProductMethods:
 
         assert len(workflows) == 1
         assert isinstance(workflows[0], DataProductWorkflowRequest)
+        assert workflows[0].product is not None
         assert workflows[0].product.external_product_id == "finance:sales"
         assert workflows[0].product.data_product_version == "2.0.0"
+        assert workflows[0].initiator_info is not None
         assert workflows[0].initiator_info.id == 42
         assert workflows[0].required_approval_count == 2
         assert workflows[0].current_approval_count == 0
         assert requests_mock.call_count == 1
         request = requests_mock.last_request
+        assert request is not None
         assert request.headers["Token"] == "test-token"
         assert "Authorization" not in request.headers
         assert request.qs == {name: [str(value).lower()] for name, value in params.generate_params_dict().items()}
@@ -2131,6 +2180,7 @@ class TestDataProductMethods:
 
         assert len(self.mock_data_product.get_workflow_requests(params)) == 1
         assert requests_mock.call_count == 1
+        assert requests_mock.last_request is not None
         assert requests_mock.last_request.qs == {name: [str(value)] for name, value in params.generate_params_dict().items()}
 
     def test_get_workflow_requests_empty_and_page_limit(self, requests_mock: Mocker) -> None:
@@ -2146,6 +2196,7 @@ class TestDataProductMethods:
 
         assert self.mock_data_product.get_workflow_requests() == []
         assert requests_mock.call_count == 1
+        assert requests_mock.last_request is not None
         assert requests_mock.last_request.qs == {"limit": ["100"]}
 
     @pytest.mark.parametrize("response", [{}, {"results": []}, [None], ["invalid"], "invalid"])
@@ -2195,6 +2246,7 @@ class TestDataProductMethods:
         requests_mock.get("/dps/integration/data-products/v1/workflow-requests/", status_code=status_code, json={"detail": "Rejected"})
         with pytest.raises(requests.HTTPError) as error:
             self.mock_data_product.get_workflow_requests()
+        assert error.value.response is not None
         assert error.value.response.status_code == status_code
 
     @pytest.mark.parametrize("params", [{}, {"status": "approved"}, DataProductParams(), "invalid"])
@@ -2209,7 +2261,7 @@ class TestDataProductMethods:
             None: Assertions verify the exception type and absence of HTTP calls.
         """
         with pytest.raises(UnsupportedQueryParams, match="DataProductWorkflowRequestParams"):
-            self.mock_data_product.get_workflow_requests(params)
+            self.mock_data_product.get_workflow_requests(cast(DataProductWorkflowRequestParams, params))
         assert requests_mock.call_count == 0
 
     @pytest.mark.parametrize(
@@ -2292,19 +2344,23 @@ class TestDataProductMethods:
         assert workflow.current_step_order == 0
         assert workflow.current_approval_count == response["current_approval_count"]
         assert workflow.required_approval_count == 2
+        assert workflow.product is not None
         assert workflow.product.external_product_id == "finance:sales"
         assert workflow.product.data_product_version == "2.0.0"
         assert workflow.product.chat_enabled is False
         assert workflow.external_marketplace_id == "finance:public"
+        assert workflow.initiator_info is not None
         assert workflow.initiator_info.display_name == "Reviewer"
         assert workflow.initiated_at == datetime(2026, 11, 30, 10, tzinfo=timezone.utc)
-        assert workflow.ts_updated.utcoffset().total_seconds() == 3600
+        assert workflow.ts_updated is not None
+        assert workflow.ts_updated.utcoffset() == timedelta(hours=1)
         assert workflow.completed_at == (datetime(2026, 11, 30, 11, tzinfo=timezone.utc) if status == "approved" else None)
         assert workflow.action_payload == response["action_payload"]
         assert workflow.standards_evaluation == response["standards_evaluation"]
         assert workflow.comments == "Please review"
         assert requests_mock.call_count == 1
         request = requests_mock.last_request
+        assert request is not None
         assert request.method == "POST"
         assert request.url == url
         assert request.qs == {}
@@ -2345,16 +2401,19 @@ class TestDataProductMethods:
 
         workflow = self.mock_data_product.approve_workflow_request(instance_id).result
 
+        assert isinstance(workflow, DataProductWorkflowRequest)
         assert workflow.target_kind == target_kind
         assert workflow.target_id == "87738a62-e0c6-4968-85f8-ee51a69bb4ca"
         assert workflow.data_product_id is None
         assert workflow.data_product_version_id is None
+        assert workflow.product is not None
         assert workflow.product.external_product_id is None
         assert workflow.agent is None
         if target_kind == "feed":
             assert isinstance(workflow.feed, DataProductWorkflowFeedSummary)
             assert workflow.feed.external_feed_id == "sales-feed"
             assert workflow.feed.page_count == 2
+            assert workflow.feed.created_by_info is not None
             assert workflow.feed.created_by_info.id == 42
         else:
             assert workflow.feed is None
@@ -2371,7 +2430,7 @@ class TestDataProductMethods:
             None: Assertions verify validation prevents HTTP calls.
         """
         with pytest.raises(InvalidPostBody, match="instance_id"):
-            self.mock_data_product.approve_workflow_request(instance_id)
+            self.mock_data_product.approve_workflow_request(cast(str, instance_id))
         assert requests_mock.call_count == 0
 
     @pytest.mark.parametrize("action_request", [{}, {"comment": "Reviewed"}, "Reviewed", [], False, DataProductVersionStatusUpdate(status="ready")])
@@ -2386,7 +2445,7 @@ class TestDataProductMethods:
             None: Assertions verify body type validation prevents HTTP calls.
         """
         with pytest.raises(UnsupportedPostBody, match="DataProductWorkflowActionRequest"):
-            self.mock_data_product.approve_workflow_request("4459bebd-7f92-443d-b216-289148606301", action_request)
+            self.mock_data_product.approve_workflow_request("4459bebd-7f92-443d-b216-289148606301", cast(DataProductWorkflowActionRequest, action_request))
         assert requests_mock.call_count == 0
 
     def test_approve_workflow_request_rejects_invalid_comment(self, requests_mock: Mocker) -> None:
@@ -2399,7 +2458,7 @@ class TestDataProductMethods:
             None: Assertions verify invalid comments prevent HTTP calls.
         """
         action_request = DataProductWorkflowActionRequest(comment="Reviewed")
-        action_request.comment = 42
+        action_request.comment = cast(str, 42)
         with pytest.raises(InvalidPostBody, match="comment"):
             self.mock_data_product.approve_workflow_request("4459bebd-7f92-443d-b216-289148606301", action_request)
         assert requests_mock.call_count == 0
@@ -2419,6 +2478,7 @@ class TestDataProductMethods:
         requests_mock.post(f"/dps/integration/data-products/v1/workflow-requests/{instance_id}/approve", status_code=status_code, json={"detail": "Rejected"})
         with pytest.raises(requests.HTTPError) as error:
             self.mock_data_product.approve_workflow_request(instance_id)
+        assert error.value.response is not None
         assert error.value.response.status_code == status_code
         assert error.value.response.json() == {"detail": "Rejected"}
         assert requests_mock.call_count == 1
@@ -2542,10 +2602,13 @@ class TestDataProductMethods:
         assert result.spec_yaml == specification_yaml
         assert result.spec_json == specification_json
         assert isinstance(result.spec, DataProductSpec)
+        assert isinstance(result.spec.product, DataProductSpecDefinition)
         assert result.spec.product.version == "2.0.0"
+        assert isinstance(result.spec.product.en, DataProductDescription)
         assert result.spec.product.en.name == "Last Quarter Sales"
         assert result.spec.product.extensions == {"x-description": "Ventes réalisées"}
         assert requests_mock.call_count == 1
+        assert requests_mock.last_request is not None
         assert requests_mock.last_request.qs == {}
 
     @pytest.mark.parametrize("specification_json", [None, {}])
@@ -2572,6 +2635,7 @@ class TestDataProductMethods:
         assert result.spec_yaml == specification_yaml
         assert result.spec_json == specification_json
         assert isinstance(result.spec, DataProductSpec)
+        assert isinstance(result.spec.product, DataProductSpecDefinition)
         assert result.spec.product.productId == "finance:last_quarter_sales"
         assert result.spec.product.version == "1.0.0"
 
@@ -2616,6 +2680,7 @@ class TestDataProductMethods:
         with pytest.raises(requests.HTTPError) as error:
             self.mock_data_product.get_data_product("finance:last_quarter_sales")
 
+        assert error.value.response is not None
         assert error.value.response.status_code == 404
 
     def test_get_data_product_version_propagates_http_errors(self, requests_mock: Mocker) -> None:
@@ -2636,6 +2701,7 @@ class TestDataProductMethods:
         with pytest.raises(requests.HTTPError) as error:
             self.mock_data_product.get_data_product_version("finance:last_quarter_sales", "1.0.0")
 
+        assert error.value.response is not None
         assert error.value.response.status_code == 404
 
     @pytest.mark.parametrize(
@@ -2657,7 +2723,7 @@ class TestDataProductMethods:
             None. Checks that validation fails before a network request.
         """
         with pytest.raises(InvalidPostBody, match=f"'{missing_field}' must be provided"):
-            self.mock_data_product.get_data_product_version(product_id, version_id)
+            self.mock_data_product.get_data_product_version(cast(str, product_id), cast(str, version_id))
 
         assert not requests_mock.called
 
@@ -2754,6 +2820,7 @@ class TestDataProductMethods:
         )
 
         assert endpoint.call_count == 1
+        assert endpoint.last_request is not None
         assert endpoint.last_request.headers["Content-Type"].startswith("application/json")
         assert endpoint.last_request.json() == {
             "status": 1,
@@ -2844,6 +2911,7 @@ class TestDataProductMethods:
                 "finance:sales/north?draft", allie.DataProductVersionPartialUpdate(related_assets_enabled=False)
             )
 
+        assert error.value.response is not None
         assert error.value.response.status_code == status_code
 
     def test_partial_update_data_product_rejects_non_object_response(self, requests_mock: Mocker) -> None:
@@ -2898,6 +2966,8 @@ class TestDataProductMethods:
         assert result.result.version_id == "1.0.0"
         assert result.result.status == product_status
         assert isinstance(result.result.spec, DataProductSpec)
+        assert isinstance(result.result.spec.product, DataProductSpecDefinition)
+        assert isinstance(result.result.spec.product.en, DataProductDescription)
         assert result.result.spec.product.en.name == "Last Quarter Sales"
         assert result.result.spec_json == build_data_product_spec().generate_api_payload()
         assert result.result.spec_yaml is None
@@ -2925,6 +2995,7 @@ class TestDataProductMethods:
                 DataProductVersionStatusUpdate(status="ready"),
             )
 
+        assert error.value.response is not None
         assert error.value.response.status_code == 403
 
     @pytest.mark.parametrize(
@@ -2953,6 +3024,7 @@ class TestDataProductMethods:
         assert isinstance(job.result, allie.DataProductDriftCheckResponse)
         assert job.result.peer_created is peer_created
         assert request.call_count == 1
+        assert request.last_request is not None
         assert request.last_request.url == url
         assert request.last_request.headers["TOKEN"] == "test-token"
         assert request.last_request.body is None
@@ -2976,7 +3048,7 @@ class TestDataProductMethods:
             None. Assertions verify the validation error and absence of HTTP requests.
         """
         with pytest.raises(InvalidPostBody, match=f"'{missing_field}' must be provided"):
-            self.mock_data_product.trigger_drift_check(product_id, version_id)
+            self.mock_data_product.trigger_drift_check(cast(str, product_id), cast(str, version_id))
 
         assert not requests_mock.called
 
@@ -3000,6 +3072,7 @@ class TestDataProductMethods:
         with pytest.raises(requests.HTTPError) as error:
             self.mock_data_product.trigger_drift_check("finance:last_quarter_sales", "1.0.0")
 
+        assert error.value.response is not None
         assert error.value.response.status_code == status_code
         assert error.value.response.json() == {"detail": detail}
 
@@ -3087,6 +3160,9 @@ class TestDataProductMethods:
         marketplace = self.mock_data_product.get_data_marketplace("finance:public", query_params)
 
         assert marketplace.external_marketplace_id == "finance:public"
+        assert isinstance(marketplace.spec, DataMarketplaceSpec)
+        assert isinstance(marketplace.spec.marketplace, DataMarketplaceDefinition)
+        assert isinstance(marketplace.spec.marketplace.en, DataMarketplaceLanguage)
         assert marketplace.spec.marketplace.en.name == "Finance Marketplace"
         assert marketplace.products_total == 4
         assert [product.product_id for product in marketplace.products] == [
@@ -3198,6 +3274,9 @@ class TestDataProductMethods:
         assert len(marketplaces) == 2
         assert all(isinstance(marketplace, DataMarketplace) for marketplace in marketplaces)
         assert marketplaces[0].external_marketplace_id == "finance:public"
+        assert isinstance(marketplaces[0].spec, DataMarketplaceSpec)
+        assert isinstance(marketplaces[0].spec.marketplace, DataMarketplaceDefinition)
+        assert isinstance(marketplaces[0].spec.marketplace.en, DataMarketplaceLanguage)
         assert marketplaces[0].spec.marketplace.en.name == "Finance Marketplace"
         assert marketplaces[0].spec_yaml == specification_yaml
         assert marketplaces[0].products[0].product_id == "finance:last_quarter_sales"
@@ -3474,6 +3553,7 @@ class TestDataProductMethods:
         with pytest.raises(requests.HTTPError) as error:
             self.mock_data_product.update_data_marketplace(build_marketplace_spec())
 
+        assert error.value.response is not None
         assert error.value.response.status_code == 403
 
     @pytest.mark.parametrize("owner_deactivated", [2, 0, None])
@@ -3629,7 +3709,7 @@ class TestDataProductMethods:
             "is_default": None,
             "can_be_deleted": None,
             "created_by": None,
-            "steps": [],
+            "steps": list[dict[str, object]](),
         }
         requests_mock.get(url, json=[workflow, global_workflow], headers={"X-Next-Page": "/unexpected"})
 
@@ -3752,7 +3832,7 @@ class TestDataProductMethods:
 
         job = self.mock_data_product.create_marketplace_custom_field(
             marketplace_id="finance:public/US#east",
-            custom_field=allie.MarketplaceCustomFieldCreate(**payload),
+            custom_field=allie.MarketplaceCustomFieldCreate(name="Region", type="picklist", **optional_fields),
         )
 
         assert requests_mock.call_count == 1
@@ -3783,7 +3863,7 @@ class TestDataProductMethods:
         with pytest.raises(InvalidPostBody, match="marketplace_id"):
             self.mock_data_product.create_marketplace_custom_field("..", custom_field)
         with pytest.raises(UnsupportedPostBody, match="MarketplaceCustomFieldCreate"):
-            self.mock_data_product.create_marketplace_custom_field("finance:public", None)  # type: ignore[arg-type]
+            self.mock_data_product.create_marketplace_custom_field("finance:public", cast(allie.MarketplaceCustomFieldCreate, None))
         custom_field.name = ""
         with pytest.raises(InvalidPostBody, match="name"):
             self.mock_data_product.create_marketplace_custom_field("finance:public", custom_field)
@@ -4028,8 +4108,9 @@ class TestDataProductMethods:
         update = self.mock_data_product.update_marketplace_custom_field
         with pytest.raises(InvalidPostBody, match="marketplace_id"):
             update("..", MARKETPLACE_CUSTOM_FIELD_ID, allie.MarketplaceCustomFieldUpdate(name="Region"))
+        creation = allie.MarketplaceCustomFieldCreate(name="Region", type="text")
         with pytest.raises(UnsupportedPostBody, match="MarketplaceCustomFieldUpdate"):
-            update("finance:public", MARKETPLACE_CUSTOM_FIELD_ID, allie.MarketplaceCustomFieldCreate(name="Region", type="text"))  # type: ignore[arg-type]
+            update("finance:public", MARKETPLACE_CUSTOM_FIELD_ID, cast(allie.MarketplaceCustomFieldUpdate, creation))
         with pytest.raises(InvalidPostBody, match="name"):
             update("finance:public", MARKETPLACE_CUSTOM_FIELD_ID, allie.MarketplaceCustomFieldUpdate(name=""))
         assert requests_mock.call_count == 0
@@ -4176,8 +4257,8 @@ class TestDataProductMethods:
 
         See https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplaces/list_marketplace_domains.md
         """
-        alias = {"domain_ids": [12, 34], "name": "Finance", "ancestor_titles": [], "product_count": 5}
-        unknown = {"domain_id": 99, "domain_ids": [99], "name": None, "ancestor_titles": [], "product_count": 0}
+        alias = {"domain_ids": [12, 34], "name": "Finance", "ancestor_titles": list[str](), "product_count": 5}
+        unknown = {"domain_id": 99, "domain_ids": [99], "name": None, "ancestor_titles": list[str](), "product_count": 0}
         requests_mock.get(
             MARKETPLACE_DOMAINS_PATH,
             [
@@ -4374,7 +4455,7 @@ class TestDataProductMethods:
         See https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplaces/create_template.md
         """
         with pytest.raises(UnsupportedPostBody, match="UIPageTemplateCreate"):
-            self.mock_data_product.create_ui_page_template(UI_PAGE_TEMPLATE_PAYLOAD)  # type: ignore[arg-type]
+            self.mock_data_product.create_ui_page_template(cast(allie.UIPageTemplateCreate, UI_PAGE_TEMPLATE_PAYLOAD))
         template = allie.UIPageTemplateCreate(**UI_PAGE_TEMPLATE_PAYLOAD)
         template.spec = "template: {type: product}"
         with pytest.raises(InvalidPostBody, match=r"template\.type"):
@@ -4503,7 +4584,7 @@ class TestDataProductMethods:
         with pytest.raises(UnsupportedQueryParams, match="UIPageTemplateParams"):
             self.mock_data_product.get_ui_page_templates(cast(allie.UIPageTemplateParams, DataMarketplaceParams()))
         with pytest.raises(ValueError, match="type"):
-            self.mock_data_product.get_ui_page_templates(allie.UIPageTemplateParams(type="product"))  # type: ignore[arg-type]
+            self.mock_data_product.get_ui_page_templates(allie.UIPageTemplateParams(type=cast(allie.UIPageTemplateType, "product")))
         assert not requests_mock.called
 
     @pytest.mark.parametrize("response", [{"results": []}, "unexpected text", [None], [{}]])
@@ -4849,58 +4930,56 @@ class TestDataProductMethods:
 
         Official documentation: https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplace-listings/list_marketplace_filter_options.md
         """
-        badge = {"id": "Certified", "name": "Certified", "icon": None, "product_count": 0}
-        owner = {
-            "id": "Finance Team",
-            "name": "Finance Team",
-            "kinds": ["group", "contact"],
-            "user_ids": [],
-            "group_ids": ["42"],
-            "product_count": 3,
-        }
-        custom_options = [{"value": "  Dashboard", "product_count": 3}, {"value": "API", "product_count": 0}]
+        badge = allie.BadgeFilterOption(id="Certified", name="Certified", icon=None, product_count=0)
+        owner = allie.OwnerFilterOption(
+            id="Finance Team",
+            name="Finance Team",
+            kinds=["group", "contact"],
+            user_ids=[],
+            group_ids=["42"],
+            product_count=3,
+        )
+        custom_group = allie.MarketplaceFilterGroup(
+            type="customField",
+            fieldId="x-consumption-pattern",
+            name="Consumption pattern",
+            source="template",
+            options=[
+                allie.CustomFieldFilterOption(value="  Dashboard", product_count=3),
+                allie.CustomFieldFilterOption(value="API", product_count=0),
+            ],
+        )
         product_names = [
-            {"id": "annual sales", "name": "Annual Sales", "product_count": 2},
-            {"id": "forecasts", "name": "Forecasts", "product_count": 1},
+            allie.ProductNameFilterOption(id="annual sales", name="Annual Sales", product_count=2),
+            allie.ProductNameFilterOption(id="forecasts", name="Forecasts", product_count=1),
         ]
-        groups = [
-            {
-                "type": "customField",
-                "fieldId": "x-consumption-pattern",
-                "name": "Consumption pattern",
-                "source": "template",
-                "options": custom_options,
-            },
-            {"type": "owner", "name": "Owners", "options": [owner]},
+        groups: list[Mapping[str, object]] = [
+            asdict(custom_group),
+            {"type": "owner", "name": "Owners", "options": [asdict(owner)]},
             {"type": "domain", "name": "Domains"},
-            {"type": "productName", "name": "Product names", "options": product_names},
+            {"type": "productName", "name": "Product names", "options": [asdict(option) for option in product_names]},
         ]
         if show_badges:
-            groups.append({"type": "badge", "name": "Badges", "options": [badge]})
+            groups.append({"type": "badge", "name": "Badges", "options": [asdict(badge)]})
         requests_mock.get(
             "/dps/integration/data-products/v1/marketplace/finance:public/filter-options/",
-            json={"groups": groups, "badges": [badge] if show_badges else [], "owners": [owner]},
+            json={"groups": groups, "badges": [asdict(badge)] if show_badges else [], "owners": [asdict(owner)]},
         )
 
         options = self.mock_data_product.get_marketplace_filter_options("finance:public")
 
         assert isinstance(options, allie.MarketplaceFilterOptions)
         assert [group.type for group in options.groups] == [group["type"] for group in groups]
-        assert options.groups[0] == allie.MarketplaceFilterGroup(
-            type="customField",
-            fieldId="x-consumption-pattern",
-            name="Consumption pattern",
-            source="template",
-            options=[allie.CustomFieldFilterOption(**option) for option in custom_options],
-        )
-        assert options.groups[1].options == options.owners == [allie.OwnerFilterOption(**owner)]
+        assert options.groups[0] == custom_group
+        assert options.groups[1].options == options.owners == [owner]
         assert options.groups[2].name == "Domains"
         assert options.groups[2].options is None
-        assert options.groups[3].options == [allie.ProductNameFilterOption(**option) for option in product_names]
+        assert options.groups[3].options == product_names
         if show_badges:
-            assert options.groups[4].options == options.badges == [allie.BadgeFilterOption(**badge)]
+            assert options.groups[4].options == options.badges == [badge]
         else:
             assert options.badges == []
+        assert requests_mock.last_request is not None
         assert requests_mock.last_request.qs == {}
 
     def test_get_marketplace_filter_options_accepts_legacy_response(self, requests_mock: Mocker) -> None:
@@ -4949,6 +5028,7 @@ class TestDataProductMethods:
         )
         assert published[0].product_id == "finance:last_quarter_sales"
         assert published[0].count is None
+        assert requests_mock.last_request is not None
         assert requests_mock.last_request.qs == {"limit": ["10"], "offset": ["0"]}
 
     def test_get_published_products_sends_filters_and_returns_visit_counts(self, requests_mock: Mocker) -> None:
@@ -4973,6 +5053,7 @@ class TestDataProductMethods:
             PublishedDataProductParams(limit=5, offset=2, badge=badges, owner=owners, custom_field=custom_fields, count=True),
         )
 
+        assert requests_mock.last_request is not None
         assert parse_qs(urlsplit(requests_mock.last_request.url).query) == {
             "limit": ["5"],
             "offset": ["2"],
@@ -5004,7 +5085,9 @@ class TestDataProductMethods:
         with pytest.raises(requests.HTTPError) as error:
             self.mock_data_product.get_published_data_products("finance:public", PublishedDataProductParams(custom_field=custom_fields))
 
+        assert error.value.response is not None
         assert error.value.response.status_code == status
+        assert requests_mock.last_request is not None
         assert requests_mock.last_request.qs["custom_field"] == custom_fields
 
     @pytest.mark.parametrize(
@@ -5078,12 +5161,11 @@ class TestDataProductMethods:
         Returns:
             None: Assertions verify optional approval fields in the typed result.
         """
-        response_options = {"text": "", "status_code": 204} if message is None else {"json": {"message": message}, "status_code": 200}
-        requests_mock.register_uri(
-            http_method,
-            "/dps/integration/data-products/v1/marketplace/acme-market-2/data-product/last-quarter-sales/",
-            **response_options,
-        )
+        path = "/dps/integration/data-products/v1/marketplace/acme-market-2/data-product/last-quarter-sales/"
+        if message is None:
+            requests_mock.register_uri(http_method, path, text="", status_code=204)
+        else:
+            requests_mock.register_uri(http_method, path, json={"message": message}, status_code=200)
 
         result = getattr(self.mock_data_product, method_name)("acme-market-2", "last-quarter-sales")
 
@@ -5122,6 +5204,7 @@ class TestDataProductMethods:
         with pytest.raises(requests.HTTPError) as error:
             getattr(self.mock_data_product, method_name)("acme-market-2", "last-quarter-sales")
 
+        assert error.value.response is not None
         assert error.value.response.status_code == 403
 
     @pytest.mark.parametrize(
@@ -5215,6 +5298,7 @@ class TestDataProductMethods:
         )
 
         assert check_results[0].passed is True
+        assert isinstance(search_results.results[0].product, allie.DataProductWithMarketplaceInfo)
         assert search_results.results[0].product.product_id == "finance:last_quarter_sales"
         assert json.loads(requests_mock.request_history[1].text) == {
             "user_query": "Which products have recent sales information?"
@@ -5273,8 +5357,10 @@ class TestDataProductMethods:
             DataProductCheck.from_api_response(expected_payload)
         )
 
+        assert requests_mock.last_request is not None
         assert requests_mock.last_request.json() == expected_payload
-        assert results == [allie.DataProductCheckResultItem(**evaluation) for evaluation in evaluations]
+        assert all(isinstance(result, allie.DataProductCheckResultItem) for result in results)
+        assert [asdict(result) for result in results] == evaluations
 
     def test_search_data_products_in_marketplace(self, requests_mock: Mocker) -> None:
         """Verify marketplace search returns typed matches and the search identifier.
@@ -5324,6 +5410,7 @@ class TestDataProductMethods:
         assert match.product.version_id == "2.0.0"
         assert match.product.marketplace_context is None
         assert match.suggestion == ""
+        assert isinstance(response.results[1].product, allie.DataProductWithMarketplaceInfo)
         assert response.results[1].product.product_id == "annual-sales"
         assert response.results[1].suggestion == "Consider annual sales for a longer time range."
         assert requests_mock.call_count == 1
