@@ -1,6 +1,7 @@
 """Tests for the Data Products API methods."""
 
 import json
+from dataclasses import asdict
 from datetime import datetime, timezone
 from typing import Any, Literal, cast
 from urllib.parse import parse_qs, urlsplit
@@ -48,6 +49,10 @@ NOTIFICATIONS_PATH = "/dps/integration/data-products/v1/data-product/finance:sal
 NOTIFICATION_SETTINGS_PATH = "/dps/integration/data-products/v1/data-product/finance:sales/notification-settings"
 NOTIFICATION_ID = "4459bebd-7f92-443d-b216-289148606301"
 BOOKMARKS_PATH = "/dps/integration/data-products/v1/data-product/bookmarks/"
+MARKETPLACE_ADMIN_STATS_PATH = "/dps/integration/data-products/v1/marketplace/finance:public/admin/stats/"
+MARKETPLACE_WORKFLOWS_PATH = "/dps/integration/data-products/v1/marketplace/finance:public/workflows"
+MARKETPLACE_CUSTOM_FIELDS_PATH = "/dps/integration/data-products/v1/marketplace/finance:public/custom-fields/"
+MARKETPLACE_DOMAINS_PATH = "/dps/integration/data-products/v1/marketplace/finance:public/domains/"
 ACTIVE_DRAFTS_PATH = "/dps/integration/data-products/v1/data-product/last-quarter-sales/active-drafts/"
 RELATED_FEEDS_PRODUCT_ID = "finance:sales#quarter"
 RELATED_FEEDS_PATH = "/dps/integration/data-products/v1/data-product/finance:sales%23quarter/related-feeds/"
@@ -3437,6 +3442,643 @@ class TestDataProductMethods:
             self.mock_data_product.update_data_marketplace(build_marketplace_spec())
 
         assert error.value.response.status_code == 403
+
+    @pytest.mark.parametrize("owner_deactivated", [2, 0, None])
+    def test_get_marketplace_admin_stats(self, requests_mock: Mocker, owner_deactivated: int | None) -> None:
+        """Fetch marketplace counts in a single authenticated request.
+
+        Args:
+            requests_mock: Fixture intercepting requests to Alation.
+            owner_deactivated: Number of affected listings or None if unavailable.
+
+        Returns:
+            None. Checks the encoded path, absence of query parameters, and typed counts.
+
+        See https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplaces/get_marketplace_admin_stats.md
+        """
+        counts = {
+            "total": 42,
+            "listed": 32,
+            "warning": 7,
+            "suspended": 3,
+            "public": 33,
+            "unrestricted": 4,
+            "restricted": 5,
+            "owner_deactivated": owner_deactivated,
+        }
+        url = "https://test.com/dps/integration/data-products/v1/marketplace/finance:public%2FUS%23east/admin/stats/"
+        requests_mock.get(url, json={"product_counts": counts})
+
+        statistics = self.mock_data_product.get_marketplace_admin_stats(marketplace_id="finance:public/US#east")
+
+        assert requests_mock.call_count == 1
+        request = requests_mock.last_request
+        assert request is not None
+        assert request.url == url
+        assert request.headers["TOKEN"] == "test-token"
+        assert isinstance(statistics, allie.MarketplaceAdminStats)
+        assert isinstance(statistics.product_counts, allie.MarketplaceProductCounts)
+        assert asdict(statistics.product_counts) == counts
+
+    @pytest.mark.parametrize("marketplace_id", [None, 123, "", "  ", ".", ".."])
+    def test_get_marketplace_admin_stats_rejects_invalid_id(self, requests_mock: Mocker, marketplace_id: object) -> None:
+        """Reject invalid marketplace identifiers before contacting Alation.
+
+        Args:
+            requests_mock: Fixture intercepting requests to Alation.
+            marketplace_id: Invalid external identifier.
+
+        Returns:
+            None. Checks that validation prevents the request.
+
+        See https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplaces/get_marketplace_admin_stats.md
+        """
+        with pytest.raises(InvalidPostBody, match="marketplace_id"):
+            self.mock_data_product.get_marketplace_admin_stats(cast(str, marketplace_id))
+
+        assert requests_mock.call_count == 0
+
+    @pytest.mark.parametrize("response", [[], {}, {"product_counts": None}, {"product_counts": []}, {"product_counts": {"total": 1}}])
+    def test_get_marketplace_admin_stats_rejects_invalid_response(self, requests_mock: Mocker, response: object) -> None:
+        """Reject malformed statistics instead of treating missing counts as zero.
+
+        Args:
+            requests_mock: Fixture intercepting requests to Alation.
+            response: Malformed response from the statistics endpoint.
+
+        Returns:
+            None. Checks that the exception identifies the response.
+
+        See https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplaces/get_marketplace_admin_stats.md
+        """
+        requests_mock.get(MARKETPLACE_ADMIN_STATS_PATH, json=response)
+
+        with pytest.raises(ValueError, match="Invalid marketplace statistics response"):
+            self.mock_data_product.get_marketplace_admin_stats("finance:public")
+
+    @pytest.mark.parametrize("status_code", [403, 404])
+    def test_get_marketplace_admin_stats_propagates_http_errors(self, requests_mock: Mocker, status_code: int) -> None:
+        """Preserve permission and missing marketplace errors for callers.
+
+        Args:
+            requests_mock: Fixture intercepting requests to Alation.
+            status_code: HTTP status returned by Alation.
+
+        Returns:
+            None. Checks the original HTTP status and error details.
+
+        See https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplaces/get_marketplace_admin_stats.md
+        """
+        body = {"detail": "Marketplace statistics unavailable."}
+        requests_mock.get(MARKETPLACE_ADMIN_STATS_PATH, status_code=status_code, json=body)
+
+        with pytest.raises(requests.HTTPError) as error:
+            self.mock_data_product.get_marketplace_admin_stats("finance:public")
+
+        assert error.value.response is not None
+        assert error.value.response.status_code == status_code
+        assert error.value.response.json() == body
+
+    def test_get_marketplace_approval_workflows(self, requests_mock: Mocker) -> None:
+        """Fetch configured workflows with one authenticated, unpaginated GET.
+
+        Args:
+            requests_mock: Fixture intercepting requests to Alation.
+
+        Returns:
+            None. Checks the exact URL, workflow order, global settings, and nested records.
+
+        See https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplaces/list_approval_workflows_for_marketplace.md
+        """
+        marketplace_id = "finance:public/US#east"
+        url = "https://test.com/dps/integration/data-products/v1/marketplace/finance:public%2FUS%23east/workflows"
+        timestamps = {"ts_created": "2026-12-01T09:00:00Z", "ts_updated": "2026-12-01T11:30:00.123+02:00"}
+        workflow_id = "4459bebd-7f92-443d-b216-289148606301"
+        step_id = "87738a62-e0c6-4968-85f8-ee51a69bb4ca"
+        approver = {
+            "id": "9ff7c88c-b0d8-4a9c-88cd-b9811d470009",
+            "workflow_step_id": step_id,
+            "approver_type": "role",
+            "approver_id": "marketplace_admin",
+            **timestamps,
+        }
+        step = {
+            "id": step_id,
+            "workflow_id": workflow_id,
+            "step_order": 1,
+            "step_name": "Technical review",
+            "description": None,
+            "required_approvals_count": 1,
+            "approvers": [approver],
+            **timestamps,
+        }
+        workflow = {
+            "id": workflow_id,
+            "name": "Finance review",
+            "description": None,
+            "marketplace_id": "c754181c-8e96-4928-ac8d-2d8560d3ee46",
+            "external_marketplace_id": marketplace_id,
+            "action_types": ["list", "unlist", "edit"],
+            "is_active": True,
+            "is_default": False,
+            "can_be_deleted": True,
+            "created_by": 42,
+            "steps": [step],
+            **timestamps,
+        }
+        global_workflow = {
+            **workflow,
+            "id": "4f915e62-630a-4098-ae82-639776510370",
+            "name": None,
+            "marketplace_id": None,
+            "external_marketplace_id": None,
+            "is_active": False,
+            "is_default": None,
+            "can_be_deleted": None,
+            "created_by": None,
+            "steps": [],
+        }
+        requests_mock.get(url, json=[workflow, global_workflow], headers={"X-Next-Page": "/unexpected"})
+
+        local, shared = self.mock_data_product.get_marketplace_approval_workflows(marketplace_id=marketplace_id)
+
+        assert requests_mock.call_count == 1
+        request = requests_mock.last_request
+        assert request is not None
+        assert request.url == url
+        assert request.headers["TOKEN"] == "test-token"
+        assert isinstance(local, allie.ApprovalWorkflow)
+        assert local.id == workflow_id
+        assert local.marketplace_id == workflow["marketplace_id"]
+        assert local.external_marketplace_id == marketplace_id
+        assert local.action_types == ["list", "unlist", "edit"]
+        assert local.is_default is False
+        assert isinstance(local.steps[0], allie.ApprovalWorkflowStep)
+        assert local.steps[0].required_approvals_count == 1
+        assignment = local.steps[0].approvers[0]
+        assert isinstance(assignment, allie.ApprovalWorkflowStepApprover)
+        assert assignment.approver_type == "role"
+        assert assignment.approver_id == "marketplace_admin"
+        for record in (local, local.steps[0], assignment):
+            assert record.ts_created == datetime(2026, 12, 1, 9, tzinfo=timezone.utc)
+            assert record.ts_updated.isoformat() == "2026-12-01T11:30:00.123000+02:00"
+        assert shared.marketplace_id is None and shared.external_marketplace_id is None
+        assert shared.is_active is False
+        assert shared.is_default is None and shared.can_be_deleted is None
+        assert shared.steps == []
+
+    def test_get_marketplace_approval_workflows_empty(self, requests_mock: Mocker) -> None:
+        """Handle a marketplace with no configured workflows.
+
+        Args:
+            requests_mock: Fixture intercepting requests to Alation.
+
+        Returns:
+            None. Checks that an empty array yields an empty list.
+
+        See https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplaces/list_approval_workflows_for_marketplace.md
+        """
+        requests_mock.get(MARKETPLACE_WORKFLOWS_PATH, json=[])
+        assert self.mock_data_product.get_marketplace_approval_workflows("finance:public") == []
+
+    @pytest.mark.parametrize("marketplace_id", [None, 123, "", "  ", ".", ".."])
+    def test_get_marketplace_approval_workflows_invalid_id(self, requests_mock: Mocker, marketplace_id: object) -> None:
+        """Reject invalid marketplace IDs before making a request.
+
+        Args:
+            requests_mock: Fixture intercepting requests to Alation.
+            marketplace_id: Invalid external marketplace identifier.
+
+        Returns:
+            None. Verifies that validation happens locally.
+
+        See https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplaces/list_approval_workflows_for_marketplace.md
+        """
+        with pytest.raises(InvalidPostBody, match="marketplace_id"):
+            self.mock_data_product.get_marketplace_approval_workflows(cast(str, marketplace_id))
+        assert not requests_mock.called
+
+    @pytest.mark.parametrize("response", [{"data": []}, [None], [{}], "unexpected text"])
+    def test_get_marketplace_approval_workflows_invalid_response(self, requests_mock: Mocker, response: object) -> None:
+        """Reject malformed workflow arrays and incomplete workflow objects.
+
+        Args:
+            requests_mock: Fixture intercepting requests to Alation.
+            response: Invalid response body.
+
+        Returns:
+            None. Checks that parsing errors identify the endpoint.
+
+        See https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplaces/list_approval_workflows_for_marketplace.md
+        """
+        requests_mock.get(MARKETPLACE_WORKFLOWS_PATH, json=response)
+        with pytest.raises(ValueError, match="Invalid marketplace approval workflows response"):
+            self.mock_data_product.get_marketplace_approval_workflows("finance:public")
+
+    @pytest.mark.parametrize("status_code", [401, 403, 404, 422, 429, 500])
+    def test_get_marketplace_approval_workflows_http_error(self, requests_mock: Mocker, status_code: int) -> None:
+        """Propagate Alation errors with the original status and body.
+
+        Args:
+            requests_mock: Fixture intercepting requests to Alation.
+            status_code: HTTP error code from Alation.
+
+        Returns:
+            None. Checks the exception response.
+
+        See https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplaces/list_approval_workflows_for_marketplace.md
+        """
+        body = {"detail": "Approval workflows unavailable."}
+        requests_mock.get(MARKETPLACE_WORKFLOWS_PATH, status_code=status_code, json=body)
+        with pytest.raises(requests.HTTPError) as error:
+            self.mock_data_product.get_marketplace_approval_workflows("finance:public")
+        assert error.value.response is not None
+        assert error.value.response.status_code == status_code
+        assert error.value.response.json() == body
+
+    @pytest.mark.parametrize(
+        "optional_fields",
+        [{}, {"related_field_id": "007", "aggregation_rule": {"type": "union", "params": {"include": ["tables", "columns"]}}}],
+    )
+    def test_create_marketplace_custom_field(self, requests_mock: Mocker, optional_fields: dict[str, Any]) -> None:
+        """Create a field and map the complete HTTP 201 response into the job result.
+
+        Args:
+            requests_mock: Fixture intercepting requests to Alation.
+            optional_fields: Optional linkage and aggregation settings to send.
+
+        Returns:
+            None. Checks the authenticated POST, encoded URL, JSON body and typed result.
+
+        See https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplaces/create_marketplace_custom_field.md
+        """
+        url = "https://test.com/dps/integration/data-products/v1/marketplace/finance:public%2FUS%23east/custom-fields/"
+        payload = {"name": "Region", "type": "picklist", **optional_fields}
+        response = {"id": "4459bebd-7f92-443d-b216-289148606301", "related_field_id": None, "aggregation_rule": None, **payload}
+        requests_mock.post(url, status_code=201, json=response)
+
+        job = self.mock_data_product.create_marketplace_custom_field(
+            marketplace_id="finance:public/US#east",
+            custom_field=allie.MarketplaceCustomFieldCreate(**payload),
+        )
+
+        assert requests_mock.call_count == 1
+        request = requests_mock.last_request
+        assert request is not None
+        assert request.url == url
+        assert request.headers["TOKEN"] == "test-token"
+        assert request.json() == payload
+        assert isinstance(job, JobDetails)
+        assert job.status == "successful"
+        assert isinstance(job.result, allie.MarketplaceCustomField)
+        assert asdict(job.result) == response
+        if optional_fields:
+            assert isinstance(job.result.aggregation_rule, allie.MarketplaceAggregationRule)
+
+    def test_create_marketplace_custom_field_invalid_arguments(self, requests_mock: Mocker) -> None:
+        """Reject invalid identifiers, unsupported models and bad fields before sending a POST.
+
+        Args:
+            requests_mock: Fixture intercepting requests to Alation.
+
+        Returns:
+            None. Checks that validation errors prevent HTTP requests.
+
+        See https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplaces/create_marketplace_custom_field.md
+        """
+        custom_field = allie.MarketplaceCustomFieldCreate(name="Region", type="picklist")
+        with pytest.raises(InvalidPostBody, match="marketplace_id"):
+            self.mock_data_product.create_marketplace_custom_field("..", custom_field)
+        with pytest.raises(UnsupportedPostBody, match="MarketplaceCustomFieldCreate"):
+            self.mock_data_product.create_marketplace_custom_field("finance:public", None)  # type: ignore[arg-type]
+        custom_field.name = ""
+        with pytest.raises(InvalidPostBody, match="name"):
+            self.mock_data_product.create_marketplace_custom_field("finance:public", custom_field)
+        assert requests_mock.call_count == 0
+
+    @pytest.mark.parametrize(
+        "response",
+        [
+            [],
+            {"id": "4459bebd-7f92-443d-b216-289148606301"},
+            {
+                "id": "4459bebd-7f92-443d-b216-289148606301",
+                "name": "Region",
+                "type": "picklist",
+                "related_field_id": None,
+                "aggregation_rule": {"type": "union"},
+            },
+        ],
+    )
+    def test_create_marketplace_custom_field_invalid_response(self, requests_mock: Mocker, response: object) -> None:
+        """Reject malformed creation responses, including incomplete aggregation rules.
+
+        Args:
+            requests_mock: Fixture intercepting requests to Alation.
+            response: Invalid JSON value returned with status 201.
+
+        Returns:
+            None. Checks that the SDK reports an invalid response.
+
+        See https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplaces/create_marketplace_custom_field.md
+        """
+        requests_mock.post(MARKETPLACE_CUSTOM_FIELDS_PATH, status_code=201, json=response)
+        with pytest.raises(ValueError, match="Invalid marketplace custom field creation response"):
+            self.mock_data_product.create_marketplace_custom_field("finance:public", allie.MarketplaceCustomFieldCreate(name="Region", type="picklist"))
+
+    @pytest.mark.parametrize("status_code", [401, 403, 404, 422, 429, 500])
+    def test_create_marketplace_custom_field_http_error(self, requests_mock: Mocker, status_code: int) -> None:
+        """Preserve Alation's error information when field creation fails.
+
+        Args:
+            requests_mock: Fixture intercepting requests to Alation.
+            status_code: HTTP error status returned by Alation.
+
+        Returns:
+            None. Checks the original status code and response body.
+
+        See https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplaces/create_marketplace_custom_field.md
+        """
+        body = (
+            {"detail": [{"loc": ["body", "type"], "msg": "Invalid type", "type": "value_error"}]}
+            if status_code == 422
+            else {"detail": "Creation failed."}
+        )
+        requests_mock.post(MARKETPLACE_CUSTOM_FIELDS_PATH, status_code=status_code, json=body)
+        with pytest.raises(requests.HTTPError) as error:
+            self.mock_data_product.create_marketplace_custom_field("finance:public", allie.MarketplaceCustomFieldCreate(name="Region", type="picklist"))
+        assert error.value.response is not None
+        assert error.value.response.status_code == status_code
+        assert error.value.response.json() == body
+
+    def test_get_marketplace_custom_fields(self, requests_mock: Mocker) -> None:
+        """Fetch field definitions with a single authenticated GET and no query parameters.
+
+        Args:
+            requests_mock: Fixture intercepting requests to Alation.
+
+        Returns:
+            None. Checks path encoding, field order, and nested rules.
+
+        See https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplaces/list_marketplace_custom_fields.md
+        """
+        url = "https://test.com/dps/integration/data-products/v1/marketplace/finance:public%2FUS%23east/custom-fields/"
+        fields = [
+            {
+                "id": "4459bebd-7f92-443d-b216-289148606301",
+                "name": "Region",
+                "type": "picklist",
+                "related_field_id": "007",
+                "aggregation_rule": {"type": "union", "params": {"source": {"include": ["tables", "columns"]}}},
+            },
+            {
+                "id": "87738a62-e0c6-4968-85f8-ee51a69bb4ca",
+                "name": "Business purpose",
+                "type": "text",
+                "related_field_id": None,
+                "aggregation_rule": None,
+            },
+        ]
+        requests_mock.get(url, json=fields, headers={"X-Next-Page": "/unexpected"})
+
+        definitions = self.mock_data_product.get_marketplace_custom_fields(marketplace_id="finance:public/US#east")
+
+        assert requests_mock.call_count == 1
+        request = requests_mock.last_request
+        assert request is not None
+        assert request.url == url
+        assert request.headers["TOKEN"] == "test-token"
+        assert all(isinstance(definition, allie.MarketplaceCustomField) for definition in definitions)
+        assert [asdict(definition) for definition in definitions] == fields
+        assert isinstance(definitions[0].aggregation_rule, allie.MarketplaceAggregationRule)
+
+    def test_get_marketplace_custom_fields_empty(self, requests_mock: Mocker) -> None:
+        """Handle a marketplace without custom fields.
+
+        Args:
+            requests_mock: Fixture intercepting requests to Alation.
+
+        Returns:
+            None. Checks that an empty array yields an empty list.
+
+        See https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplaces/list_marketplace_custom_fields.md
+        """
+        requests_mock.get(MARKETPLACE_CUSTOM_FIELDS_PATH, json=[])
+        assert self.mock_data_product.get_marketplace_custom_fields("finance:public") == []
+
+    @pytest.mark.parametrize("marketplace_id", [None, 123, "", "  ", ".", ".."])
+    def test_get_marketplace_custom_fields_invalid_id(self, requests_mock: Mocker, marketplace_id: object) -> None:
+        """Reject invalid marketplace identifiers before sending a request.
+
+        Args:
+            requests_mock: Fixture intercepting requests to Alation.
+            marketplace_id: Invalid external marketplace identifier.
+
+        Returns:
+            None. Checks that invalid input fails locally.
+
+        See https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplaces/list_marketplace_custom_fields.md
+        """
+        with pytest.raises(InvalidPostBody, match="marketplace_id"):
+            self.mock_data_product.get_marketplace_custom_fields(cast(str, marketplace_id))
+        assert not requests_mock.called
+
+    @pytest.mark.parametrize("response", [{"results": []}, "unexpected text", [None], [{}]])
+    def test_get_marketplace_custom_fields_invalid_response(self, requests_mock: Mocker, response: object) -> None:
+        """Reject malformed custom field arrays and incomplete definitions.
+
+        Args:
+            requests_mock: Fixture intercepting requests to Alation.
+            response: Invalid API response.
+
+        Returns:
+            None. Checks that the error identifies the endpoint.
+
+        See https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplaces/list_marketplace_custom_fields.md
+        """
+        requests_mock.get(MARKETPLACE_CUSTOM_FIELDS_PATH, json=response)
+        with pytest.raises(ValueError, match="Invalid marketplace custom fields response"):
+            self.mock_data_product.get_marketplace_custom_fields("finance:public")
+
+    @pytest.mark.parametrize("status_code", [401, 403, 404, 422, 429, 500])
+    def test_get_marketplace_custom_fields_http_error(self, requests_mock: Mocker, status_code: int) -> None:
+        """Preserve the server response when listing custom fields fails.
+
+        Args:
+            requests_mock: Fixture intercepting requests to Alation.
+            status_code: HTTP error status returned by Alation.
+
+        Returns:
+            None. Checks the original status code and response body.
+
+        See https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplaces/list_marketplace_custom_fields.md
+        """
+        body = {"detail": "Custom fields unavailable."}
+        requests_mock.get(MARKETPLACE_CUSTOM_FIELDS_PATH, status_code=status_code, json=body)
+        with pytest.raises(requests.HTTPError) as error:
+            self.mock_data_product.get_marketplace_custom_fields("finance:public")
+        assert error.value.response is not None
+        assert error.value.response.status_code == status_code
+        assert error.value.response.json() == body
+
+    @pytest.mark.parametrize("next_link", [None, "?limit=2&offset=1&domain_id=34&domain_id=12&domain_id=99"])
+    def test_get_marketplace_domains_paginates(self, requests_mock: Mocker, next_link: str | None) -> None:
+        """Follow page links or advance by offset while retaining explicit domain IDs.
+
+        Args:
+            requests_mock: Fixture intercepting requests to Alation.
+            next_link: Optional link to the second page.
+
+        Returns:
+            None. Checks API order, alias groups, and an unknown requested ID.
+
+        See https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplaces/list_marketplace_domains.md
+        """
+        alias = {"domain_ids": [12, 34], "name": "Finance", "ancestor_titles": [], "product_count": 5}
+        unknown = {"domain_id": 99, "domain_ids": [99], "name": None, "ancestor_titles": [], "product_count": 0}
+        requests_mock.get(
+            MARKETPLACE_DOMAINS_PATH,
+            [
+                {"json": {"count": 3, "next": next_link, "previous": None, "results": [{"domain_id": 34, **alias}]}},
+                {"json": {"count": 3, "next": None, "previous": "?offset=0", "results": [{"domain_id": 12, **alias}, unknown]}},
+            ],
+        )
+        params = allie.MarketplaceDomainParams(domain_id=[34, 12, 99])
+        domains = self.mock_data_product.get_marketplace_domains("finance:public", query_params=params)
+
+        assert [domain.domain_id for domain in domains] == [34, 12, 99]
+        assert all(isinstance(domain, allie.DomainProductCount) for domain in domains)
+        assert domains[0].domain_ids == domains[1].domain_ids == [12, 34]
+        assert domains[0].product_count == domains[1].product_count == 5
+        assert domains[2].name is None and domains[2].product_count == 0
+        first, second = requests_mock.request_history
+        assert first.qs == {"domain_id": ["34", "12", "99"]}
+        assert second.qs == (parse_qs(urlsplit(next_link).query) if next_link else {**first.qs, "offset": ["1"]})
+        assert params.offset is None
+
+    @pytest.mark.parametrize("bounds", [{"limit": 1}, {"offset": 0}, {"limit": 1, "offset": 2}])
+    def test_get_marketplace_domains_explicit_page(self, requests_mock: Mocker, bounds: dict[str, Any]) -> None:
+        """Send filters and an encoded external ID, stopping at one requested page.
+
+        Args:
+            requests_mock: Fixture intercepting requests to Alation.
+            bounds: Explicit page size or offset.
+
+        Returns:
+            None. Checks the URL, authentication, query values, and domain path.
+
+        See https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplaces/list_marketplace_domains.md
+        """
+        path = "/dps/integration/data-products/v1/marketplace/finance:public%2FUS%23east/domains/"
+        row = {"domain_id": 7, "domain_ids": [7], "name": "Payroll", "ancestor_titles": ["Company", "Finance"], "product_count": 2}
+        requests_mock.get(path, json={"count": 4, "next": "?offset=3", "previous": None, "results": [row]})
+        params = allie.MarketplaceDomainParams(order_by="mostPopular", listing_status="all", use_spec_selection=True, **bounds)
+        domains = self.mock_data_product.get_marketplace_domains(marketplace_id="finance:public/US#east", query_params=params)
+
+        assert [asdict(domain) for domain in domains] == [row]
+        assert requests_mock.call_count == 1
+        request = requests_mock.last_request
+        assert request is not None
+        assert request.headers["TOKEN"] == "test-token"
+        assert urlsplit(request.url).path == path
+        assert parse_qs(urlsplit(request.url).query) == {
+            "order_by": ["mostPopular"],
+            "listing_status": ["all"],
+            "use_spec_selection": ["true"],
+            **{key: [str(value)] for key, value in bounds.items()},
+        }
+
+    @pytest.mark.parametrize("offset", [None, 10])
+    def test_get_marketplace_domains_empty(self, requests_mock: Mocker, offset: int | None) -> None:
+        """Accept an empty marketplace or an offset beyond the last match.
+
+        Args:
+            requests_mock: Fixture intercepting requests to Alation.
+            offset: Requested offset, or None for an unfiltered request.
+
+        Returns:
+            None. Checks that empty results need no additional requests.
+
+        See https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplaces/list_marketplace_domains.md
+        """
+        requests_mock.get(MARKETPLACE_DOMAINS_PATH, json={"count": 0 if offset is None else 3, "next": None, "previous": None, "results": []})
+        params = None if offset is None else allie.MarketplaceDomainParams(offset=offset)
+        assert self.mock_data_product.get_marketplace_domains("finance:public", params) == []
+        assert requests_mock.call_count == 1
+        assert requests_mock.last_request is not None
+        assert requests_mock.last_request.qs == ({} if offset is None else {"offset": [str(offset)]})
+
+    def test_get_marketplace_domains_invalid_inputs(self, requests_mock: Mocker) -> None:
+        """Reject invalid identifiers, filter types, and bounds before sending a request.
+
+        Args:
+            requests_mock: Fixture recording any unexpected HTTP requests.
+
+        Returns:
+            None. Checks the SDK's validation exceptions.
+
+        See https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplaces/list_marketplace_domains.md
+        """
+        with pytest.raises(InvalidPostBody, match="marketplace_id"):
+            self.mock_data_product.get_marketplace_domains("  ")
+        with pytest.raises(UnsupportedQueryParams, match="MarketplaceDomainParams"):
+            self.mock_data_product.get_marketplace_domains("finance:public", cast(allie.MarketplaceDomainParams, DataMarketplaceParams()))
+        with pytest.raises(ValueError, match="limit"):
+            self.mock_data_product.get_marketplace_domains("finance:public", allie.MarketplaceDomainParams(limit=501))
+        assert not requests_mock.called
+
+    @pytest.mark.parametrize(
+        "response",
+        [
+            [],
+            {"results": []},
+            {"count": True, "results": []},
+            {"count": -1, "results": []},
+            {"count": 0, "previous": 1, "results": []},
+            {"count": 0, "results": {}},
+            {"count": 1, "results": [None]},
+            {"count": 1, "results": [{"domain_id": 12}]},
+            {"count": 1, "results": []},
+            {"count": 1, "next": "/another/endpoint/?offset=1", "results": []},
+        ],
+    )
+    def test_get_marketplace_domains_invalid_response(self, requests_mock: Mocker, response: object) -> None:
+        """Reject malformed pages, incomplete rows, and invalid pagination.
+
+        Args:
+            requests_mock: Fixture intercepting requests to Alation.
+            response: Invalid response body.
+
+        Returns:
+            None. Checks that invalid pages stop pagination with an error.
+
+        See https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplaces/list_marketplace_domains.md
+        """
+        requests_mock.get(MARKETPLACE_DOMAINS_PATH, json=response)
+        with pytest.raises(ValueError, match="Invalid marketplace domains response"):
+            self.mock_data_product.get_marketplace_domains("finance:public")
+        assert requests_mock.call_count == 1
+
+    @pytest.mark.parametrize("status_code", [401, 403, 404, 422, 429, 500])
+    def test_get_marketplace_domains_http_error(self, requests_mock: Mocker, status_code: int) -> None:
+        """Propagate Alation's HTTP errors with their original details.
+
+        Args:
+            requests_mock: Fixture intercepting requests to Alation.
+            status_code: HTTP error returned by the marketplace.
+
+        Returns:
+            None. Verifies the response attached to the exception.
+
+        See https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplaces/list_marketplace_domains.md
+        """
+        body = {"detail": "Marketplace domains unavailable."}
+        requests_mock.get(MARKETPLACE_DOMAINS_PATH, status_code=status_code, json=body)
+        with pytest.raises(requests.HTTPError) as error:
+            self.mock_data_product.get_marketplace_domains("finance:public")
+        assert error.value.response is not None
+        assert error.value.response.status_code == status_code
+        assert error.value.response.json() == body
 
     @pytest.mark.parametrize("show_badges", [True, False])
     def test_get_marketplace_filter_options(self, requests_mock: Mocker, show_badges: bool) -> None:

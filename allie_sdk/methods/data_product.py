@@ -16,6 +16,7 @@ from ..core.custom_exceptions import (
 )
 from ..core.request_handler import RequestHandler
 from ..models.data_product_model import (
+    ApprovalWorkflow,
     BookmarkedDataProduct,
     BookmarkedDataProductParams,
     DataMarketplace,
@@ -45,8 +46,6 @@ from ..models.data_product_model import (
     DataProductSourceCreate,
     DataProductSourceResponse,
     DataProductSpec,
-    DataProductVersion,
-    DataProductVersionPartialUpdate,
     DataProductSyncConfigResponse,
     DataProductSyncConfigUpdate,
     DataProductVersion,
@@ -56,6 +55,12 @@ from ..models.data_product_model import (
     DataProductWorkflowActionRequest,
     DataProductWorkflowRequest,
     DataProductWorkflowRequestParams,
+    DomainProductCount,
+    MarketplaceAdminStats,
+    MarketplaceCustomField,
+    MarketplaceCustomFieldCreate,
+    MarketplaceDomainParams,
+    MarketplaceDomainsResponse,
     MarketplaceFilterOptions,
     PublishedDataProductParams,
 )
@@ -176,6 +181,7 @@ class AlationDataProduct(RequestHandler):
             | DataProductNotificationParams
             | DataProductRelatedFeedsParams
             | DataProductWorkflowRequestParams
+            | MarketplaceDomainParams
             | None
         ),
     ) -> bool:
@@ -1596,6 +1602,214 @@ class AlationDataProduct(RequestHandler):
             raise TypeError(f"Expected a dictionary, got {type(response).__name__}")
         else:
             return JobDetails.from_api_response(response)
+
+    @staticmethod
+    def _encode_marketplace_id(marketplace_id: str) -> str:
+        """Validate an external marketplace ID and encode it as one URL path segment.
+
+        Args:
+            marketplace_id: External identifier of the marketplace.
+
+        Returns:
+            The encoded identifier, preserving colons in namespaced IDs.
+
+        Raises:
+            InvalidPostBody: If the ID is blank, a dot segment, or not a string.
+        """
+        if not isinstance(marketplace_id, str) or not marketplace_id.strip() or marketplace_id in (".", ".."):
+            message = "'marketplace_id' must be a valid non-empty marketplace identifier."
+            LOGGER.error(message)
+            raise InvalidPostBody(message)
+        return quote(marketplace_id, safe=":")
+
+    def get_marketplace_admin_stats(self, marketplace_id: str) -> MarketplaceAdminStats:
+        """Get product counts for an entire marketplace, including products the caller cannot view.
+
+        Requires a marketplace admin, marketplace maintainer, or server admin.
+
+        Args:
+            marketplace_id: External identifier of the marketplace.
+
+        Returns:
+            MarketplaceAdminStats: Product counts by listing status and privacy mode,
+            plus the count of listings with missing or deactivated owners when available.
+
+        Raises:
+            InvalidPostBody: If the marketplace identifier is missing or invalid.
+            ValueError: If the response contains missing or invalid product counts.
+            requests.HTTPError: If Alation rejects the request.
+
+        Official documentation: https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplaces/get_marketplace_admin_stats.md
+        """
+        encoded_marketplace_id = self._encode_marketplace_id(marketplace_id)
+        LOGGER.info(f"Fetching product statistics for marketplace {marketplace_id!r}.")
+        response = self.get(
+            url=f"/dps/integration/data-products/v1/marketplace/{encoded_marketplace_id}/admin/stats/",
+            pagination=False,
+        )
+        try:
+            if not isinstance(response, dict):
+                raise ValueError("Expected a JSON object.")
+            return MarketplaceAdminStats.from_api_response(response)
+        except (TypeError, ValueError) as error:
+            message = f"Invalid marketplace statistics response: {error}"
+            LOGGER.error(message)
+            raise ValueError(message) from error
+
+    def get_marketplace_approval_workflows(self, marketplace_id: str) -> list[ApprovalWorkflow]:
+        """List the approval workflows configured for a marketplace.
+
+        Args:
+            marketplace_id: External identifier of the marketplace.
+
+        Returns:
+            All workflow definitions with their steps and approvers in API order,
+            or an empty list if no workflows are configured.
+
+        Raises:
+            InvalidPostBody: If the marketplace identifier is invalid.
+            ValueError: If the response is malformed.
+            requests.HTTPError: If Alation rejects the request.
+
+        Official documentation: https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplaces/list_approval_workflows_for_marketplace.md
+        """
+        encoded_marketplace_id = self._encode_marketplace_id(marketplace_id)
+        LOGGER.info(f"Fetching approval workflows for marketplace {marketplace_id!r}.")
+        response = self.get(
+            url=f"/dps/integration/data-products/v1/marketplace/{encoded_marketplace_id}/workflows",
+            pagination=False,
+        )
+        try:
+            if not isinstance(response, list) or any(not isinstance(item, dict) for item in response):
+                raise ValueError("Expected a list of workflow objects.")
+            return [ApprovalWorkflow.from_api_response(item) for item in response]
+        except (TypeError, ValueError) as error:
+            message = f"Invalid marketplace approval workflows response: {error}"
+            LOGGER.error(message)
+            raise ValueError(message) from error
+
+    def create_marketplace_custom_field(
+        self,
+        marketplace_id: str,
+        custom_field: MarketplaceCustomFieldCreate,
+    ) -> JobDetails:
+        """Create a custom field definition for a marketplace.
+
+        Args:
+            marketplace_id: External identifier of the marketplace.
+            custom_field: Field name, type, optional Alation field ID and aggregation rule.
+
+        Returns:
+            Successful JobDetails with the created MarketplaceCustomField in result.
+
+        Raises:
+            InvalidPostBody: If the marketplace identifier or field definition is invalid.
+            UnsupportedPostBody: If custom_field is not a MarketplaceCustomFieldCreate.
+            ValueError: If Alation returns a malformed field definition.
+            requests.HTTPError: If Alation rejects the request.
+
+        Official documentation: https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplaces/create_marketplace_custom_field.md
+        """
+        encoded_marketplace_id = self._encode_marketplace_id(marketplace_id)
+        validate_rest_payload(payload=[custom_field], expected_types=(MarketplaceCustomFieldCreate,))
+        body = custom_field.generate_api_payload()
+
+        LOGGER.info(f"Creating a custom field for marketplace {marketplace_id!r}.")
+        response = self.post(
+            url=f"/dps/integration/data-products/v1/marketplace/{encoded_marketplace_id}/custom-fields/",
+            body=body,
+        )
+        try:
+            if not isinstance(response, dict):
+                raise ValueError("Expected a custom field object.")
+            created_field = MarketplaceCustomField.from_api_response(response)
+        except (TypeError, ValueError) as error:
+            message = f"Invalid marketplace custom field creation response: {error}"
+            LOGGER.error(message)
+            raise ValueError(message) from error
+
+        return JobDetails.from_api_response(self._map_request_success_to_job_details(response_data=created_field))
+
+    def get_marketplace_custom_fields(self, marketplace_id: str) -> list[MarketplaceCustomField]:
+        """List all custom field definitions for a marketplace in one request.
+
+        Args:
+            marketplace_id: External identifier of the marketplace.
+
+        Returns:
+            Field definitions in API order, or an empty list if none are configured.
+
+        Raises:
+            InvalidPostBody: If the marketplace identifier is invalid.
+            ValueError: If the response contains malformed fields or aggregation rules.
+            requests.HTTPError: If Alation rejects the request.
+
+        Official documentation: https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplaces/list_marketplace_custom_fields.md
+        """
+        encoded_marketplace_id = self._encode_marketplace_id(marketplace_id)
+        LOGGER.info(f"Fetching custom fields for marketplace {marketplace_id!r}.")
+        response = self.get(
+            url=f"/dps/integration/data-products/v1/marketplace/{encoded_marketplace_id}/custom-fields/",
+            pagination=False,
+        )
+        try:
+            if not isinstance(response, list) or any(not isinstance(item, dict) for item in response):
+                raise ValueError("Expected a list of custom field objects.")
+            return [MarketplaceCustomField.from_api_response(item) for item in response]
+        except (TypeError, ValueError) as error:
+            message = f"Invalid marketplace custom fields response: {error}"
+            LOGGER.error(message)
+            raise ValueError(message) from error
+
+    def get_marketplace_domains(
+        self,
+        marketplace_id: str,
+        query_params: MarketplaceDomainParams | None = None,
+    ) -> list[DomainProductCount]:
+        """List marketplace domains and the number of distinct products visible in each.
+
+        Fetch all pages unless limit or offset is explicitly set. By default,
+        Alation returns populated domains and excludes suspended products.
+
+        Args:
+            marketplace_id: External identifier of the marketplace.
+            query_params: Optional ordering, listing status, domain selection, and page bounds.
+
+        Returns:
+            Domain counts in API order, or an empty list when no domains match.
+
+        Raises:
+            InvalidPostBody: If the marketplace identifier is invalid.
+            UnsupportedQueryParams: If query_params has the wrong model type.
+            ValueError: If a parameter, response, or pagination link is invalid.
+            requests.HTTPError: If any page request fails.
+
+        Official documentation: https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplaces/list_marketplace_domains.md
+        """
+        encoded_marketplace_id = self._encode_marketplace_id(marketplace_id)
+        if query_params is not None and not isinstance(query_params, MarketplaceDomainParams):
+            message = "'query_params' must be a MarketplaceDomainParams instance or None."
+            LOGGER.error(message)
+            raise UnsupportedQueryParams(message)
+
+        params = query_params.generate_params_dict() if query_params is not None else None
+        LOGGER.info(f"Fetching domains for marketplace {marketplace_id!r}.")
+        domains: list[DomainProductCount] = []
+        try:
+            for page in self._iter_offset_pages(
+                url=f"/dps/integration/data-products/v1/marketplace/{encoded_marketplace_id}/domains/",
+                query_params=params,
+                pagination=self._paginate_when_unbounded(query_params),
+                items_key="results",
+                total_key="count",
+                follow_next=True,
+            ):
+                domains.extend(MarketplaceDomainsResponse.from_api_response(page).results)
+        except (TypeError, ValueError) as error:
+            message = f"Invalid marketplace domains response: {error}"
+            LOGGER.error(message)
+            raise ValueError(message) from error
+        return domains
 
     def get_marketplace_filter_options(self, marketplace_id: str) -> MarketplaceFilterOptions:
         """Get the filter groups enabled for a marketplace, in display order.

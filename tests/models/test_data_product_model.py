@@ -41,6 +41,32 @@ from allie_sdk.models.data_product_model import (
     DataProductWorkflowUserInfo,
 )
 
+EMPTY_MARKETPLACE_COUNTS = {"total": 0, "listed": 0, "warning": 0, "suspended": 0, "public": 0, "unrestricted": 0, "restricted": 0}
+MARKETPLACE_CUSTOM_FIELD: dict[str, Any] = {
+    "id": "4459bebd-7f92-443d-b216-289148606301",
+    "name": "Region",
+    "type": "picklist",
+    "related_field_id": "007",
+    "aggregation_rule": None,
+}
+WORKFLOW_TIMESTAMPS = {"ts_created": "2026-12-01T09:00:00Z", "ts_updated": "2026-12-01T10:00:00Z"}
+WORKFLOW_STEP = {
+    **WORKFLOW_TIMESTAMPS,
+    "id": "87738a62-e0c6-4968-85f8-ee51a69bb4ca",
+    "workflow_id": "4459bebd-7f92-443d-b216-289148606301",
+    "step_order": 2,
+    "step_name": None,
+    "description": None,
+    "required_approvals_count": 2,
+}
+WORKFLOW_APPROVER = {
+    **WORKFLOW_TIMESTAMPS,
+    "id": "9ff7c88c-b0d8-4a9c-88cd-b9811d470009",
+    "workflow_step_id": WORKFLOW_STEP["id"],
+    "approver_type": "user",
+    "approver_id": "42",
+}
+
 
 class TestDataProductModels:
     def test_data_product_source_serializes_supported_limits(self) -> None:
@@ -1229,6 +1255,382 @@ class TestDataProductModels:
         """
         with pytest.raises(ValueError, match=error_message):
             allie.MarketplaceFilterGroup.from_api_response(group)
+
+    def test_marketplace_admin_stats_maps_empty_marketplace(self) -> None:
+        """Preserve zero counts and tolerate additional response properties.
+
+        Returns:
+            None. Checks that an omitted owner count is unavailable and other counts remain zero.
+
+        See https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplaces/get_marketplace_admin_stats.md
+        """
+        statistics = allie.MarketplaceAdminStats.from_api_response(
+            {"product_counts": {**EMPTY_MARKETPLACE_COUNTS, "future_count": 0}, "future_group": {}}
+        )
+
+        assert statistics.product_counts == allie.MarketplaceProductCounts(**EMPTY_MARKETPLACE_COUNTS, owner_deactivated=None)
+
+    @pytest.mark.parametrize(
+        ("field_name", "value"),
+        [("total", -1), ("listed", None), ("warning", True), ("public", 1.5), ("restricted", "0"), ("owner_deactivated", -1)],
+    )
+    def test_marketplace_product_counts_rejects_invalid_values(self, field_name: str, value: object) -> None:
+        """Reject invalid product counts, including booleans.
+
+        Args:
+            field_name: Count to replace in an otherwise valid response.
+            value: Invalid value for that count.
+
+        Returns:
+            None. Checks that the error identifies the invalid field.
+
+        See https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplaces/get_marketplace_admin_stats.md
+        """
+        with pytest.raises(ValueError, match=field_name):
+            allie.MarketplaceProductCounts.from_api_response({**EMPTY_MARKETPLACE_COUNTS, field_name: value})
+
+    def test_approval_workflow_step_maps_users_and_groups(self) -> None:
+        """Preserve assignment order, string identifiers, and nullable step names.
+
+        Returns:
+            None. Checks nested models and forward compatibility with new fields.
+
+        See https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplaces/list_approval_workflows_for_marketplace.md
+        """
+        user = allie.ApprovalWorkflowStepApprover.from_api_response(WORKFLOW_APPROVER)
+        group = {
+            **WORKFLOW_APPROVER,
+            "id": "70ca2d83-b146-479e-adfe-835775a40e4e",
+            "approver_type": "group",
+            "approver_id": "007",
+            "future_field": True,
+        }
+        step = allie.ApprovalWorkflowStep.from_api_response({**WORKFLOW_STEP, "approvers": [user, group]})
+        assert step.step_name is None
+        assert step.approvers[0] is user
+        assert [(item.approver_type, item.approver_id) for item in step.approvers] == [("user", "42"), ("group", "007")]
+
+    @pytest.mark.parametrize(
+        ("field_name", "value", "invalid_field"),
+        [
+            ("step_order", True, "step_order"),
+            ("required_approvals_count", "1", "required_approvals_count"),
+            ("step_name", 123, "step_name"),
+            ("approvers", None, "approvers"),
+            ("approvers", ["user"], "approvers"),
+            ("approvers", [{**WORKFLOW_APPROVER, "approver_type": "team"}], "approver_type"),
+            ("approvers", [{**WORKFLOW_APPROVER, "approver_id": 42}], "approver_id"),
+        ],
+    )
+    def test_approval_workflow_step_rejects_malformed_fields(self, field_name: str, value: object, invalid_field: str) -> None:
+        """Identify invalid step settings and nested approver fields.
+
+        Args:
+            field_name: Step field to replace.
+            value: Invalid scalar value or approver collection.
+            invalid_field: Field expected in the error message.
+
+        Returns:
+            None. Checks that the error identifies the malformed field.
+
+        See https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplaces/list_approval_workflows_for_marketplace.md
+        """
+        with pytest.raises(ValueError, match=invalid_field):
+            allie.ApprovalWorkflowStep.from_api_response({**WORKFLOW_STEP, "approvers": [], field_name: value})
+
+    @pytest.mark.parametrize(
+        ("field_name", "value"),
+        [
+            ("external_marketplace_id", 42),
+            ("action_types", "list"),
+            ("action_types", ["approve"]),
+            ("is_active", 1),
+            ("is_default", "false"),
+            ("can_be_deleted", 0),
+            ("created_by", True),
+            ("steps", None),
+            ("steps", ["review"]),
+            ("ts_created", None),
+            ("ts_updated", "invalid"),
+        ],
+    )
+    def test_approval_workflow_rejects_malformed_fields(self, field_name: str, value: object) -> None:
+        """Reject malformed values in a workflow definition.
+
+        Args:
+            field_name: Field to replace in the response.
+            value: Unexpected value for that field.
+
+        Returns:
+            None. Checks that conversion raises a validation error.
+
+        See https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplaces/list_approval_workflows_for_marketplace.md
+        """
+        workflow = {
+            **WORKFLOW_TIMESTAMPS,
+            "id": WORKFLOW_STEP["workflow_id"],
+            "name": None,
+            "description": None,
+            "marketplace_id": None,
+            "external_marketplace_id": None,
+            "action_types": ["list"],
+            "is_active": True,
+            "is_default": None,
+            "can_be_deleted": None,
+            "created_by": None,
+            "steps": [],
+        }
+        with pytest.raises(ValueError):
+            allie.ApprovalWorkflow.from_api_response({**workflow, field_name: value})
+
+    @pytest.mark.parametrize(("name", "field_type"), [("A", "B"), ("a" * 255, "b" * 50)])
+    def test_marketplace_custom_field_create_limits(self, name: str, field_type: str) -> None:
+        """Accept both length boundaries and omit optional fields by default.
+
+        Args:
+            name: Field display name at a documented length boundary.
+            field_type: Field type at a documented length boundary.
+
+        Returns:
+            None. Checks the minimal creation payload.
+
+        See https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplaces/create_marketplace_custom_field.md
+        """
+        custom_field = allie.MarketplaceCustomFieldCreate(name=name, type=field_type)
+        assert custom_field.generate_api_payload() == {"name": name, "type": field_type}
+
+    @pytest.mark.parametrize("params", [None, {}, {"priority": ["East", "West"], "include_empty": False}])
+    def test_marketplace_custom_field_create_rule(self, params: dict[str, Any] | None) -> None:
+        """Serialize typed and dictionary rules without losing empty or nested parameters.
+
+        Args:
+            params: Optional parameters for an aggregation rule.
+
+        Returns:
+            None. Checks that both representations produce the same JSON.
+
+        See https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplaces/create_marketplace_custom_field.md
+        """
+        custom_field = allie.MarketplaceCustomFieldCreate(
+            name="Region",
+            type="picklist",
+            related_field_id="007",
+            aggregation_rule=allie.MarketplaceAggregationRuleCreate(type="priority", params=params),
+        )
+        rule = {"type": "priority"} if params is None else {"type": "priority", "params": params}
+        expected = {"name": "Region", "type": "picklist", "related_field_id": "007", "aggregation_rule": rule}
+        assert custom_field.generate_api_payload() == expected
+        custom_field.aggregation_rule = rule
+        assert custom_field.generate_api_payload() == expected
+
+    @pytest.mark.parametrize(
+        ("field_name", "value", "invalid_field"),
+        [
+            ("name", "", "name"),
+            ("name", "a" * 256, "name"),
+            ("name", None, "name"),
+            ("type", "", "type"),
+            ("type", "a" * 51, "type"),
+            ("type", 42, "type"),
+            ("related_field_id", 7, "related_field_id"),
+            ("aggregation_rule", [], "aggregation_rule"),
+            ("aggregation_rule", {}, "type"),
+            ("aggregation_rule", {"type": "union", "extra": True}, "aggregation_rule"),
+            ("aggregation_rule", {"type": False}, "type"),
+            ("aggregation_rule", {"type": "priority", "params": []}, "params"),
+        ],
+    )
+    def test_marketplace_custom_field_create_invalid_values(self, field_name: str, value: object, invalid_field: str) -> None:
+        """Reject invalid request fields and aggregation rules before serialization.
+
+        Args:
+            field_name: Property to replace in a valid request.
+            value: Invalid property value.
+            invalid_field: Expected error message fragment.
+
+        Returns:
+            None. Checks that the error identifies the invalid field.
+
+        See https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplaces/create_marketplace_custom_field.md
+        """
+        fields: dict[str, Any] = {"name": "Region", "type": "picklist", field_name: value}
+        with pytest.raises(InvalidPostBody, match=invalid_field):
+            allie.MarketplaceCustomFieldCreate(**fields).generate_api_payload()
+
+    @pytest.mark.parametrize("params", [None, {}, {"priority": ["East", "West"], "include_empty": False}])
+    def test_marketplace_custom_field_aggregation_rule(self, params: dict[str, Any] | None) -> None:
+        """Preserve nullable rule parameters and accept already mapped rules.
+
+        Args:
+            params: Rule parameters supplied by Alation.
+
+        Returns:
+            None. Checks that null, empty, and populated parameters stay distinct.
+
+        See https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplaces/list_marketplace_custom_fields.md
+        """
+        rule = {"type": "priority", "params": params, "future_key": True}
+        definition = allie.MarketplaceCustomField.from_api_response({**MARKETPLACE_CUSTOM_FIELD, "aggregation_rule": rule})
+        assert definition.aggregation_rule == allie.MarketplaceAggregationRule(type="priority", params=params)
+        mapped = allie.MarketplaceCustomField.from_api_response({**MARKETPLACE_CUSTOM_FIELD, "aggregation_rule": definition.aggregation_rule})
+        assert mapped.aggregation_rule is definition.aggregation_rule
+
+    @pytest.mark.parametrize(
+        ("field_name", "value", "invalid_field"),
+        [
+            ("id", 42, "id"),
+            ("id", "invalid", "UUID"),
+            ("id", "4459bebd-7f92-143d-b216-289148606301", "UUID"),
+            ("name", None, "name"),
+            ("type", False, "type"),
+            ("related_field_id", 7, "related_field_id"),
+            ("aggregation_rule", [], "aggregation_rule"),
+            ("aggregation_rule", {"type": None, "params": {}}, "type"),
+            ("aggregation_rule", {"type": "priority", "params": []}, "params"),
+        ],
+    )
+    def test_marketplace_custom_field_invalid_values(self, field_name: str, value: object, invalid_field: str) -> None:
+        """Reject malformed custom fields and nested aggregation rules.
+
+        Args:
+            field_name: Property to replace in a valid field definition.
+            value: Invalid property value.
+            invalid_field: Expected error message fragment.
+
+        Returns:
+            None. Checks that validation identifies the invalid value.
+
+        See https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplaces/list_marketplace_custom_fields.md
+        """
+        with pytest.raises(ValueError, match=invalid_field):
+            allie.MarketplaceCustomField.from_api_response({**MARKETPLACE_CUSTOM_FIELD, field_name: value})
+
+    @pytest.mark.parametrize("missing_key", ["related_field_id", "aggregation_rule", "params"])
+    def test_marketplace_custom_field_required_nullable_keys(self, missing_key: str) -> None:
+        """Distinguish missing keys from explicit null values.
+
+        Args:
+            missing_key: Nullable property omitted from the response.
+
+        Returns:
+            None. Checks that incomplete definitions raise a type error.
+
+        See https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplaces/list_marketplace_custom_fields.md
+        """
+        definition = dict(MARKETPLACE_CUSTOM_FIELD)
+        if missing_key == "params":
+            definition["aggregation_rule"] = {"type": "priority"}
+        else:
+            del definition[missing_key]
+        with pytest.raises(TypeError, match=missing_key):
+            allie.MarketplaceCustomField.from_api_response(definition)
+
+    @pytest.mark.parametrize(
+        "filters",
+        [
+            {"order_by": "product_count", "listing_status": "listed"},
+            {"order_by": "mostProducts", "listing_status": "warning"},
+            {"order_by": "name", "listing_status": "suspended"},
+            {"order_by": "alphabetical", "listing_status": "all"},
+            {"order_by": "recentlyAdded"},
+            {"order_by": "mostPopular"},
+        ],
+    )
+    def test_marketplace_domain_params(self, filters: dict[str, Any]) -> None:
+        """Preserve the supported sort spellings, statuses, and boundary values.
+
+        Args:
+            filters: Valid sort order and optional listing status.
+
+        Returns:
+            None. Checks default omission, repeated IDs, false, and zero.
+
+        See https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplaces/list_marketplace_domains.md
+        """
+        assert allie.MarketplaceDomainParams().generate_params_dict() == {}
+        domain_ids = list(range(1, 501))
+        params = allie.MarketplaceDomainParams(**filters, domain_id=domain_ids, use_spec_selection=False, limit=500, offset=0)
+        assert params.generate_params_dict() == {**filters, "domain_id": domain_ids, "use_spec_selection": "false", "limit": 500, "offset": 0}
+
+    @pytest.mark.parametrize(
+        ("field_name", "value"),
+        [
+            ("order_by", "most_products"),
+            ("listing_status", "active"),
+            ("domain_id", "12,34"),
+            ("domain_id", [12, "34"]),
+            ("domain_id", [True]),
+            ("domain_id", list(range(501))),
+            ("use_spec_selection", 1),
+            ("limit", 0),
+            ("limit", 501),
+            ("limit", True),
+            ("offset", -1),
+            ("offset", 1.5),
+            ("offset", False),
+        ],
+    )
+    def test_marketplace_domain_params_reject_invalid_values(self, field_name: str, value: object) -> None:
+        """Reject filters that cannot be sent to the marketplace domains endpoint.
+
+        Args:
+            field_name: Query parameter under test.
+            value: Unsupported parameter value.
+
+        Returns:
+            None. Checks the error identifies the invalid parameter.
+
+        See https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplaces/list_marketplace_domains.md
+        """
+        params = allie.MarketplaceDomainParams()
+        setattr(params, field_name, value)
+        with pytest.raises(ValueError, match=field_name):
+            params.generate_params_dict()
+
+    def test_marketplace_domains_response(self) -> None:
+        """Map a domain page while preserving the total across all pages.
+
+        Returns:
+            None. Checks page links, typed results, and handling of extra fields.
+
+        See https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplaces/list_marketplace_domains.md
+        """
+        row = {"domain_id": 7, "domain_ids": [7], "name": "Payroll", "ancestor_titles": ["Finance"], "product_count": 3, "future_field": 1}
+        page = allie.MarketplaceDomainsResponse.from_api_response({"count": 5, "next": "?offset=2", "previous": "?offset=0", "results": [row]})
+        assert page.count == 5
+        assert page.next == "?offset=2"
+        assert page.previous == "?offset=0"
+        assert page.results == [allie.DomainProductCount(domain_id=7, domain_ids=[7], name="Payroll", ancestor_titles=["Finance"], product_count=3)]
+
+    @pytest.mark.parametrize(
+        ("field_name", "value"),
+        [
+            ("domain_id", True),
+            ("domain_ids", []),
+            ("domain_ids", [2]),
+            ("domain_ids", [1, False]),
+            ("name", 123),
+            ("ancestor_titles", "Finance"),
+            ("ancestor_titles", [None]),
+            ("product_count", -1),
+            ("product_count", False),
+        ],
+    )
+    def test_domain_product_count_rejects_invalid_fields(self, field_name: str, value: object) -> None:
+        """Reject malformed IDs, titles, and counts in a domain row.
+
+        Args:
+            field_name: Domain field to replace.
+            value: Invalid value returned by Alation.
+
+        Returns:
+            None. Checks that the error identifies the malformed field.
+
+        See https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplaces/list_marketplace_domains.md
+        """
+        row = {"domain_id": 1, "domain_ids": [1], "name": "Finance", "ancestor_titles": [], "product_count": 3}
+        with pytest.raises(ValueError, match=field_name):
+            allie.DomainProductCount.from_api_response({**row, field_name: value})
 
     def test_marketplace_response_maps_nested_models(self):
         api_response = {

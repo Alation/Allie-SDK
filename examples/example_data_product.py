@@ -6,7 +6,7 @@ Configure the ``config.ini`` file beside this script before running it:
 - ``[data_product]``: schema and example item types, product/version/marketplace IDs, JSON spec definitions,
   update values, search text, pagination, bookmark, review and workflow filters,
   notification ID, content, creation options, list filters, and email settings,
-  marketplace listing filters, approval request ID and comment, and permission subject.
+  marketplace custom field definition, domain and listing filters, approval request ID and comment, and permission subject.
 - ``[data_product_examples]``: switches selecting the examples to run.
 
 HTTPS requests use the operating system's trusted certificates through Truststore.
@@ -516,6 +516,73 @@ if example_switches.getboolean("APPROVE_WORKFLOW_REQUEST", fallback=False):
             pending_publication_workflow_id = None
     else:
         logging.info("Publishing returned no approval workflow request.")
+
+# ================================
+# FETCH MARKETPLACE PRODUCT STATISTICS
+# ================================
+
+if example_switches.getboolean("FETCH_MARKETPLACE_ADMIN_STATS", fallback=False):
+    statistics = alation.data_product.get_marketplace_admin_stats(marketplace_id=MARKETPLACE_ID)
+    counts = statistics.product_counts
+    logging.info(f"Marketplace {MARKETPLACE_ID} has {counts.total} products ({counts.listed} listed, {counts.warning} warning, {counts.suspended} suspended).")
+    logging.info(f"Privacy modes: {counts.public} public, {counts.unrestricted} unrestricted, {counts.restricted} restricted.")
+    affected = counts.owner_deactivated if counts.owner_deactivated is not None else "unavailable"
+    logging.info(f"Listed or warning products with a missing or deactivated owner: {affected}.")
+
+# ================================
+# LIST MARKETPLACE APPROVAL WORKFLOWS
+# ================================
+
+if example_switches.getboolean("LIST_MARKETPLACE_APPROVAL_WORKFLOWS", fallback=False):
+    workflows = alation.data_product.get_marketplace_approval_workflows(marketplace_id=MARKETPLACE_ID)
+    logging.info(f"Approval workflows for {MARKETPLACE_ID} (total={len(workflows)})")
+    for workflow in workflows:
+        actions = ", ".join(workflow.action_types) or "none"
+        logging.info(f"{workflow.name or workflow.id} (active={workflow.is_active}, actions={actions})")
+        for step in workflow.steps:
+            approvers = ", ".join(f"{item.approver_type} {item.approver_id}" for item in step.approvers) or "none"
+            logging.info(f"Step {step.step_order} {step.step_name or step.id} (required approvals={step.required_approvals_count}, approvers={approvers})")
+
+# ================================
+# CREATE A MARKETPLACE CUSTOM FIELD
+# ================================
+
+if example_switches.getboolean("CREATE_MARKETPLACE_CUSTOM_FIELD", fallback=False):
+    custom_field_job = alation.data_product.create_marketplace_custom_field(
+        marketplace_id=MARKETPLACE_ID,
+        custom_field=allie.MarketplaceCustomFieldCreate(**json.loads(data_product_settings["MARKETPLACE_CUSTOM_FIELD"])),
+    )
+    created_field = custom_field_job.result
+    if not isinstance(created_field, allie.MarketplaceCustomField):
+        raise TypeError("Expected a MarketplaceCustomField in the creation result.")
+    logging.info(f"Created field {created_field.name} (ID {created_field.id}, type={created_field.type}) in marketplace {MARKETPLACE_ID}.")
+
+# ================================
+# LIST MARKETPLACE CUSTOM FIELDS
+# ================================
+
+if example_switches.getboolean("LIST_MARKETPLACE_CUSTOM_FIELDS", fallback=False):
+    custom_fields = alation.data_product.get_marketplace_custom_fields(marketplace_id=MARKETPLACE_ID)
+    logging.info(f"Custom fields for marketplace {MARKETPLACE_ID} (total={len(custom_fields)})")
+    for custom_field in custom_fields:
+        logging.info(f"{custom_field.name} (ID {custom_field.id}, type={custom_field.type}, related field ID={custom_field.related_field_id})")
+        if custom_field.aggregation_rule is not None:
+            rule = custom_field.aggregation_rule
+            logging.info(f"Aggregation rule {rule.type} (params={rule.params})")
+
+# ================================
+# LIST MARKETPLACE DOMAINS
+# ================================
+
+if example_switches.getboolean("LIST_MARKETPLACE_DOMAINS", fallback=False):
+    domains = alation.data_product.get_marketplace_domains(
+        marketplace_id=MARKETPLACE_ID,
+        query_params=allie.MarketplaceDomainParams(**json.loads(data_product_settings.get("MARKETPLACE_DOMAIN_PARAMS", "{}"))),
+    )
+    logging.info(f"Domains returned for marketplace {MARKETPLACE_ID} (count={len(domains)})")
+    for domain in domains:
+        domain_path = " / ".join([*domain.ancestor_titles, domain.name or f"Domain {domain.domain_id}"])
+        logging.info(f"{domain_path} (ID {domain.domain_id}, group {domain.domain_ids}, visible products={domain.product_count})")
 
 # ================================
 # LIST MARKETPLACE FILTERS

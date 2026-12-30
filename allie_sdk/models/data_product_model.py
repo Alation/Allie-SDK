@@ -4,7 +4,8 @@ import logging
 from dataclasses import dataclass, field, fields
 from datetime import datetime
 from enum import Enum, IntEnum
-from typing import Any, Literal, Self
+from typing import Any, Literal, Self, get_args
+from uuid import UUID
 
 import yaml
 
@@ -1008,7 +1009,7 @@ class MarketplaceFilterGroup(BaseClass):
     """A configured filter group with its options in display order.
 
     A ``domain`` group only sets the filter's position. Its ``options`` are
-    ``None`` because Alation lists domains separately.
+    ``None``. Use ``get_marketplace_domains`` to fetch domain choices and counts.
     """
 
     type: Literal["domain", "badge", "owner", "productName", "customField"]
@@ -2392,6 +2393,534 @@ class DataMarketplace(BaseClass):
         if isinstance(self.spec, dict):
             self.spec = DataMarketplaceSpec.from_api_response(self.spec)
         self.products = _map_list(self.products, DataProduct)
+
+
+@dataclass(kw_only=True)
+class MarketplaceProductCounts(BaseClass):
+    """Marketplace totals by listing status and privacy mode.
+
+    ``owner_deactivated`` counts listed or warning products with a missing or
+    deactivated owner. It is None when Alation cannot disclose or retrieve owner status.
+
+    Official documentation: https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplaces/get_marketplace_admin_stats.md
+    """
+
+    total: int
+    listed: int
+    warning: int
+    suspended: int
+    public: int
+    unrestricted: int
+    restricted: int
+    owner_deactivated: int | None = None
+
+    def __post_init__(self) -> None:
+        """Validate the counts returned by Alation.
+
+        Args:
+            self: Marketplace product counts to validate.
+
+        Returns:
+            None. Only the owner count may be unavailable.
+
+        Raises:
+            ValueError: If a supplied count is not a non-negative integer.
+        """
+        for count in fields(self):
+            value = getattr(self, count.name)
+            if count.name == "owner_deactivated" and value is None:
+                continue
+            if type(value) is not int or value < 0:
+                raise ValueError(f"Product count '{count.name}' must be a non-negative integer.")
+
+
+@dataclass(kw_only=True)
+class MarketplaceAdminStats(BaseClass):
+    """Statistics for all products in a marketplace, regardless of individual product permissions.
+
+    Official documentation: https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplaces/get_marketplace_admin_stats.md
+    """
+
+    product_counts: MarketplaceProductCounts
+
+    def __post_init__(self) -> None:
+        """Convert the nested product counts to a typed model.
+
+        Args:
+            self: Marketplace statistics returned by Alation.
+
+        Returns:
+            None. Updates product_counts in place.
+
+        Raises:
+            ValueError: If product_counts is not an object or a count is invalid.
+            TypeError: If a required count is missing.
+        """
+        if isinstance(self.product_counts, dict):
+            self.product_counts = MarketplaceProductCounts.from_api_response(self.product_counts)
+        elif not isinstance(self.product_counts, MarketplaceProductCounts):
+            raise ValueError("'product_counts' must be an object.")
+
+
+@dataclass(kw_only=True)
+class _ApprovalWorkflowRecord(BaseClass):
+    """Identity and timestamps shared by workflows, steps, and approver assignments."""
+
+    id: str
+    ts_created: datetime
+    ts_updated: datetime
+
+    def __post_init__(self) -> None:
+        """Check the record ID and parse the two required timestamps.
+
+        Args:
+            self: Workflow record returned by Alation.
+
+        Returns:
+            None. Preserves the timezone of each timestamp.
+
+        Raises:
+            ValueError: If the ID or either timestamp is invalid.
+        """
+        if not isinstance(self.id, str) or not self.id.strip():
+            raise ValueError("Workflow record 'id' must be a non-empty string.")
+        for field_name in ("ts_created", "ts_updated"):
+            timestamp = _convert_data_product_timestamp(getattr(self, field_name))
+            if not isinstance(timestamp, datetime):
+                raise ValueError(f"Workflow record '{field_name}' must be a timestamp.")
+            setattr(self, field_name, timestamp)
+
+
+@dataclass(kw_only=True)
+class ApprovalWorkflowStepApprover(_ApprovalWorkflowRecord):
+    """A step assignment whose approver_id is a user ID, group ID, or role name."""
+
+    workflow_step_id: str
+    approver_type: Literal["user", "group", "role"]
+    approver_id: str
+
+    def __post_init__(self) -> None:
+        """Validate the approver assignment and parse its timestamps.
+
+        Args:
+            self: Assignment to a workflow step.
+
+        Returns:
+            None. Keeps user and group IDs as strings.
+
+        Raises:
+            ValueError: If the assignment or its timestamps are invalid.
+        """
+        super().__post_init__()
+        if self.approver_type not in ("user", "group", "role"):
+            raise ValueError("'approver_type' must be 'user', 'group', or 'role'.")
+        if not isinstance(self.workflow_step_id, str) or not isinstance(self.approver_id, str):
+            raise ValueError("'workflow_step_id' and 'approver_id' must be strings.")
+
+
+@dataclass(kw_only=True)
+class ApprovalWorkflowStep(_ApprovalWorkflowRecord):
+    """One review stage, including its approval threshold and assigned approvers."""
+
+    workflow_id: str
+    step_order: int
+    step_name: str | None
+    description: str | None
+    required_approvals_count: int
+    approvers: list[ApprovalWorkflowStepApprover]
+
+    def __post_init__(self) -> None:
+        """Validate a review stage and convert its approvers and timestamps.
+
+        Args:
+            self: Step returned within an approval workflow.
+
+        Returns:
+            None. Replaces approver dictionaries with typed assignments.
+
+        Raises:
+            ValueError: If the step or its approvers are malformed.
+            TypeError: If an approver lacks a required field.
+        """
+        super().__post_init__()
+        if not isinstance(self.workflow_id, str):
+            raise ValueError("'workflow_id' must be a string.")
+        if any(value is not None and not isinstance(value, str) for value in (self.step_name, self.description)):
+            raise ValueError("'step_name' and 'description' must be strings or null.")
+        if type(self.step_order) is not int or type(self.required_approvals_count) is not int:
+            raise ValueError("'step_order' and 'required_approvals_count' must be integers.")
+        if not isinstance(self.approvers, list) or any(not isinstance(item, (dict, ApprovalWorkflowStepApprover)) for item in self.approvers):
+            raise ValueError("'approvers' must be a list of objects.")
+        self.approvers = _map_list(self.approvers, ApprovalWorkflowStepApprover)
+
+
+@dataclass(kw_only=True)
+class ApprovalWorkflow(_ApprovalWorkflowRecord):
+    """Configured approval rules for listing, unlisting, or editing a product.
+
+    marketplace_id is the internal UUID and external_marketplace_id is the
+    caller-facing identifier. Both are None for global workflows.
+
+    Official documentation: https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplaces/list_approval_workflows_for_marketplace.md
+    """
+
+    name: str | None
+    description: str | None
+    marketplace_id: str | None
+    external_marketplace_id: str | None
+    action_types: list[Literal["list", "unlist", "edit"]]
+    is_active: bool
+    is_default: bool | None
+    can_be_deleted: bool | None
+    created_by: int | None
+    steps: list[ApprovalWorkflowStep]
+
+    def __post_init__(self) -> None:
+        """Validate the workflow settings and convert steps and timestamps.
+
+        Args:
+            self: Approval workflow returned by Alation.
+
+        Returns:
+            None. Replaces step dictionaries with typed steps in API order.
+
+        Raises:
+            ValueError: If the workflow or a nested record is malformed.
+            TypeError: If a nested record lacks a required field.
+        """
+        super().__post_init__()
+        for field_name in ("name", "description", "marketplace_id", "external_marketplace_id"):
+            value = getattr(self, field_name)
+            if value is not None and not isinstance(value, str):
+                raise ValueError(f"'{field_name}' must be a string or null.")
+        if not isinstance(self.action_types, list) or any(action not in ("list", "unlist", "edit") for action in self.action_types):
+            raise ValueError("'action_types' must be a list of 'list', 'unlist', or 'edit' actions.")
+        if not isinstance(self.is_active, bool):
+            raise ValueError("'is_active' must be a boolean.")
+        if any(flag is not None and not isinstance(flag, bool) for flag in (self.is_default, self.can_be_deleted)):
+            raise ValueError("'is_default' and 'can_be_deleted' must be booleans or null.")
+        if self.created_by is not None and type(self.created_by) is not int:
+            raise ValueError("'created_by' must be an integer or null.")
+        if not isinstance(self.steps, list) or any(not isinstance(item, (dict, ApprovalWorkflowStep)) for item in self.steps):
+            raise ValueError("'steps' must be a list of objects.")
+        self.steps = _map_list(self.steps, ApprovalWorkflowStep)
+
+
+@dataclass(kw_only=True)
+class MarketplaceAggregationRuleCreate(BaseClass):
+    """Aggregation type and optional parameters for a new marketplace field.
+
+    Official documentation: https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplaces/create_marketplace_custom_field.md
+    """
+
+    type: str
+    params: dict[str, Any] | None = None
+
+    def generate_api_payload(self) -> dict[str, Any]:
+        """Validate the rule and omit unset parameters.
+
+        Args:
+            self: Aggregation rule to include in the field definition.
+
+        Returns:
+            The rule type and any supplied parameter object, including an empty one.
+
+        Raises:
+            InvalidPostBody: If the rule type or parameters have the wrong shape.
+
+        Official documentation: https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplaces/create_marketplace_custom_field.md
+        """
+        if not isinstance(self.type, str):
+            message = "Aggregation rule 'type' must be a string."
+            LOGGER.error(message)
+            raise InvalidPostBody(message)
+        if self.params is not None and not isinstance(self.params, dict):
+            message = "Aggregation rule 'params' must be a dictionary or None."
+            LOGGER.error(message)
+            raise InvalidPostBody(message)
+        return {"type": self.type} if self.params is None else {"type": self.type, "params": self.params}
+
+
+@dataclass(kw_only=True)
+class MarketplaceCustomFieldCreate(BaseClass):
+    """Request body for creating a marketplace custom field.
+
+    Attributes:
+        name: Display name of 1 to 255 characters.
+        type: Field type of 1 to 50 characters.
+        related_field_id: Optional Alation custom field ID, kept as a string.
+        aggregation_rule: Optional rule model or dictionary with a type and optional params.
+
+    Official documentation: https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplaces/create_marketplace_custom_field.md
+    """
+
+    name: str
+    type: str
+    related_field_id: str | None = None
+    aggregation_rule: MarketplaceAggregationRuleCreate | dict[str, Any] | None = None
+
+    def generate_api_payload(self) -> dict[str, Any]:
+        """Validate and serialize a marketplace custom field creation request.
+
+        Args:
+            self: Field definition to send to Alation.
+
+        Returns:
+            JSON request body with unset optional fields omitted.
+
+        Raises:
+            InvalidPostBody: If a field or its aggregation rule is invalid.
+
+        Official documentation: https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplaces/create_marketplace_custom_field.md
+        """
+        for field_name, value, maximum_length in (("name", self.name, 255), ("type", self.type, 50)):
+            if not isinstance(value, str) or not 1 <= len(value) <= maximum_length:
+                message = f"'{field_name}' must be a string of 1 to {maximum_length} characters."
+                LOGGER.error(message)
+                raise InvalidPostBody(message)
+
+        payload: dict[str, Any] = {"name": self.name, "type": self.type}
+        if self.related_field_id is not None:
+            if not isinstance(self.related_field_id, str):
+                message = "'related_field_id' must be a string or None."
+                LOGGER.error(message)
+                raise InvalidPostBody(message)
+            payload["related_field_id"] = self.related_field_id
+
+        rule = self.aggregation_rule
+        if isinstance(rule, dict):
+            try:
+                rule = MarketplaceAggregationRuleCreate(**rule)
+            except TypeError as error:
+                message = "'aggregation_rule' must contain 'type' and may also contain 'params'."
+                LOGGER.error(message)
+                raise InvalidPostBody(message) from error
+        if rule is not None:
+            if not isinstance(rule, MarketplaceAggregationRuleCreate):
+                message = "'aggregation_rule' must be a MarketplaceAggregationRuleCreate, a dictionary or None."
+                LOGGER.error(message)
+                raise InvalidPostBody(message)
+            payload["aggregation_rule"] = rule.generate_api_payload()
+        return payload
+
+
+@dataclass(kw_only=True)
+class MarketplaceAggregationRule(BaseClass):
+    """Aggregation type and parameters for a marketplace custom field.
+
+    Official documentation: https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplaces/list_marketplace_custom_fields.md
+    """
+
+    type: str
+    params: dict[str, Any] | None
+
+    def __post_init__(self) -> None:
+        """Validate a rule while preserving all type-specific parameters.
+
+        Args:
+            self: Aggregation rule returned by Alation.
+
+        Returns:
+            None.
+
+        Raises:
+            ValueError: If the rule type or parameters have the wrong shape.
+
+        Official documentation: https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplaces/list_marketplace_custom_fields.md
+        """
+        if not isinstance(self.type, str):
+            raise ValueError("Aggregation rule 'type' must be a string.")
+        if self.params is not None and not isinstance(self.params, dict):
+            raise ValueError("Aggregation rule 'params' must be an object or null.")
+
+
+@dataclass(kw_only=True)
+class MarketplaceCustomField(BaseClass):
+    """A field definition with an optional link to an Alation custom field.
+
+    Official documentation: https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplaces/list_marketplace_custom_fields.md
+    """
+
+    id: str
+    name: str
+    type: str
+    related_field_id: str | None
+    aggregation_rule: MarketplaceAggregationRule | None
+
+    def __post_init__(self) -> None:
+        """Validate the field definition and convert its aggregation rule.
+
+        Args:
+            self: Marketplace custom field returned by Alation.
+
+        Returns:
+            None. Keeps both identifiers as strings when present.
+
+        Raises:
+            ValueError: If a field or aggregation rule has an invalid value.
+            TypeError: If the aggregation rule lacks a required key.
+
+        Official documentation: https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplaces/list_marketplace_custom_fields.md
+        """
+        if not isinstance(self.id, str) or UUID(self.id).version != 4:
+            raise ValueError("Marketplace custom field 'id' must be a UUIDv4 string.")
+        if not isinstance(self.name, str) or not isinstance(self.type, str):
+            raise ValueError("Marketplace custom field 'name' and 'type' must be strings.")
+        if self.related_field_id is not None and not isinstance(self.related_field_id, str):
+            raise ValueError("'related_field_id' must be a string or null.")
+        if isinstance(self.aggregation_rule, dict):
+            self.aggregation_rule = MarketplaceAggregationRule.from_api_response(self.aggregation_rule)
+        elif self.aggregation_rule is not None and not isinstance(self.aggregation_rule, MarketplaceAggregationRule):
+            raise ValueError("'aggregation_rule' must be an object or null.")
+
+
+_DomainOrderBy = Literal["product_count", "mostProducts", "name", "alphabetical", "recentlyAdded", "mostPopular"]
+_ListingStatusFilter = Literal["all", "listed", "warning", "suspended"]
+
+
+@dataclass(kw_only=True)
+class MarketplaceDomainParams(BaseParams):
+    """Filters and page bounds for listing marketplace domains.
+
+    Attributes:
+        order_by: Domain sort order. Alation defaults to product_count.
+        listing_status: Products to count. The default, listed, excludes suspended products.
+        domain_id: Up to 500 catalog domain IDs. Explicit IDs take precedence over the marketplace selection.
+        use_spec_selection: Use the marketplace's manual browseDomains selection in its configured order.
+        limit: Maximum domains per page, from 1 to 500. Alation defaults to 100.
+        offset: Number of domains to skip. Alation defaults to zero.
+
+    Official documentation: https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplaces/list_marketplace_domains.md
+    """
+
+    order_by: _DomainOrderBy | None = None
+    listing_status: _ListingStatusFilter | None = None
+    domain_id: list[int] | None = None
+    use_spec_selection: bool | None = None
+    limit: int | None = None
+    offset: int | None = None
+
+    def generate_params_dict(self) -> dict[str, str | int | list[int]]:
+        """Validate domain filters and serialize the supplied query parameters.
+
+        Args:
+            self: Marketplace domain filters and page bounds.
+
+        Returns:
+            Query parameters with one domain_id value per requested domain.
+
+        Raises:
+            ValueError: If a filter or page bound is invalid.
+
+        Official documentation: https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplaces/list_marketplace_domains.md
+        """
+        message = None
+        if self.order_by is not None and self.order_by not in get_args(_DomainOrderBy):
+            message = f"Unsupported marketplace domain 'order_by' value {self.order_by!r}."
+        elif self.listing_status is not None and self.listing_status not in get_args(_ListingStatusFilter):
+            message = f"Unsupported marketplace domain 'listing_status' value {self.listing_status!r}."
+        elif self.domain_id is not None and (
+            not isinstance(self.domain_id, list) or len(self.domain_id) > 500 or any(type(identifier) is not int for identifier in self.domain_id)
+        ):
+            message = "'domain_id' must be a list of at most 500 integers."
+        elif self.use_spec_selection is not None and not isinstance(self.use_spec_selection, bool):
+            message = "'use_spec_selection' must be a boolean."
+        elif self.limit is not None and (type(self.limit) is not int or not 1 <= self.limit <= 500):
+            message = "'limit' must be an integer between 1 and 500."
+        elif self.offset is not None and (type(self.offset) is not int or self.offset < 0):
+            message = "'offset' must be a non-negative integer."
+        if message:
+            LOGGER.error(message)
+            raise ValueError(message)
+
+        params = {item.name: value for item in fields(self) if (value := getattr(self, item.name)) is not None and value != []}
+        if self.use_spec_selection is not None:
+            params["use_spec_selection"] = str(self.use_spec_selection).lower()
+        return params
+
+
+@dataclass(kw_only=True)
+class DomainProductCount(BaseClass):
+    """One marketplace domain and its distinct, visible product count.
+
+    The row's domain_id belongs to domain_ids, which includes every member of
+    an alias group. Rows for explicitly requested members share the group count.
+    Unknown requested domains have a null name and a zero count.
+
+    Official documentation: https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplaces/list_marketplace_domains.md
+    """
+
+    domain_id: int
+    domain_ids: list[int]
+    name: str | None
+    ancestor_titles: list[str]
+    product_count: int
+
+    def __post_init__(self) -> None:
+        """Validate a domain row without changing its alias group or ancestor order.
+
+        Args:
+            self: Domain and product count returned by Alation.
+
+        Returns:
+            None.
+
+        Raises:
+            ValueError: If an identifier, title, or product count is invalid.
+
+        Official documentation: https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplaces/list_marketplace_domains.md
+        """
+        if type(self.domain_id) is not int:
+            raise ValueError("'domain_id' must be an integer.")
+        if (
+            not isinstance(self.domain_ids, list)
+            or any(type(identifier) is not int for identifier in self.domain_ids)
+            or self.domain_id not in self.domain_ids
+        ):
+            raise ValueError("'domain_ids' must be a list of integers containing 'domain_id'.")
+        if self.name is not None and not isinstance(self.name, str):
+            raise ValueError("'name' must be a string or null.")
+        if not isinstance(self.ancestor_titles, list) or any(not isinstance(title, str) for title in self.ancestor_titles):
+            raise ValueError("'ancestor_titles' must be a list of strings.")
+        if type(self.product_count) is not int or self.product_count < 0:
+            raise ValueError("'product_count' must be a non-negative integer.")
+
+
+@dataclass(kw_only=True)
+class MarketplaceDomainsResponse(BaseClass):
+    """One page of domains with the total number of matches across all pages.
+
+    Official documentation: https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplaces/list_marketplace_domains.md
+    """
+
+    count: int
+    results: list[DomainProductCount]
+    next: str | None = None
+    previous: str | None = None
+
+    def __post_init__(self) -> None:
+        """Validate the page metadata and convert domain rows to SDK models.
+
+        Args:
+            self: Marketplace domains page returned by Alation.
+
+        Returns:
+            None. Replaces result dictionaries with typed domains in API order.
+
+        Raises:
+            ValueError: If the page metadata or a domain row is invalid.
+            TypeError: If a domain lacks a required field.
+
+        Official documentation: https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplaces/list_marketplace_domains.md
+        """
+        if type(self.count) is not int or self.count < 0:
+            raise ValueError("Marketplace domains 'count' must be a non-negative integer.")
+        for link in (self.next, self.previous):
+            if link is not None and (not isinstance(link, str) or not link.strip()):
+                raise ValueError("Marketplace domain page links must be non-empty strings or null.")
+        if not isinstance(self.results, list) or any(not isinstance(item, (dict, DomainProductCount)) for item in self.results):
+            raise ValueError("Marketplace domains 'results' must be a list of objects.")
+        self.results = _map_list(self.results, DomainProductCount)
 
 
 @dataclass(kw_only=True)

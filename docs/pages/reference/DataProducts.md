@@ -9,22 +9,22 @@ parent: SDK Reference
 * TOC
 {:toc}
 
-The Data Products methods use the `/dps/integration/data-products/v1/` API namespace and cover:
+Access the Data Products API through `alation.data_product`. The examples
+assume an authenticated `alation` client and use `import allie_sdk as allie`.
+The SDK uses the `/dps/integration/data-products/v1/` API namespace.
 
 - Data product CRUD
 - Data product source creation
 - JSON Schemas for products, marketplaces, and UI page templates
 - Example YAML definitions for products and marketplaces
-- Data product bookmark listing and removal
-- Bookmarking and listing bookmarked data products
-- Bookmarked data product listing
+- Adding, listing, and removing bookmarks
 - Manual notification creation, notification listing and deletion, and notification settings
 - Active-draft candidates for a data product
 - Feeds linked to a data product
 - Data product version management
 - Data product sync configuration
 - On-demand drift checks for data product versions
-- Marketplace CRUD
+- Marketplace CRUD, product statistics, approval workflows, custom fields, domains, and filter options
 - Publishing
 - Pending reviews for owned products
 - Approval workflow request listing and approval
@@ -36,14 +36,14 @@ The Data Products methods use the `/dps/integration/data-products/v1/` API names
 
 ### Spec Models
 
-Use `DataProductSpec` when creating or updating a data product. The SDK also accepts a raw `dict` or YAML `str`, but the typed model gives you payload validation before the request is sent.
-
-Core product spec models:
+Use `DataProductSpec` when creating or updating a data product. The SDK converts
+dictionaries to the same model and validates both forms before sending JSON.
+It sends YAML strings unchanged for Alation to validate.
 
 | Model | Purpose |
 |------|------|
 | `DataProductSpec` | Wrapper for the top-level `product` block. |
-| `DataProductSpecDefinition` | Main product definition including `productId`, `version`, owners, delivery systems, record sets, and metadata. |
+| `DataProductSpecDefinition` | Main product definition including `productId`, `version`, contact information, delivery systems, record sets, and metadata. |
 | `DataProductDescription` | Localized product text such as `name`, `description`, and `shortDescription`. |
 | `DataProductDeliverySystem` | Delivery system entry keyed inside `deliverySystems`. |
 | `DataProductAccessRequestInstruction` | Manual or external access request instructions for a delivery system. |
@@ -72,7 +72,7 @@ Use `DataMarketplaceSpec` when creating or updating a marketplace.
 
 | Model | Purpose |
 |------|------|
-| `DataProduct` | Data product returned by list, get, create, update, and version endpoints. |
+| `DataProduct` | Product returned by `get_data_products`, `get_data_product`, and `get_data_product_version`. Also returned in `JobDetails.result` after a version status update. |
 | `DataProductSyncConfigResponse` | Current sync and export settings returned in `JobDetails.result` after a sync configuration update. |
 | `DataProductActiveDraftsResponse` | Marketplace scope, resolved version ID, and ordered list of active-draft candidates. |
 | `BookmarkedDataProduct` | A product version with the current user's bookmark details, tenant-wide bookmark count, and optional pending review count. |
@@ -90,9 +90,13 @@ Use `DataMarketplaceSpec` when creating or updating a marketplace.
 | `DataProductSourceInfo` | Catalog object or semantic source linked to a product version. |
 | `DataProductSourceResponse` | Created source with its UUID, product UUID, catalog details, and timestamps. Stored in `JobDetails.result`. |
 | `DataProductWithMarketplaceInfo` | Data product response with `marketplace_context` and an optional marketplace page-visit `count`. |
+| `DataProductMarketplaceContext` | Marketplace badges on a published product or search result. |
 | `MarketplaceFilterOptions` | Ordered enabled filter groups and the deprecated `badges` and `owners` lists. |
 | `MarketplaceFilterGroup` | Domain, owner, badge, product name, or pick-list custom field group. |
+| `BadgeFilterOption` | Badge ID, name, optional icon, and matching product count. |
+| `OwnerFilterOption` | Owner or contact name, matching user and group IDs, and product count. |
 | `ProductNameFilterOption` | Filter ID, display name, and number of listed products sharing the name. |
+| `CustomFieldFilterOption` | Case-sensitive pick-list value and matching product count. |
 | `DataProductSearchResponse` | Marketplace search response containing `results` and `search_id`. |
 | `DataProductSearchResultItem` | Search match containing a `DataProductWithMarketplaceInfo` in `product` and a `suggestion`. |
 | `DataProductReviewsResponse` | Raw API page model for callers parsing a response directly. |
@@ -107,14 +111,21 @@ Use `DataMarketplaceSpec` when creating or updating a marketplace.
 | `DataProductWorkflowAgentSummary` | Agent identity, prompt, tags, owner, and timestamps for agent targets. |
 | `DataProductWorkflowFeedSummary` | Feed identity, page count, creator details, and timestamps for feed targets. |
 | `DataMarketplace` | Marketplace returned by list and get endpoints. |
-| `JobDetails` | Operation status returned by version status updates, marketplace creation and updates, publication, workflow approval, deletion, and permission methods. Version status updates store a `DataProduct` in `result`. Workflow approval stores a `DataProductWorkflowRequest` in `result`. Marketplace creation and updates store the API's success message in `msg`. |
-| `DataProductMarketplaceAssociation` | Marketplace association entry attached to a `DataProduct`. |
+| `MarketplaceAdminStats` | Marketplace statistics with a `product_counts` object. |
+| `MarketplaceProductCounts` | Total products, counts by listing status and privacy mode, and the number with missing or deactivated owners when available. |
+| `ApprovalWorkflow` | Configured actions, marketplace scope, activity and default settings, and review steps. |
+| `ApprovalWorkflowStep` | Review order, step name, required approval count, and assigned approvers. |
+| `ApprovalWorkflowStepApprover` | User, group, or role assigned to a review step. |
+| `MarketplaceCustomField` | Field definition returned by listing and stored in `JobDetails.result` after creation. Includes its UUID, name, type, related Alation field ID, and aggregation rule. |
+| `MarketplaceAggregationRule` | Aggregation type and optional parameters for a marketplace custom field. |
+| `DomainProductCount` | A marketplace domain or alias group, its ancestor titles, and its visible product count. |
+| `MarketplaceDomainsResponse` | One API page of domain counts with `count`, `next`, `previous`, and typed `results`. |
+| `JobDetails` | Operation `status`, optional message in `msg`, and method-specific response in `result`. |
+| `DataProductMarketplaceAssociation` | Marketplace and listing state attached to a product or version summary. |
+| `DataProductMarketplaceAssociationMarketplace` | Marketplace name and external ID for an association. |
+| `DataProductMarketplaceAssociationState` | Association status and creation and update timestamps. |
 | `DataProductVersion` | Updated version returned in `JobDetails.result` by `partial_update_data_product`. Includes display settings and release notes. |
-<<<<<<< HEAD
-| `DataProductVersionSummary` | Version summary returned when `group_by_product=True`. |
-=======
-| `DataProductVersionSummary` | Version summary returned by active-draft resolution or when `group_by_product=True`. |
->>>>>>> main
+| `DataProductVersionSummary` | A version in `DataProduct.versions_details` when `group_by_product=True` or in `DataProductActiveDraftsResponse.candidates`. |
 
 ### Helper Models
 
@@ -129,13 +140,17 @@ Use `DataMarketplaceSpec` when creating or updating a marketplace.
 | `DataProductRelatedFeedsParams` | Optional page bounds for `get_related_feeds`. |
 | `DataProductReviewsParams` | Optional product pagination, per-product item limit, and contract alert filter for `get_data_product_reviews`. |
 | `DataMarketplaceParams` | Optional query parameters for `get_data_marketplaces` and `get_data_marketplace`. |
+| `MarketplaceCustomFieldCreate` | Request body for `create_marketplace_custom_field`. |
+| `MarketplaceAggregationRuleCreate` | Aggregation type and optional parameters for a new field. |
+| `MarketplaceDomainParams` | Domain selection, listing status, sort order, and page bounds for `get_marketplace_domains`. |
 | `PublishedDataProductParams` | Pagination, badge, owner, pick-list custom field, and visit count options for `get_published_data_products`. |
 | `DataProductPublishParams` | Optional `version` query parameter for publish/update-published calls. |
+| `PublishInfo` | Standalone helper for serializing a product ID and optional version ID. The publication methods take `product_id` directly. |
 | `DataProductWorkflowRequestParams` | Optional product, marketplace, target, status, creator, and pagination filters for `get_workflow_requests`. |
 | `DataProductWorkflowActionRequest` | Optional approval body with a nullable `comment` string. |
 | `DataProductSyncConfigUpdate` | Request body for updating automatic sync and export settings. |
 | `DataProductVersionStatusUpdate` | Request body for `update_data_product_version_status`. |
-| `DataProductVersionPartialUpdate` | Optional fields to send to `partial_update_data_product`. |
+| `DataProductVersionPartialUpdate` | Settings for `partial_update_data_product`. Supply at least one field. |
 | `DataProductVersionStatus` | Numeric lifecycle status enum used by `DataProductVersionPartialUpdate`. |
 | `DataProductCheck` | Request body for `check_data_product_against_standards`. |
 | `DataProductCheckStandard` | Standard entry used inside `DataProductCheck`. |
@@ -205,20 +220,27 @@ print(example_yaml)
 ### Data Products
 
 ```python
-get_data_products(query_params: DataProductParams = None) -> list[DataProduct]
-create_data_product(data_product_spec: DataProductSpec | dict | str) -> DataProduct
-update_data_product(data_product_spec: DataProductSpec | dict | str) -> DataProduct
+get_data_products(query_params: DataProductParams | None = None) -> list[DataProduct]
+create_data_product(data_product_spec: DataProductSpec | dict[str, Any] | str) -> JobDetails | None
+update_data_product(data_product_spec: DataProductSpec | dict[str, Any] | str) -> JobDetails | None
 partial_update_data_product(product_id: str, update: DataProductVersionPartialUpdate) -> JobDetails
-<<<<<<< HEAD
 get_data_product(data_product_id: str) -> DataProduct
-=======
-get_data_product(
-    data_product_id: str,
-    output_format: Literal["dataproduct", "yaml", "json"] = "dataproduct",
-) -> DataProduct | str | dict[str, Any]
->>>>>>> main
 delete_data_product(product_id: str) -> JobDetails
 ```
+
+#### Create or replace a product
+
+Pass the complete specification to `create_data_product` or `update_data_product`.
+For an update, keep the product ID and increase the version in the specification.
+Both methods return `None` for an empty response. Otherwise, creation stores
+the API response in `JobDetails.result`, while an update stores the API's
+`message` in `JobDetails.msg` and leaves `result` as `None`.
+
+#### List and retrieve products
+
+`get_data_products` returns a list of products. Pass
+`DataProductParams(group_by_product=True)` to request version summaries
+in each product's `versions_details` list.
 
 `get_data_product` returns a `DataProduct` with three specification fields.
 The same fields are available on other product responses, including bookmarked
@@ -226,7 +248,7 @@ and published products.
 
 | Field | Value |
 |-------|-------|
-| `spec` | A typed `DataProductSpec` built from the API's JSON specification when populated, or parsed from its YAML. If both are empty or absent, this field is `None`. |
+| `spec` | A typed `DataProductSpec`. The SDK uses a supplied `spec` or `spec_json` mapping and falls back to parsing `spec_yaml`. If no specification is available, this field is `None`. |
 | `spec_yaml` | The YAML value supplied by Alation, including its original comments, whitespace, and formatting. |
 | `spec_json` | The original JSON dictionary supplied by Alation, including custom `x-` properties and other extension fields. |
 
@@ -242,25 +264,20 @@ print(data_product.spec_json)
 
 #### Partially update the latest version
 
-<<<<<<< HEAD
-Pass the external product ID and the settings you want to send. The SDK omits
-unspecified fields and preserves `False`, empty strings, and explicit `None`
-values. `None` is sent as JSON `null`.
-=======
-Pass the external product ID and at least one field to update. The SDK omits
-unspecified fields and preserves `False`, empty strings, and explicit `None`
-values. `None` is sent as JSON `null`. An empty update raises `InvalidPostBody`
-before sending a request.
->>>>>>> main
+Pass the external product ID and at least one field to update. Calling
+`partial_update_data_product` with an empty `DataProductVersionPartialUpdate()`
+raises `InvalidPostBody` before the SDK sends a request. The SDK omits unspecified
+fields, preserves `False` and empty release notes, and sends explicit `None`
+values as JSON `null`.
 
 | Fields | Scope |
 |------|------|
 | `status`, `release_notes`, `related_assets_enabled` | The latest version, which can differ from the version listed in a marketplace. |
 | `chat_enabled`, `delivery_systems_enabled` | Every version, including the listed version. `delivery_systems_enabled` controls the visibility of the Get Data button. |
 
-Pass a `DataProductVersionStatus` member when setting `status`. For example,
-`DataProductVersionStatus.READY` sends `1` and `DataProductVersionStatus.DRAFT`
-sends `0`. The API returns the updated `DataProductVersion` in `JobDetails.result`.
+For `status`, pass a `DataProductVersionStatus` member or its integer value.
+The supported values are `DRAFT` (0), `READY` (1), `ARCHIVED` (2), and
+`CANCELLED` (3). The SDK returns the updated `DataProductVersion` in `JobDetails.result`.
 
 ```python
 from allie_sdk import DataProductVersionPartialUpdate
@@ -323,7 +340,7 @@ update_data_product_sync_config(
 ) -> JobDetails
 ```
 
-Pass the product's external ID to update its settings using
+The product needs a semantic model source. Pass its external ID to update its settings using
 `PATCH /dps/integration/data-products/v1/data-product/{external_product_id}/sync-config`.
 [Official Alation endpoint documentation](https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/data-products/update_sync_config.md)
 
@@ -351,6 +368,8 @@ print(job.result)
 
 ### Bookmarked Data Products
 
+#### Add a Bookmark
+
 ```python
 bookmark_data_product(product_id: str) -> JobDetails
 ```
@@ -368,6 +387,8 @@ raises `ValueError`, and a failed HTTP request raises `requests.HTTPError`.
 job = alation.data_product.bookmark_data_product(product_id="finance:last_quarter_sales")
 print(job.result["message"])
 ```
+
+#### List Bookmarks
 
 ```python
 get_bookmarked_data_products(
@@ -407,6 +428,25 @@ bookmarks = alation.data_product.get_bookmarked_data_products(
 )
 for product in bookmarks:
     print(product.product_id, product.version_id, product.bookmarked_at, product.bookmark_count)
+```
+
+#### Remove a Bookmark
+
+```python
+unbookmark_data_product(product_id: str) -> JobDetails
+```
+
+Pass the external product ID to remove the authenticated user's bookmark. The
+SDK sends `DELETE /dps/integration/data-products/v1/data-product/{external_product_id}/bookmark/`.
+The operation is idempotent and also succeeds when the bookmark is already absent.
+The API confirmation is available in `JobDetails.msg` and in the response
+dictionary at `JobDetails.result["message"]`. An unknown product raises a
+`requests.HTTPError` with status 404.
+[Official Alation endpoint documentation](https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/data-products/unbookmark_data_product.md)
+
+```python
+job = alation.data_product.unbookmark_data_product(product_id="finance:last_quarter_sales")
+print(job.msg)
 ```
 
 ### Data Product Notifications
@@ -575,25 +615,6 @@ job = alation.data_product.update_data_product_notification_settings(
 print(job.status, job.result)
 ```
 
-#### Remove a Bookmark
-
-```python
-unbookmark_data_product(product_id: str) -> JobDetails
-```
-
-Pass the external product ID to remove the authenticated user's bookmark. The
-SDK sends `DELETE /dps/integration/data-products/v1/data-product/{external_product_id}/bookmark/`.
-The operation is idempotent and also succeeds when the bookmark is already absent.
-The API confirmation is available in `JobDetails.msg` and in the response
-dictionary at `JobDetails.result["message"]`. An unknown product raises a
-`requests.HTTPError` with status 404.
-[Official Alation endpoint documentation](https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/data-products/unbookmark_data_product.md)
-
-```python
-job = alation.data_product.unbookmark_data_product(product_id="finance:last_quarter_sales")
-print(job.msg)
-```
-
 ### Feeds Linked to a Data Product
 
 ```python
@@ -747,9 +768,10 @@ print(version.spec_yaml)
 print(version.spec_json)
 ```
 
-`update_data_product_version_status` returns `JobDetails` with the updated
-`DataProduct` in `result`. The job's `status` describes the operation; the
-product's `status` is `draft` or `ready`.
+`update_data_product_version_status` accepts `"draft"` or `"ready"` in
+`DataProductVersionStatusUpdate.status`. It returns `JobDetails` with the updated
+`DataProduct` in `result`. Read `status` for the operation outcome and
+`result.status` for the product status returned by Alation.
 
 ```python
 update_result = alation.data_product.update_data_product_version_status(
@@ -786,12 +808,12 @@ archived or cancelled versions.
 ### Marketplaces
 
 ```python
-get_data_marketplaces(query_params: DataMarketplaceParams = None) -> list[DataMarketplace]
-create_data_marketplace(marketplace_spec: DataMarketplaceSpec | dict | str) -> JobDetails | None
-update_data_marketplace(marketplace_spec: DataMarketplaceSpec | dict | str) -> JobDetails
+get_data_marketplaces(query_params: DataMarketplaceParams | None = None) -> list[DataMarketplace]
+create_data_marketplace(marketplace_spec: DataMarketplaceSpec | dict[str, Any] | str) -> JobDetails | None
+update_data_marketplace(marketplace_spec: DataMarketplaceSpec | dict[str, Any] | str) -> JobDetails
 get_data_marketplace(
     marketplace_id: str,
-    query_params: DataMarketplaceParams = None,
+    query_params: DataMarketplaceParams | None = None,
 ) -> DataMarketplace
 delete_data_marketplace(marketplace_id: str) -> JobDetails
 ```
@@ -833,9 +855,200 @@ print(update_result.status)  # successful
 print(update_result.msg)
 ```
 
+### Marketplace Product Statistics
+
+```python
+get_marketplace_admin_stats(marketplace_id: str) -> MarketplaceAdminStats
+```
+
+Pass the external marketplace ID to retrieve counts for the entire marketplace,
+including products the caller cannot view individually. The caller must be a
+marketplace admin, marketplace maintainer, or server admin. The SDK sends one
+request to `GET /dps/integration/data-products/v1/marketplace/{marketplace_id}/admin/stats/`.
+
+```python
+statistics = alation.data_product.get_marketplace_admin_stats(marketplace_id="finance:public")
+counts = statistics.product_counts
+print(f"{counts.total} products, including {counts.suspended} suspended")
+if counts.owner_deactivated is not None:
+    print(f"{counts.owner_deactivated} listings have a missing or deactivated owner")
+```
+
+| Fields on `product_counts` | What they count |
+|---|---|
+| `total` | All products in the marketplace. |
+| `listed`, `warning`, `suspended` | Products in each listing status. |
+| `public`, `unrestricted`, `restricted` | Products in each privacy mode. |
+| `owner_deactivated` | Products in `listed` or `warning` status whose owner is missing or deactivated. |
+
+Only server admins can see owner account status. If the caller lacks access or
+Alation cannot look up the owners, `owner_deactivated` is `None`. A value of
+`0` means the lookup succeeded and no listings were affected.
+
+See Alation's [Get marketplace product statistics](https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplaces/get_marketplace_admin_stats.md) reference.
+
+### Marketplace Approval Workflows
+
+```python
+get_marketplace_approval_workflows(marketplace_id: str) -> list[ApprovalWorkflow]
+```
+
+Pass the external marketplace ID to see which actions require approval and who
+can approve each step. To track individual approval requests, use
+[`get_workflow_requests`](#approval-workflow-requests).
+
+```python
+workflows = alation.data_product.get_marketplace_approval_workflows(marketplace_id="finance:public")
+for workflow in workflows:
+    if workflow.is_active and "list" in workflow.action_types:
+        print(workflow.name or workflow.id)
+        for step in workflow.steps:
+            print(step.step_order, step.step_name or step.id, step.required_approvals_count)
+            for approver in step.approvers:
+                print(approver.approver_type, approver.approver_id)
+```
+
+The SDK sends one `GET /dps/integration/data-products/v1/marketplace/{marketplace_id}/workflows`
+request without pagination. It preserves the order Alation returns and yields
+`[]` when no workflows are configured.
+
+- `action_types` can include `list`, `unlist`, and `edit`.
+- On a workflow, `marketplace_id` is the internal UUID and `external_marketplace_id`
+  is the external ID. Both are `None` for global workflows.
+- `approver_id` is a string containing a user ID, group ID, or role name,
+  depending on `approver_type` (`user`, `group`, or `role`).
+- Workflows, steps, and approvers expose `ts_created` and `ts_updated` as
+  `datetime` objects with the original timezone offsets.
+
+See Alation's [List approval workflows for a marketplace](https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplaces/list_approval_workflows_for_marketplace.md) reference.
+
+### Marketplace Custom Fields
+
+#### Create a Marketplace Custom Field
+
+```python
+create_marketplace_custom_field(
+    marketplace_id: str,
+    custom_field: MarketplaceCustomFieldCreate,
+) -> JobDetails
+```
+
+Pass the external marketplace ID and a field definition. The required
+`name` must be 1–255 characters long and `type` must be 1–50 characters long.
+
+```python
+job = alation.data_product.create_marketplace_custom_field(
+    marketplace_id="finance:public",
+    custom_field=allie.MarketplaceCustomFieldCreate(
+        name="Business purpose",
+        type="text",
+    ),
+)
+print(job.result.id, job.result.name)
+```
+
+To link an existing Alation field, supply its ID as a string in
+`related_field_id`. To configure aggregation, pass a
+`MarketplaceAggregationRuleCreate` or a dictionary with a string `type`
+and optional `params` dictionary. For example, a field definition can use
+`aggregation_rule=allie.MarketplaceAggregationRuleCreate(type="union")`.
+The SDK omits optional values set to `None` and preserves an empty `params` dictionary.
+
+On HTTP 201, `job.result` contains the new `MarketplaceCustomField`, including
+its assigned UUID and any `MarketplaceAggregationRule` returned by Alation.
+Passing the wrong request model raises `UnsupportedPostBody`. An invalid
+marketplace ID or field definition raises `InvalidPostBody` before the POST.
+Malformed responses raise `ValueError`, and HTTP failures raise `requests.HTTPError`.
+
+See Alation's [Create a custom field for a marketplace](https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplaces/create_marketplace_custom_field.md) reference
+for `POST /dps/integration/data-products/v1/marketplace/{external_marketplace_id}/custom-fields/`.
+
+#### List Marketplace Custom Fields
+
+```python
+get_marketplace_custom_fields(marketplace_id: str) -> list[MarketplaceCustomField]
+```
+
+Pass the external marketplace ID to list all custom field definitions in
+API order. The SDK makes one request without pagination and returns `[]`
+if the marketplace has no custom fields.
+
+```python
+fields = alation.data_product.get_marketplace_custom_fields(marketplace_id="finance:public")
+for field in fields:
+    print(field.name, field.type, field.id)
+    if field.related_field_id is not None:
+        print("Related Alation field", field.related_field_id)
+    if field.aggregation_rule is not None:
+        print(field.aggregation_rule.type, field.aggregation_rule.params)
+```
+
+The marketplace field's `id` is a UUID string. The linked Alation field's
+`related_field_id` is a separate string, or `None` if there is no link.
+`aggregation_rule` is `None` when no rule is configured. A rule's `params`
+can be a dictionary or `None`. For pick-list values and matching product
+counts, use [marketplace filters](#marketplace-filters).
+
+An invalid marketplace ID raises `InvalidPostBody` before the request.
+Malformed responses raise `ValueError`, and HTTP failures raise `requests.HTTPError`.
+
+See Alation's [List custom fields for a marketplace](https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplaces/list_marketplace_custom_fields.md) reference
+for `GET /dps/integration/data-products/v1/marketplace/{external_marketplace_id}/custom-fields/`.
+
+### Marketplace Domains
+
+```python
+get_marketplace_domains(
+    marketplace_id: str,
+    query_params: MarketplaceDomainParams | None = None,
+) -> list[DomainProductCount]
+```
+
+Pass the external marketplace ID to list domains containing products you can
+see in that marketplace. Each `product_count` counts distinct products.
+By default, suspended products are excluded and only populated domains appear.
+The method returns `[]` if no domains match.
+
+```python
+from allie_sdk import MarketplaceDomainParams
+
+domains = alation.data_product.get_marketplace_domains(
+    marketplace_id="finance:public",
+    query_params=MarketplaceDomainParams(order_by="alphabetical"),
+)
+for domain in domains:
+    title = domain.name or f"Domain {domain.domain_id}"
+    print(" / ".join([*domain.ancestor_titles, title]), domain.product_count)
+```
+
+| Query parameter | What it controls |
+|---|---|
+| `order_by` | Most products first with `product_count` (default) or `mostProducts`, A–Z with `name` or `alphabetical`, recent additions with `recentlyAdded`, or marketplace activity with `mostPopular`. |
+| `listing_status` | `listed` (default), `warning`, `suspended`, or `all`. Counts always respect product visibility. |
+| `domain_id` | Up to 500 catalog IDs, such as `[12, 34]`. The SDK repeats the query parameter for each ID. Explicit IDs take precedence over `use_spec_selection`. |
+| `use_spec_selection` | Set to `True` to use a manual `browseDomains.domainIds` selection in the order configured by the marketplace admin. In this case Alation ignores `order_by`. Defaults to `False`. |
+| `limit` | Domains per page, from 1 to 500. The API defaults to 100. |
+| `offset` | Number of domains to skip, starting at zero. |
+
+The SDK combines pages in API order, following page links or advancing by
+offset until it reaches the total `count`. Set either `limit` or `offset`
+to request one page, even when `offset=0`.
+
+Explicit and manually selected IDs can return zero products. An unknown ID
+has `name=None`. For an alias, `domain_ids` lists all catalog IDs in the
+group and `ancestor_titles` is empty. Two requested IDs in the same group
+each retain their own `domain_id` and share the group's `product_count`.
+Adding those counts together would count the same products twice.
+
+See Alation's [List a marketplace's domains](https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplaces/list_marketplace_domains.md) reference
+for `GET /dps/integration/data-products/v1/marketplace/{external_marketplace_id}/domains/`.
+
 ### Marketplace Filters
 
-`get_marketplace_filter_options(marketplace_id)` returns `MarketplaceFilterOptions`.
+```python
+get_marketplace_filter_options(marketplace_id: str) -> MarketplaceFilterOptions
+```
+
 Use `groups` to display the filters in the order configured by the marketplace
 admin. With all filters enabled, Alation returns domains, owners, badges,
 product names, then one group per pick-list custom field in alphabetical order.
@@ -847,12 +1060,14 @@ of that configuration. [Alation filter options API](https://documentation.alatio
 The SDK represents each group as a `MarketplaceFilterGroup`. Check `group.type`
 to decide how to read its options.
 
-- `"domain"` (`DomainFilterGroup`) marks where to display the domain filter.
-  `group.options` is `None`. Fetch domain choices and counts from
-  `GET /dps/integration/data-products/v1/marketplace/{marketplace_id}/domains/`.
-- `"productName"` (`ProductNameFilterGroup`) supplies a list of
+- `"domain"` marks where to display the domain filter.
+  `group.options` is `None`. Fetch domain choices and counts with
+  [`get_marketplace_domains(marketplace_id)`](#marketplace-domains).
+- `"badge"` and `"owner"` supply lists of `BadgeFilterOption` and `OwnerFilterOption` objects, respectively.
+- `"productName"` supplies a list of
   `ProductNameFilterOption` objects. Each option's `product_count` can exceed
   one when multiple products share a name.
+- `"customField"` supplies a list of `CustomFieldFilterOption` objects and a `fieldId` on the group.
 
 Pass each badge or owner option's `id` to `PublishedDataProductParams.badge`
 or `.owner`. For a custom field, join the group's `fieldId` and the selected
@@ -893,23 +1108,23 @@ get_published_data_product(
 publish_data_product(
     marketplace_id: str,
     product_id: str,
-    query_params: DataProductPublishParams = None,
+    query_params: DataProductPublishParams | None = None,
 ) -> JobDetails
 update_published_data_product(
     marketplace_id: str,
     product_id: str,
-    query_params: DataProductPublishParams = None,
+    query_params: DataProductPublishParams | None = None,
 ) -> JobDetails
 unpublish_data_product(marketplace_id: str, product_id: str) -> JobDetails
-bulk_publish_data_products(
-    marketplace_id: str,
-    bulk_publish_info: BulkPublishInfo,
-) -> list[DataProduct]
 ```
+
+To publish or update a listing, pass the marketplace and product IDs.
+Use `DataProductPublishParams(version="2.0.0")` to select a version or omit
+`query_params` to let Alation choose.
 
 `publish_data_product`, `update_published_data_product`, and `unpublish_data_product`
 return `JobDetails`. Each job's `result` is a `DataProductPublicationResponse`
-containing the API's `message` and `workflow_request_id`:
+containing the API's `message` and `workflow_request_id`.
 
 ```python
 publication_job = alation.data_product.update_published_data_product(
@@ -952,7 +1167,7 @@ An empty array returns `[]`.
 Without an explicit `limit` or `offset`, the SDK fetches all pages, preserving
 filters and requesting at most 100 rows per page until a short or empty page.
 Setting either pagination bound, including `offset=0`, fetches just one page.
-This endpoint sends `offset` directly; it does not map that field to `skip`.
+This endpoint sends `offset` directly.
 
 ```python
 # Fetch all pending requests for this product and marketplace.
@@ -997,13 +1212,13 @@ including failures on later pages.
 
 ```python
 approve_workflow_request(
-    instance_id: str,
+    workflow_request_id: str,
     action_request: DataProductWorkflowActionRequest | None = None,
 ) -> JobDetails
 ```
 
 Approves a request using
-`POST /dps/integration/data-products/v1/workflow-requests/{instance_id}/approve`
+`POST /dps/integration/data-products/v1/workflow-requests/{workflow_request_id}/approve`
 (no trailing slash). See the
 [official approval endpoint documentation](https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/approval-workflows/approve_workflow_request.md).
 Use the workflow instance UUID returned by a publication method in
@@ -1012,11 +1227,11 @@ The authenticated user must have approval permission.
 
 Omit `action_request` to send no request body. Pass
 `DataProductWorkflowActionRequest(comment="...")` to attach a comment.
-An unset or `None` comment serializes to `{}`; an empty string is sent unchanged.
+An unset or `None` comment serializes to `{}`. The SDK sends an empty string unchanged.
 
 ```python
 approval_job = alation.data_product.approve_workflow_request(
-    instance_id="4459bebd-7f92-443d-b216-289148606301",
+    workflow_request_id="4459bebd-7f92-443d-b216-289148606301",
     action_request=allie.DataProductWorkflowActionRequest(
         comment="Reviewed the specification and marketplace standards.",
     ),
@@ -1025,17 +1240,14 @@ print(approval_job.status)  # successful
 workflow = approval_job.result  # DataProductWorkflowRequest
 print(workflow.status)  # approved or pending_approval
 print(workflow.current_approval_count, workflow.required_approval_count)
-
-# Alternatively, approve without attaching a comment:
-# approval_job = alation.data_product.approve_workflow_request(instance_id=workflow_id)
 ```
 
 The job's `successful` status means the approval call succeeded. The workflow can
 remain `pending_approval` until all required approvals and steps are complete.
 `result` uses the same nested models and timestamp conversion as workflow listing.
-For agent targets, the approval response has `agent=None`; the API requires
-`GET /workflow-requests/{instance_id}` to retrieve agent details. Feed targets
-include a typed `DataProductWorkflowFeedSummary` in `feed`.
+For agent targets, the approval response has `agent=None`. Use
+`get_workflow_requests` to inspect the agent summary when available. Feed
+targets include a typed `DataProductWorkflowFeedSummary` in `feed`.
 
 Invalid UUID strings or non-string comments raise `InvalidPostBody` before HTTP.
 An unsupported action body raises `UnsupportedPostBody`. Empty or non-object
@@ -1051,7 +1263,7 @@ search_data_products_in_marketplace(
     marketplace_id: str,
     search_query: DataProductSearchQuery,
 ) -> DataProductSearchResponse
-get_permissions(query_params: DataProductPermissionParams = None) -> list[DataProductPermission]
+get_permissions(query_params: DataProductPermissionParams | None = None) -> list[DataProductPermission]
 create_permission(permission: DataProductPermission) -> JobDetails
 update_permission(permission: DataProductPermission) -> JobDetails
 delete_permission(permission: DataProductPermission) -> JobDetails
@@ -1081,15 +1293,24 @@ for match in search_response.results:
     print(match.product.product_id, match.suggestion)
 ```
 
+`get_permissions` lists role assignments. When filtering by subject, pass
+`subject_type` and `subject_id` together. The same rule applies to `object_type`
+and `object_id`. Use `get_user_permissions` for the authenticated user's
+effective permissions. Creating, updating, or deleting an assignment requires
+a `DataProductPermission` with both pairs and a `role`.
+
 ## Notes
 
 - The create and update endpoints for products and marketplaces accept either JSON or YAML. Pass a typed model or `dict` for JSON, or pass a raw YAML string when you want the request body sent as `application/x-yaml`.
-- Product, marketplace, and workflow request list methods auto-paginate only when you do not set `limit` or `offset`.
-- General product and marketplace query models map `offset` to the query-string key `skip`. Bookmarks and workflow requests use `offset`.
+- Methods that accept `limit` and `offset` fetch all pages by default. Setting either bound, including `offset=0`, requests one page.
+- `DataProductParams` and `DataMarketplaceParams` send `offset` as `skip`. The other paginated Data Products query models send `offset` directly.
 
 ## Examples
 
-See `/examples/example_data_product.py`.
+To run `examples/example_data_product.py`, copy `examples/config.sample.ini`
+to `examples/config.ini` if needed and configure authentication in `[api]`.
+Enable the desired switches in `[data_product_examples]` and set inputs in
+`[data_product]`. The script runs enabled operations in order, with cleanup last.
 
 Enable `FETCH_SPEC` in `[data_product_examples]` of `examples/config.ini` and set
 `SPEC_ITEM_TYPE` in `[data_product]` to choose the schema to fetch.
@@ -1100,21 +1321,30 @@ Enable `DOWNLOAD_SPEC` in the same section to save the selected schema to
 Enable `FETCH_EXAMPLE` in `[data_product_examples]` of `examples/config.ini` and set
 `EXAMPLE_ITEM_TYPE` in `[data_product]` to print a product or marketplace example.
 
+Enable `FETCH_A_SINGLE_DATA_PRODUCT` to retrieve `DATA_PRODUCT_ID` and log its
+typed product ID, YAML, and JSON when available. Use `LIST_DATA_PRODUCTS`
+with `GROUP_BY_PRODUCT=True` to request version summaries.
+
+Enable `PARTIAL_UPDATE_DATA_PRODUCT` to apply the fields in
+`DATA_PRODUCT_PARTIAL_UPDATE_JSON` to `DATA_PRODUCT_ID`. For example,
+`{"chat_enabled": true}` enables chat across versions. To submit a complete
+replacement instead, enable `UPDATE_DATA_PRODUCT` and set `UPDATED_CONTACT_EMAIL`
+and a higher `UPDATED_DATA_PRODUCT_VERSION`.
+
 Enable `CREATE_DATA_PRODUCT_SOURCE` in `[data_product_examples]` and set
 `DATA_PRODUCT_ID` and the `DATA_PRODUCT_SOURCE` JSON object in `[data_product]`.
 To create a product in the same run, also enable `CREATE_DATA_PRODUCT`.
+
 Enable `UPDATE_DATA_PRODUCT_SYNC_CONFIG` in `[data_product_examples]` of
 `examples/config.ini`. Set `DATA_PRODUCT_ID`, `AUTO_SYNC_ON_MDE`, and
 `AUTO_EXPORT_ON_PUBLISH` in `[data_product]` to choose the product and settings.
-Enable `BOOKMARK_DATA_PRODUCT` in `[data_product_examples]` of
-`examples/config.ini` and set `DATA_PRODUCT_ID` in `[data_product]` to bookmark
-a product. Enable `LIST_BOOKMARKED_DATA_PRODUCTS` in the same run to see the
-current user's bookmarks after the POST.
 
-Enable `LIST_BOOKMARKED_DATA_PRODUCTS` in `[data_product_examples]` of
-`examples/config.ini` to list the authenticated user's bookmarked products.
-Use `BOOKMARKS_MARKETPLACE_ID` and `BOOKMARKS_SHOW_PENDING_REVIEWS` in
-`[data_product]` to request marketplace context and pending review counts.
+Enable `BOOKMARK_DATA_PRODUCT` to bookmark `DATA_PRODUCT_ID` and
+`LIST_BOOKMARKED_DATA_PRODUCTS` to list the user's bookmarks. Set
+`BOOKMARKS_SHOW_PENDING_REVIEWS=True` to request pending review counts.
+The example omits marketplace context. To request it in your own code, pass
+`marketplace_id` to `BookmarkedDataProductParams`. Enable `UNBOOKMARK_DATA_PRODUCT`
+to remove the bookmark during cleanup.
 
 Enable `LIST_DATA_PRODUCT_NOTIFICATIONS` in `[data_product_examples]` of
 `examples/config.ini` to list notifications for `DATA_PRODUCT_ID`. Use the
@@ -1143,16 +1373,16 @@ the settings for `DATA_PRODUCT_ID`. Set the desired `NOTIFICATION_SETTINGS_*`
 values in `[data_product]` and leave unused fields blank. The sample disables version
 emails. When both switches are enabled, the example fetches the current settings
 before applying the update.
-Enable `UNBOOKMARK_DATA_PRODUCT` in `[data_product_examples]` to remove the
-authenticated user's bookmark for the product specified by `DATA_PRODUCT_ID`
-in `[data_product]`.
+
 Enable `LIST_DATA_PRODUCT_ACTIVE_DRAFTS` in `[data_product_examples]` of
 `examples/config.ini` and set `DATA_PRODUCT_ID` in `[data_product]`. The example
 uses `MARKETPLACE_ID` from the same section. A blank value lets Alation select
 the marketplace when the tenant has exactly one.
+
 Enable `LIST_RELATED_FEEDS` in `[data_product_examples]` of `examples/config.ini`
 and set `DATA_PRODUCT_ID` in `[data_product]` to list that product's linked feeds.
-Set `RELATED_FEEDS_LIMIT` or `RELATED_FEEDS_OFFSET` to request a single page.
+The sample fetches all pages. To request one page, add `RELATED_FEEDS_LIMIT`
+or `RELATED_FEEDS_OFFSET` to `[data_product]` with an integer value.
 
 Enable `LIST_DATA_PRODUCT_REVIEWS` in `[data_product_examples]` of
 `examples/config.ini` to list pending reviews for the authenticated user's
@@ -1170,13 +1400,63 @@ To reproduce the HTTP 422 error, run
 `IMMUTABLE_DATA_PRODUCT_VERSION` in `[data_product]` to the external IDs of an
 existing product and its archived or cancelled version.
 
-Enable `LIST_WORKFLOW_REQUESTS` in `[data_product_examples]` of `examples/config.ini`
-and configure the `WORKFLOW_*` filters in `[data_product]`. Defaults and available
-switches are listed in `examples/config.sample.ini`.
+Enable `LIST_WORKFLOW_REQUESTS` to list requests for `DATA_PRODUCT_ID` and
+`MARKETPLACE_ID`. The example uses `WORKFLOW_STATUS`, `WORKFLOW_CREATED_BY_ME`,
+`LIST_LIMIT`, and `WORKFLOW_OFFSET` to select one page.
 
-Enable `APPROVE_WORKFLOW_REQUEST` and set `WORKFLOW_REQUEST_ID` in `[data_product]`
-to run the approval example. Set `WORKFLOW_APPROVAL_COMMENT` to attach a comment,
-or leave it blank to send no body.
+With `APPROVE_WORKFLOW_REQUEST` enabled, the example first uses the request ID
+returned by publication in the same run, then falls back to `WORKFLOW_REQUEST_ID`.
+If neither ID is available and publication is disabled, the example requires
+exactly one pending request from the listing. Set `WORKFLOW_APPROVAL_COMMENT`
+to attach a comment or leave it blank to send no body.
+
+Enable `FETCH_MARKETPLACE_ADMIN_STATS` in `[data_product_examples]` of
+`examples/config.ini` and set `MARKETPLACE_ID` in `[data_product]` to log product
+counts. To see how the SDK handles a blank identifier, enable
+`FETCH_MARKETPLACE_ADMIN_STATS_INVALID_ID` in `[data_product_examples]` of
+`example_errors/config.ini` and run
+`example_errors/data_product/get_marketplace_admin_stats_invalid_id.py`.
+
+To list workflow definitions, set `MARKETPLACE_ID` in `[data_product]` and enable
+`LIST_MARKETPLACE_APPROVAL_WORKFLOWS` in `[data_product_examples]` of `examples/config.ini`.
+To try a blank ID, enable `LIST_MARKETPLACE_APPROVAL_WORKFLOWS_INVALID_ID` in
+`[data_product_examples]` of `example_errors/config.ini` and run
+`example_errors/data_product/get_marketplace_approval_workflows_invalid_id.py`.
+This example raises `InvalidPostBody` locally before authentication.
+
+To create a custom field, set `MARKETPLACE_ID` and the `MARKETPLACE_CUSTOM_FIELD`
+JSON object in `[data_product]` of `examples/config.ini`. Enable
+`CREATE_MARKETPLACE_CUSTOM_FIELD` in `[data_product_examples]` and run
+`examples/example_data_product.py`. Each run with creation enabled sends a new POST.
+Enable `LIST_MARKETPLACE_CUSTOM_FIELDS` to list the definitions and aggregation
+rules after creation or independently.
+
+To try a name longer than 255 characters, enable
+`CREATE_MARKETPLACE_CUSTOM_FIELD_INVALID_NAME` in `[data_product_examples]` of
+`example_errors/config.ini` and run
+`example_errors/data_product/create_marketplace_custom_field_invalid_name.py`.
+The example raises `InvalidPostBody` locally.
+
+To try a blank marketplace ID, enable `LIST_MARKETPLACE_CUSTOM_FIELDS_INVALID_ID`
+in `[data_product_examples]` of `example_errors/config.ini` and run
+`example_errors/data_product/get_marketplace_custom_fields_invalid_id.py`.
+
+To list domains, enable `LIST_MARKETPLACE_DOMAINS` in `[data_product_examples]`
+of `examples/config.ini`. Set `MARKETPLACE_ID` and the `MARKETPLACE_DOMAIN_PARAMS`
+JSON object in `[data_product]`. Use `{}` for the API defaults or
+`{"use_spec_selection": true}` to display the marketplace's curated domains.
+
+To try an invalid page size, enable `LIST_MARKETPLACE_DOMAINS_INVALID_LIMIT`
+in `[data_product_examples]` of `example_errors/config.ini` and run
+`example_errors/data_product/get_marketplace_domains_invalid_limit.py`.
+The SDK raises `ValueError` before sending a request.
+
+### Validation Errors
+
+Run the error examples from `example_errors/data_product` so scripts that read
+`../config.ini` can find `example_errors/config.ini`. To try an empty product ID
+on a partial update, enable `PARTIAL_UPDATE_DATA_PRODUCT_INVALID_ID` and run
+`partial_update_data_product_invalid_id.py`.
 
 For a validation-failure example, see `/example_errors/data_product/create_data_product_invalid_spec.py`.
 For an unsupported schema item type, see `/example_errors/data_product/get_spec_invalid_item_type.py`
