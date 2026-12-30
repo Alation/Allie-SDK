@@ -1,7 +1,7 @@
 """Tests for the Data Products API data models."""
 
-from datetime import datetime, timezone
-from typing import Any
+from datetime import datetime, timedelta, timezone
+from typing import Any, cast
 
 import pytest
 
@@ -120,11 +120,12 @@ class TestDataProductModels:
         Returns:
             None. Checks that the error identifies the invalid field.
         """
-        source_fields = {"source_name": "SV_SALES_ANALYSIS", "source_provider": "snowflake", "source_type": "semantic_view", field_name: value}
-        source = allie.DataProductSourceCreate(**source_fields)
+        source = allie.DataProductSourceCreate(source_name="SV_SALES_ANALYSIS", source_provider="snowflake", source_type="semantic_view")
+        setattr(source, field_name, value)
 
         with pytest.raises(InvalidPostBody, match=field_name):
             source.generate_api_payload()
+
     def test_notification_create_serializes_defaults_and_explicit_values(self) -> None:
         """Apply the documented defaults and preserve explicit falsy values.
 
@@ -408,6 +409,7 @@ class TestDataProductModels:
 
         with pytest.raises(ValueError, match=error_field):
             allie.DataProductActiveDraftsResponse.from_api_response(response)
+
     def test_related_feed_parameters_serialize_explicit_bounds(self) -> None:
         """Preserve boundary values and omit unset query parameters.
 
@@ -429,8 +431,11 @@ class TestDataProductModels:
         Returns:
             None. Checks the named validation error.
         """
+        params = allie.DataProductRelatedFeedsParams()
+        setattr(params, parameter, value)
+
         with pytest.raises(ValueError, match=parameter):
-            allie.DataProductRelatedFeedsParams(**{parameter: value}).generate_params_dict()
+            params.generate_params_dict()
 
     def test_related_feed_maps_nested_models_and_timestamps(self) -> None:
         """Map feed summaries and keep the latest chart renderer payload intact.
@@ -441,7 +446,14 @@ class TestDataProductModels:
         timestamp = "2026-10-02T09:00:00Z"
         expected_time = datetime(2026, 10, 2, 9, tzinfo=timezone.utc)
         creator = {"id": 5, "name": "feed-owner", "display_name": "Feed Owner", "photo_url": None, "url": None}
-        rendered_component = {"chart_spec": {"mark": "bar"}, "html": "<div>Sales chart</div>", "error": None, "query_errors": [], "insights": None, "metric_cards": None}
+        rendered_component = {
+            "chart_spec": {"mark": "bar"},
+            "html": "<div>Sales chart</div>",
+            "error": None,
+            "query_errors": list[object](),
+            "insights": None,
+            "metric_cards": None,
+        }
         feed = allie.DataProductRelatedFeed.from_api_response(
             {
                 "id": "feed-uuid",
@@ -499,6 +511,7 @@ class TestDataProductModels:
             id="run-uuid", status="approved", triggered_at=expected_time, approved_at=expected_time, latest_main_component=rendered_component
         )
         assert feed.linked_objects == [allie.DataProductFeedLinkedObject(object_type="data_product", object_id="sales", name="Sales product", link_metadata={"primary": True})]
+        assert isinstance(feed.ts_updated, datetime)
         assert feed.bookmarked_at == feed.ts_created == feed.ts_updated == expected_time
         assert feed.ts_updated.isoformat() == "2026-10-02T10:00:00+01:00"
         assert feed.permissions == ["view"]
@@ -533,8 +546,11 @@ class TestDataProductModels:
         Returns:
             None. Checks that the validation error identifies the parameter.
         """
+        params = allie.BookmarkedDataProductParams()
+        setattr(params, parameter, value)
+
         with pytest.raises(ValueError, match=parameter):
-            allie.BookmarkedDataProductParams(**{parameter: value}).generate_params_dict()
+            params.generate_params_dict()
 
     def test_bookmarked_data_product_maps_version_and_bookmark_details(self) -> None:
         """Map timestamps and nested models while preserving marketplace context.
@@ -574,6 +590,7 @@ class TestDataProductModels:
         assert isinstance(product, allie.DataProduct)
         assert (product.id, product.data_product_id, product.status) == (version_uuid, product_uuid, 1)
         assert isinstance(product.spec, allie.DataProductSpec)
+        assert isinstance(product.spec.product, DataProductSpecDefinition)
         assert product.spec.product.productId == "finance:sales"
         assert product.spec_json == {"product": {"productId": "finance:sales", "version": "2.0.0"}}
         assert product.ts_created == datetime(2026, 11, 30, 8, tzinfo=timezone.utc)
@@ -582,8 +599,11 @@ class TestDataProductModels:
         assert product.bookmarked_at == datetime(2026, 12, 1, 10, 0, 0, 123000, tzinfo=timezone.utc)
         assert (product.bookmark_count, product.pending_review_count) == (8, None)
         assert product.marketplace_context == marketplace_context
-        assert product.marketplace_associations[0].marketplace.external_id == "finance:public"
-        assert product.marketplace_associations[0].state.ts_created == datetime(2026, 12, 1, 9, tzinfo=timezone.utc)
+        product_association = product.marketplace_associations[0]
+        assert isinstance(product_association.marketplace, allie.DataProductMarketplaceAssociationMarketplace)
+        assert product_association.marketplace.external_id == "finance:public"
+        assert isinstance(product_association.state, allie.DataProductMarketplaceAssociationState)
+        assert product_association.state.ts_created == datetime(2026, 12, 1, 9, tzinfo=timezone.utc)
         assert product.versions_details[0].is_peer_minted is True
         assert product.versions_details[0].marketplace_associations == product.marketplace_associations
         assert product.sources == [allie.DataProductSourceInfo(source_name="Sales", source_provider="snowflake", source_type="table", ds_id=42)]
@@ -616,8 +636,11 @@ class TestDataProductModels:
         Returns:
             None. An assertion verifies the validation error identifies the field.
         """
+        params = allie.DataProductReviewsParams()
+        setattr(params, parameter, value)
+
         with pytest.raises(ValueError, match=parameter):
-            allie.DataProductReviewsParams(**{parameter: value}).generate_params_dict()
+            params.generate_params_dict()
 
     def test_product_reviews_response_maps_review_types(self) -> None:
         """Map each documented peer type and a contract alert to distinct models.
@@ -713,7 +736,7 @@ class TestDataProductModels:
             None: An assertion verifies invalid comments raise InvalidPostBody.
         """
         with pytest.raises(InvalidPostBody, match="comment"):
-            DataProductWorkflowActionRequest(comment=comment).generate_api_payload()
+            DataProductWorkflowActionRequest(comment=cast(str, comment)).generate_api_payload()
 
     def test_workflow_request_maps_response(self) -> None:
         """Map workflow details while retaining IDs, payloads, and evaluations.
@@ -768,8 +791,10 @@ class TestDataProductModels:
         assert workflow.initiator_info.id == 42
         assert workflow.initiator_info.display_name == "Reviewer"
         assert workflow.initiated_at == datetime(2026, 11, 30, 10, tzinfo=timezone.utc)
+        assert isinstance(workflow.ts_created, datetime)
         assert workflow.ts_created.microsecond == 123456
-        assert workflow.ts_updated.utcoffset().total_seconds() == 7200
+        assert isinstance(workflow.ts_updated, datetime)
+        assert workflow.ts_updated.utcoffset() == timedelta(hours=2)
         assert workflow.completed_at is None
         for name in (
             "id",
@@ -821,6 +846,7 @@ class TestDataProductModels:
         assert agent_request.agent.created_at == datetime(2026, 11, 30, 10, tzinfo=timezone.utc)
         assert agent_request.agent.owner_user_id is None
         assert agent_request.data_product_id is None
+        assert isinstance(agent_request.product, DataProductWorkflowProductInfo)
         assert agent_request.product.external_product_id is None
         assert isinstance(feed_request.feed, DataProductWorkflowFeedSummary)
         assert feed_request.feed.page_count == 2
@@ -921,7 +947,14 @@ class TestDataProductModels:
         with pytest.raises(ValueError, match="Workflow"):
             DataProductWorkflowRequestParams(**values).generate_params_dict()
 
-    def test_data_product_spec_generates_payload(self):
+    def test_data_product_spec_generates_payload(self) -> None:
+        """Serialize a product specification and load it back into typed models.
+
+        Returns:
+            None. Checks the record set, sample data and metric definition.
+
+        See https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/data-products/create_data_product
+        """
         spec = DataProductSpec(
             product=DataProductSpecDefinition(
                 productId="finance:arr_sales_churn",
@@ -948,16 +981,16 @@ class TestDataProductModels:
                         ),
                     )
                 },
-                metadata={
-                    "metrics": {
-                        "numberOfCustomers": {
-                            "displayName": "Number of Customers",
-                            "description": "Tracked customers",
-                            "expression": "COUNT(DISTINCT customer_id)",
-                            "columns": ["customer_id"],
-                        }
+                metadata=allie.DataProductMetadata(
+                    metrics={
+                        "numberOfCustomers": allie.DataProductMetric(
+                            displayName="Number of Customers",
+                            description="Tracked customers",
+                            expression="COUNT(DISTINCT customer_id)",
+                            columns=["customer_id"],
+                        )
                     }
-                },
+                ),
             )
         )
 
@@ -1002,7 +1035,16 @@ class TestDataProductModels:
             }
         }
 
-    def test_data_marketplace_spec_generates_payload(self):
+        assert DataProductSpec.from_api_response(payload) == spec
+
+    def test_data_marketplace_spec_generates_payload(self) -> None:
+        """Serialize a marketplace specification with badges and minimum standards.
+
+        Returns:
+            None. Checks the complete marketplace payload.
+
+        See https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/data-marketplaces/create_data_marketplace
+        """
         spec = DataMarketplaceSpec(
             marketplace=DataMarketplaceDefinition(
                 marketplaceId="finance:public",
@@ -1136,26 +1178,26 @@ class TestDataProductModels:
             ts_created=datetime(2025, 1, 24, 16, 1, 28),
             ts_updated=datetime(2025, 1, 24, 16, 7, 23),
             versions_details=[
-                {
-                    "version_id": "1.0.0",
-                    "name": "Last Quarter Sales",
-                    "status": "draft",
-                    "ts_created": datetime(2025, 1, 24, 16, 1, 28),
-                    "ts_updated": datetime(2025, 1, 24, 16, 7, 23),
-                }
+                allie.DataProductVersionSummary(
+                    version_id="1.0.0",
+                    name="Last Quarter Sales",
+                    status="draft",
+                    ts_created=datetime(2025, 1, 24, 16, 1, 28),
+                    ts_updated=datetime(2025, 1, 24, 16, 7, 23),
+                )
             ],
             marketplace_associations=[
-                {
-                    "marketplace": {
-                        "external_id": "finance:public",
-                        "name": "Finance Marketplace",
-                    },
-                    "state": {
-                        "status": "listed",
-                        "ts_created": datetime(2025, 1, 25, 10, 0, 0),
-                        "ts_updated": datetime(2025, 1, 25, 10, 0, 0),
-                    },
-                }
+                allie.DataProductMarketplaceAssociation(
+                    marketplace=allie.DataProductMarketplaceAssociationMarketplace(
+                        external_id="finance:public",
+                        name="Finance Marketplace",
+                    ),
+                    state=allie.DataProductMarketplaceAssociationState(
+                        status="listed",
+                        ts_created=datetime(2025, 1, 25, 10, 0, 0),
+                        ts_updated=datetime(2025, 1, 25, 10, 0, 0),
+                    ),
+                )
             ],
         )
 
@@ -1218,11 +1260,14 @@ class TestDataProductModels:
         assert match.product.version_id == "2.0.0"
         assert match.product.status == 1
         assert isinstance(match.product.spec, DataProductSpec)
+        assert isinstance(match.product.spec.product, DataProductSpecDefinition)
+        assert isinstance(match.product.spec.product.en, DataProductDescription)
         assert match.product.spec.product.en.name == "Last Quarter Sales"
         assert match.product.spec_json == {"product": {"en": {"name": "Last Quarter Sales"}}}
         assert match.product.spec_yaml == "product:\n  productId: last-quarter-sales\n"
         assert match.product.ts_created == datetime(2026, 10, 29, 13, 59, 33, 468410)
         assert match.product.versions_details == []
+        assert isinstance(match.product.marketplace_context, allie.DataProductMarketplaceContext)
         assert match.product.marketplace_context.badges[0].check == "Has contact email"
 
     def test_search_response_preserves_model_instances(self) -> None:
@@ -1388,7 +1433,7 @@ class TestDataProductModels:
             "is_default": None,
             "can_be_deleted": None,
             "created_by": None,
-            "steps": [],
+            "steps": list[dict[str, object]](),
         }
         with pytest.raises(ValueError):
             allie.ApprovalWorkflow.from_api_response({**workflow, field_name: value})
@@ -1709,7 +1754,7 @@ class TestDataProductModels:
 
         See https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplaces/list_marketplace_domains.md
         """
-        row = {"domain_id": 1, "domain_ids": [1], "name": "Finance", "ancestor_titles": [], "product_count": 3}
+        row = {"domain_id": 1, "domain_ids": [1], "name": "Finance", "ancestor_titles": list[str](), "product_count": 3}
         with pytest.raises(ValueError, match=field_name):
             allie.DomainProductCount.from_api_response({**row, field_name: value})
 
@@ -1835,7 +1880,7 @@ class TestDataProductModels:
 
         See https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplaces/list_templates.md
         """
-        params = allie.UIPageTemplateParams(type=page_type)  # type: ignore[arg-type]
+        params = allie.UIPageTemplateParams(type=cast(allie.UIPageTemplateType, page_type))
         with pytest.raises(ValueError, match="type"):
             params.generate_params_dict()
 
@@ -1901,7 +1946,14 @@ class TestDataProductModels:
         with pytest.raises(ValueError):
             allie.UIPageTemplate.from_api_response({**UI_PAGE_TEMPLATE, field_name: value})
 
-    def test_marketplace_response_maps_nested_models(self):
+    def test_marketplace_response_maps_nested_models(self) -> None:
+        """Map a marketplace response to its specification and listed products.
+
+        Returns:
+            None. Checks the nested models and total product count.
+
+        See https://developer.alation.com/dev/reference/get_data_marketplace
+        """
         api_response = {
             "external_marketplace_id": "finance:public",
             "spec": {
@@ -1944,7 +1996,14 @@ class TestDataProductModels:
             products_total=1,
         )
 
-    def test_permission_params_require_complete_pairs(self):
+    def test_permission_params_require_complete_pairs(self) -> None:
+        """Validate subject and object identifiers in permission filters.
+
+        Returns:
+            None. Checks that incomplete filters fail and complete filters serialize.
+
+        See https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/permissions/list_permissions
+        """
         with pytest.raises(InvalidPostBody):
             DataProductPermissionParams(subject_type="user").generate_params_dict()
 
@@ -1964,7 +2023,15 @@ class TestDataProductModels:
             "role": "product_viewer",
         }
 
-    def test_check_request_and_search_query_require_values(self):
+    def test_check_request_and_search_query_require_values(self) -> None:
+        """Reject a standards check without a product and a search without a query.
+
+        Returns:
+            None. Checks that both payloads raise InvalidPostBody.
+
+        See https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/data-products-publishing/check_data_product
+        See https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/search/data_product_marketplace_search
+        """
         with pytest.raises(InvalidPostBody):
             DataProductCheck(product_spec=None, standards=[]).generate_api_payload()
 
@@ -2005,7 +2072,7 @@ class TestDataProductModels:
             ("release_notes", {}),
         ],
     )
-    def test_partial_product_version_update_rejects_invalid_fields(self, field_name: str, value: Any) -> None:
+    def test_partial_product_version_update_rejects_invalid_fields(self, field_name: str, value: object) -> None:
         """Reject values outside the PATCH schema.
 
         Args:
@@ -2015,10 +2082,21 @@ class TestDataProductModels:
         Returns:
             None. The assertion verifies the field named by the error.
         """
-        with pytest.raises(InvalidPostBody, match=field_name):
-            allie.DataProductVersionPartialUpdate(**{field_name: value}).generate_api_payload()
+        update = allie.DataProductVersionPartialUpdate()
+        setattr(update, field_name, value)
 
-    def test_version_update_and_permission_validate_allowed_values(self):
+        with pytest.raises(InvalidPostBody, match=field_name):
+            update.generate_api_payload()
+
+    def test_version_update_and_permission_validate_allowed_values(self) -> None:
+        """Validate version statuses, permission subjects and product list filters.
+
+        Returns:
+            None. Checks invalid inputs, a ready status and serialized pagination.
+
+        See https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/data-products/update_data_product_version
+        See https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/permissions/create_permission
+        """
         with pytest.raises(InvalidPostBody):
             DataProductVersionStatusUpdate(status="archived").generate_api_payload()
 
@@ -2038,7 +2116,14 @@ class TestDataProductModels:
             "group_by_product": False,
         }
 
-    def test_check_request_generates_payload(self):
+    def test_check_request_generates_payload(self) -> None:
+        """Serialize a product and a static standard into a check request.
+
+        Returns:
+            None. Checks the product specification and contact email standard.
+
+        See https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/data-products-publishing/check_data_product
+        """
         check = DataProductCheck(
             product_spec=DataProductSpec(
                 product=DataProductSpecDefinition(

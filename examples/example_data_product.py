@@ -546,6 +546,20 @@ if example_switches.getboolean("LIST_MARKETPLACE_APPROVAL_WORKFLOWS", fallback=F
             logging.info(f"Step {step.step_order} {step.step_name or step.id} (required approvals={step.required_approvals_count}, approvers={approvers})")
 
 # ================================
+# LIST MARKETPLACE DOMAINS
+# ================================
+
+if example_switches.getboolean("LIST_MARKETPLACE_DOMAINS", fallback=False):
+    domains = alation.data_product.get_marketplace_domains(
+        marketplace_id=MARKETPLACE_ID,
+        query_params=allie.MarketplaceDomainParams(**json.loads(data_product_settings.get("MARKETPLACE_DOMAIN_PARAMS", "{}"))),
+    )
+    logging.info(f"Domains returned for marketplace {MARKETPLACE_ID} (count={len(domains)})")
+    for domain in domains:
+        domain_path = " / ".join([*domain.ancestor_titles, domain.name or f"Domain {domain.domain_id}"])
+        logging.info(f"{domain_path} (ID {domain.domain_id}, group {domain.domain_ids}, visible products={domain.product_count})")
+
+# ================================
 # CREATE A MARKETPLACE CUSTOM FIELD
 # ================================
 
@@ -592,20 +606,6 @@ if example_switches.getboolean("UPDATE_MARKETPLACE_CUSTOM_FIELD", fallback=False
     if not isinstance(updated_field, allie.MarketplaceCustomField):
         raise TypeError("Expected a MarketplaceCustomField in the update result.")
     logging.info(f"Updated field {updated_field.name} (ID {updated_field.id}, type={updated_field.type}) in marketplace {MARKETPLACE_ID}.")
-
-# ================================
-# LIST MARKETPLACE DOMAINS
-# ================================
-
-if example_switches.getboolean("LIST_MARKETPLACE_DOMAINS", fallback=False):
-    domains = alation.data_product.get_marketplace_domains(
-        marketplace_id=MARKETPLACE_ID,
-        query_params=allie.MarketplaceDomainParams(**json.loads(data_product_settings.get("MARKETPLACE_DOMAIN_PARAMS", "{}"))),
-    )
-    logging.info(f"Domains returned for marketplace {MARKETPLACE_ID} (count={len(domains)})")
-    for domain in domains:
-        domain_path = " / ".join([*domain.ancestor_titles, domain.name or f"Domain {domain.domain_id}"])
-        logging.info(f"{domain_path} (ID {domain.domain_id}, group {domain.domain_ids}, visible products={domain.product_count})")
 
 # ================================
 # CREATE A UI PAGE TEMPLATE
