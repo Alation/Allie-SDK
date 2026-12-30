@@ -34,7 +34,7 @@ To create a UI page template, choose a tenant-wide unique `UI_PAGE_TEMPLATE_EXTE
 set `UI_PAGE_TEMPLATE_NAME` and enable `CREATE_UI_PAGE_TEMPLATE`. The example reads
 `sample_ui_page_template.yaml` by default. Set `UI_PAGE_TEMPLATE_SPEC_PATH` to use
 your own layout. Enable `LIST_UI_PAGE_TEMPLATES` to list templates after creation.
-The example leaves the new template in place.
+By default, the example leaves the new template in place.
 
 To retrieve one template, set `UI_PAGE_TEMPLATE_EXTERNAL_ID` to its external ID
 and enable `FETCH_UI_PAGE_TEMPLATE`. You can also enable creation and retrieval
@@ -47,8 +47,12 @@ layout, set `UI_PAGE_TEMPLATE_UPDATE_SPEC_PATH` to a YAML file relative to
 `config.ini`. Leave either setting blank to keep its current value. The update
 runs after creation, listing and retrieval when those switches are enabled.
 
-All reads and updates precede cleanup. Cleanup runs in this order when enabled:
-unpublish the product, delete the permission using its current role, delete the
-product version, delete the product, and delete the marketplace. Enable those
-switches only for disposable objects. The script never enables a prerequisite or
-cleanup switch automatically.
+To delete a disposable template during cleanup, check `UI_PAGE_TEMPLATE_EXTERNAL_ID`
+and enable `DELETE_UI_PAGE_TEMPLATE`. If a marketplace uses it as the default
+data product template, choose a different default first to avoid HTTP 422.
+
+All reads and updates precede cleanup. When enabled, cleanup removes notifications
+and bookmarks, unpublishes the product, then deletes the marketplace custom field,
+UI page template, permission, product version, product and marketplace in that
+order. Enable cleanup only for disposable objects. The script never enables a
+prerequisite or cleanup switch automatically.

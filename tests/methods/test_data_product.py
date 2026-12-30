@@ -4571,22 +4571,25 @@ class TestDataProductMethods:
 
     @pytest.mark.parametrize("external_id", [None, 42, "", "  ", ".", ".."])
     def test_ui_page_template_invalid_id(self, requests_mock: Mocker, external_id: object) -> None:
-        """Reject invalid template identifiers before sending a GET or PUT.
+        """Reject invalid template identifiers before sending a GET, PUT or DELETE.
 
         Args:
             requests_mock: Fixture intercepting any unintended requests.
-            external_id: Invalid identifier for the template lookup or update.
+            external_id: Invalid identifier for the template lookup, update or deletion.
 
         Returns:
             None. Checks the validation error and absence of HTTP calls.
 
         See https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplaces/get_template.md
         See https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplaces/update_template.md
+        See https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplaces/delete_template.md
         """
         with pytest.raises(InvalidPostBody, match="external_id"):
             self.mock_data_product.get_ui_page_template(cast(str, external_id))
         with pytest.raises(InvalidPostBody, match="external_id"):
             self.mock_data_product.update_ui_page_template(cast(str, external_id), allie.UIPageTemplateUpdate(name="Sales"))
+        with pytest.raises(InvalidPostBody, match="external_id"):
+            self.mock_data_product.delete_ui_page_template(cast(str, external_id))
         assert not requests_mock.called
 
     @pytest.mark.parametrize("response", [[], "unexpected text", {}, {**UI_PAGE_TEMPLATE_RESPONSE, "spec_json": {"template": {"type": "data_product"}}}])
@@ -4738,6 +4741,75 @@ class TestDataProductMethods:
         requests_mock.put(UI_PAGE_TEMPLATE_PATH, status_code=status_code, json=body, headers=headers)
         with pytest.raises(requests.HTTPError) as error:
             self.mock_data_product.update_ui_page_template("sales:overview", allie.UIPageTemplateUpdate(spec=UI_PAGE_TEMPLATE_PAYLOAD["spec"]))
+        assert error.value.response is not None
+        assert error.value.response.status_code == status_code
+        assert error.value.response.json() == body
+        if status_code == 429:
+            assert error.value.response.headers["Retry-After"] == "30"
+
+    @pytest.mark.parametrize(
+        ("external_id", "path"),
+        [
+            ("sales:overview", UI_PAGE_TEMPLATE_PATH),
+            ("sales:Q1/Q2 ?#%", f"{UI_PAGE_TEMPLATES_PATH}sales:Q1%2FQ2%20%3F%23%25/"),
+        ],
+    )
+    def test_delete_ui_page_template(self, requests_mock: Mocker, external_id: str, path: str) -> None:
+        """Delete one template by external ID and map HTTP 204 to a successful job.
+
+        Args:
+            requests_mock: Fixture intercepting the DELETE to Alation.
+            external_id: Unencoded template identifier supplied by the caller.
+            path: Expected request path with the identifier encoded as one segment.
+
+        Returns:
+            None. Checks authentication, the exact URL, the empty body and the job.
+
+        See https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplaces/delete_template.md
+        """
+        requests_mock.delete(path, status_code=204)
+
+        job = self.mock_data_product.delete_ui_page_template(external_id=external_id)
+
+        assert requests_mock.call_count == 1
+        request = requests_mock.last_request
+        assert request is not None
+        assert request.url == f"https://test.com{path}"
+        assert request.headers["TOKEN"] == "test-token"
+        assert request.body is None
+        assert job == JobDetails(status="successful", msg="", result=None)
+
+    @pytest.mark.parametrize(
+        ("status_code", "body"),
+        [
+            (401, {"detail": "Not authenticated."}),
+            (403, {"detail": "Forbidden.", "missing": [{"type": "role", "object_type": "marketplace", "one_of": ["marketplace_admin"]}]}),
+            (404, {"detail": "Template not found."}),
+            (422, {"detail": "A marketplace uses this template as its default data product template."}),
+            (422, {"detail": [{"loc": ["path", "external_id"], "msg": "Invalid identifier", "type": "value_error"}]}),
+            (429, {"detail": "Rate limit exceeded."}),
+            (500, {"detail": "Unexpected server error."}),
+        ],
+    )
+    def test_delete_ui_page_template_http_error(self, requests_mock: Mocker, status_code: int, body: dict[str, object]) -> None:
+        """Preserve Alation's response when a template deletion fails.
+
+        Args:
+            requests_mock: Fixture intercepting the DELETE to Alation.
+            status_code: Documented error status returned by Alation.
+            body: Error details returned for the failed deletion.
+
+        Returns:
+            None. Checks the original status, error details and any retry delay.
+
+        See https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplaces/delete_template.md
+        """
+        headers = {"Retry-After": "30"} if status_code == 429 else {}
+        requests_mock.delete(UI_PAGE_TEMPLATE_PATH, status_code=status_code, json=body, headers=headers)
+
+        with pytest.raises(requests.HTTPError) as error:
+            self.mock_data_product.delete_ui_page_template("sales:overview")
+
         assert error.value.response is not None
         assert error.value.response.status_code == status_code
         assert error.value.response.json() == body

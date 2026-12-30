@@ -2016,7 +2016,7 @@ class AlationDataProduct(RequestHandler):
 
     @staticmethod
     def _ui_page_template_path(external_id: str) -> str:
-        """Build the path for reading or updating a UI page template.
+        """Build the path for reading, updating or deleting a UI page template.
 
         Args:
             external_id: External identifier assigned when creating the template.
@@ -2085,6 +2085,27 @@ class AlationDataProduct(RequestHandler):
         response = self.put(url=url, body=body)
         updated_template = self._parse_ui_page_template(response, "update")
         return JobDetails.from_api_response(self._map_request_success_to_job_details(response_data=updated_template))
+
+    def delete_ui_page_template(self, external_id: str) -> JobDetails:
+        """Delete a UI page template by its external identifier.
+
+        Args:
+            external_id: The template's external_id from creation or listing.
+
+        Returns:
+            Successful JobDetails with result set to None for HTTP 204.
+
+        Raises:
+            InvalidPostBody: If external_id is blank, a dot segment or not a string.
+            TypeError: If the DELETE handler did not return a job dictionary.
+            requests.HTTPError: If Alation rejects the deletion, including HTTP 422
+                when a marketplace uses this template as its default for data products.
+
+        See https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplaces/delete_template.md
+        """
+        url = self._ui_page_template_path(external_id)
+        LOGGER.info(f"Deleting UI page template {external_id!r}.")
+        return self._parse_deletion_job(self.delete(url=url))
 
     def get_marketplace_filter_options(self, marketplace_id: str) -> MarketplaceFilterOptions:
         """Get the filter groups enabled for a marketplace, in display order.

@@ -25,7 +25,7 @@ The SDK uses the `/dps/integration/data-products/v1/` API namespace.
 - Data product sync configuration
 - On-demand drift checks for data product versions
 - Marketplace CRUD, product statistics, approval workflows, custom fields, domains, and filter options
-- Creating, listing, fetching, and updating UI page templates for data products and marketplaces
+- Creating, listing, fetching, updating, and deleting UI page templates for data products and marketplaces
 - Publishing
 - Pending reviews for owned products
 - Approval workflow request listing and approval
@@ -1283,6 +1283,34 @@ success response raises `ValueError`.
 See Alation's [Update a UI page template](https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplaces/update_template.md) reference
 for `PUT /dps/integration/data-products/v1/templates/{external_id}/`.
 
+### Delete a UI Page Template
+
+```python
+delete_ui_page_template(external_id: str) -> JobDetails
+```
+
+You need admin access to at least one marketplace. Pass the template's
+`external_id` from creation or `get_ui_page_templates()`.
+
+If any marketplace uses this template as its default for data products,
+Alation rejects the deletion with HTTP 422. Choose another default for each
+affected marketplace before retrying. Deletion leaves other references intact.
+Products whose `templateId` points to the deleted template display using the
+marketplace default.
+
+```python
+job = alation.data_product.delete_ui_page_template(external_id="sales:product-details")
+print(job.status)
+```
+
+The SDK sends a DELETE without a request body. On HTTP 204, `job.status` is
+`"successful"` and `job.result` is `None`. Blank IDs, non-string values, `.`
+and `..` raise `InvalidPostBody` before the request. HTTP failures, including
+404 for an unknown ID, raise `requests.HTTPError` with the original response.
+
+See Alation's [Delete a UI page template](https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplaces/delete_template.md) reference
+for `DELETE /dps/integration/data-products/v1/templates/{external_id}/`.
+
 ### Marketplace Filters
 
 ```python
@@ -1757,6 +1785,16 @@ To try an unsupported page type, enable `UPDATE_UI_PAGE_TEMPLATE_INVALID_SPEC`
 in `[data_product_examples]` of `example_errors/config.ini` and run
 `example_errors/data_product/update_ui_page_template_invalid_spec.py`.
 The SDK rejects `product` before sending the update.
+
+To delete a disposable template during cleanup, set `UI_PAGE_TEMPLATE_EXTERNAL_ID`
+in `[data_product]` and enable `DELETE_UI_PAGE_TEMPLATE` in `[data_product_examples]`
+of `examples/config.ini`. You can enable creation, listing, retrieval, update and
+deletion in the same run. Deletion is disabled by default.
+
+To try a blank ID, enable `DELETE_UI_PAGE_TEMPLATE_INVALID_ID` in
+`[data_product_examples]` of `example_errors/config.ini` and run
+`example_errors/data_product/delete_ui_page_template_invalid_id.py`.
+The SDK raises `InvalidPostBody` before sending a DELETE.
 
 ### Validation Errors
 

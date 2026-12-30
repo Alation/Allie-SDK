@@ -19,8 +19,8 @@ Publishing requires a ready product version. Permission examples require an
 existing test user or group with the configured subject ID.
 
 Cleanup runs last. The cleanup switches control soft and permanent notification deletion,
-bookmark removal, unpublishing, and deletion of marketplace custom fields, permissions,
-versions, products, and marketplaces. Enable cleanup switches only for disposable objects.
+bookmark removal, unpublishing, and deletion of marketplace custom fields, UI page templates,
+permissions, versions, products, and marketplaces. Enable cleanup switches only for disposable objects.
 """
 
 import configparser
@@ -918,6 +918,11 @@ if example_switches.getboolean("DELETE_MARKETPLACE_CUSTOM_FIELD", fallback=False
         field_id=custom_field_id,
     )
     logging.info(f"Deletion of custom field {custom_field_id} from marketplace {MARKETPLACE_ID} was {deletion_job.status}.")
+
+if example_switches.getboolean("DELETE_UI_PAGE_TEMPLATE", fallback=False):
+    template_external_id = data_product_settings["UI_PAGE_TEMPLATE_EXTERNAL_ID"]
+    deletion_job = alation.data_product.delete_ui_page_template(external_id=template_external_id)
+    logging.info(f"Deletion of UI page template {template_external_id!r} was {deletion_job.status}.")
 
 if example_switches.getboolean("DELETE_PERMISSION"):
     # Use the current role, including any change made by UPDATE_PERMISSION.
