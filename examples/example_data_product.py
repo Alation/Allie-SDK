@@ -6,7 +6,7 @@ Configure the ``config.ini`` file beside this script before running it:
 - ``[data_product]``: schema and example item types, product/version/marketplace IDs, JSON spec definitions,
   update values, search text, pagination, bookmark, review and workflow filters,
   notification ID, content, creation options, list filters, and email settings,
-  marketplace custom field definition, ID and changes, domain and listing filters,
+  marketplace custom field definition, ID and changes, domain and listing filters, UI page template type,
   approval request ID and comment, and permission subject.
 - ``[data_product_examples]``: switches selecting the examples to run.
 
@@ -28,6 +28,7 @@ import json
 import logging
 import sys
 from pathlib import Path
+from typing import cast
 
 import truststore
 
@@ -605,6 +606,17 @@ if example_switches.getboolean("LIST_MARKETPLACE_DOMAINS", fallback=False):
     for domain in domains:
         domain_path = " / ".join([*domain.ancestor_titles, domain.name or f"Domain {domain.domain_id}"])
         logging.info(f"{domain_path} (ID {domain.domain_id}, group {domain.domain_ids}, visible products={domain.product_count})")
+
+# ================================
+# LIST UI PAGE TEMPLATES
+# ================================
+
+if example_switches.getboolean("LIST_UI_PAGE_TEMPLATES", fallback=False):
+    template_type = cast(allie.UIPageTemplateType | None, data_product_settings.get("UI_PAGE_TEMPLATE_TYPE", "").strip() or None)
+    templates = alation.data_product.get_ui_page_templates(query_params=allie.UIPageTemplateParams(type=template_type))
+    logging.info(f"Fetched {len(templates)} UI page template(s).")
+    for template in templates:
+        logging.info(f"{template.name} ({template.external_id}, type={template.type}, created={template.ts_created.isoformat()})")
 
 # ================================
 # LIST MARKETPLACE FILTERS

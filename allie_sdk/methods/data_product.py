@@ -64,6 +64,8 @@ from ..models.data_product_model import (
     MarketplaceDomainsResponse,
     MarketplaceFilterOptions,
     PublishedDataProductParams,
+    UIPageTemplate,
+    UIPageTemplateParams,
 )
 from ..models.job_model import JobDetails
 
@@ -1922,6 +1924,43 @@ class AlationDataProduct(RequestHandler):
             LOGGER.error(message)
             raise ValueError(message) from error
         return domains
+
+    def get_ui_page_templates(self, query_params: UIPageTemplateParams | None = None) -> list[UIPageTemplate]:
+        """List UI page templates for the current tenant, newest first.
+
+        Args:
+            query_params: Optional filter for data product or marketplace pages.
+
+        Returns:
+            All matching templates in API order, or an empty list if none match.
+
+        Raises:
+            UnsupportedQueryParams: If query_params has the wrong model type.
+            ValueError: If the page type is unsupported or the response is malformed.
+            requests.HTTPError: If Alation rejects the request.
+
+        See https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplaces/list_templates.md
+        """
+        if query_params is not None and not isinstance(query_params, UIPageTemplateParams):
+            message = "'query_params' must be a UIPageTemplateParams instance or None."
+            LOGGER.error(message)
+            raise UnsupportedQueryParams(message)
+
+        params = query_params.generate_params_dict() if query_params is not None else None
+        LOGGER.info("Fetching UI page templates for the current tenant.")
+        response = self.get(
+            url="/dps/integration/data-products/v1/templates/",
+            query_params=params,
+            pagination=False,
+        )
+        try:
+            if not isinstance(response, list) or any(not isinstance(item, dict) for item in response):
+                raise ValueError("Expected a list of UI page template objects.")
+            return [UIPageTemplate.from_api_response(item) for item in response]
+        except (TypeError, ValueError) as error:
+            message = f"Invalid UI page templates response: {error}"
+            LOGGER.error(message)
+            raise ValueError(message) from error
 
     def get_marketplace_filter_options(self, marketplace_id: str) -> MarketplaceFilterOptions:
         """Get the filter groups enabled for a marketplace, in display order.

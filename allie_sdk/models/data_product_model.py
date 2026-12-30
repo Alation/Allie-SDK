@@ -2991,6 +2991,98 @@ class MarketplaceDomainsResponse(BaseClass):
         self.results = _map_list(self.results, DomainProductCount)
 
 
+UIPageTemplateType = Literal["data_product", "marketplace"]
+
+
+@dataclass(kw_only=True)
+class UIPageTemplateParams(BaseParams):
+    """Filter UI page templates by page type. Omit type to list both kinds."""
+
+    type: UIPageTemplateType | None = None
+
+    def generate_params_dict(self) -> dict[str, str]:
+        """Validate the page type and omit an unset filter.
+
+        Args:
+            self: Template list filters.
+
+        Returns:
+            The type query parameter or an empty dictionary.
+
+        Raises:
+            ValueError: If the page type is unsupported.
+
+        See https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplaces/list_templates.md
+        """
+        if self.type is None:
+            return {}
+        if self.type not in get_args(UIPageTemplateType):
+            message = "UI page template 'type' must be 'data_product' or 'marketplace'."
+            LOGGER.error(message)
+            raise ValueError(message)
+        return {"type": self.type}
+
+
+@dataclass(kw_only=True)
+class UIPageTemplate(BaseClass):
+    """A tenant's UI page layout with its original YAML and parsed JSON specification.
+
+    The spec_json dictionary preserves component order, custom fields, and
+    application-specific configuration.
+
+    See https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplaces/list_templates.md
+    """
+
+    id: str
+    external_id: str
+    name: str
+    type: UIPageTemplateType
+    spec: str
+    spec_json: dict[str, Any]
+    ts_created: datetime
+    ts_updated: datetime
+
+    def __post_init__(self) -> None:
+        """Check the template metadata and layout and parse both timestamps.
+
+        Args:
+            self: UI page template returned by Alation.
+
+        Returns:
+            None. Updates the timestamps in place, preserving timezone offsets.
+
+        Raises:
+            ValueError: If a required field or the layout is invalid.
+
+        See https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplaces/list_templates.md
+        """
+        if not isinstance(self.id, str) or UUID(self.id).version != 4:
+            raise ValueError("UI page template 'id' must be a UUIDv4 string.")
+        for field_name in ("external_id", "name", "spec"):
+            if not isinstance(getattr(self, field_name), str):
+                raise ValueError(f"UI page template '{field_name}' must be a string.")
+        if self.type not in get_args(UIPageTemplateType):
+            raise ValueError("UI page template 'type' must be 'data_product' or 'marketplace'.")
+        if not isinstance(self.spec_json, dict) or not isinstance(self.spec_json.get("template"), dict):
+            raise ValueError("UI page template 'spec_json.template' must be an object.")
+        template = self.spec_json["template"]
+        if template.get("type") != self.type:
+            raise ValueError("UI page template 'spec_json.template.type' must match 'type'.")
+        panels = template.get("panels", {})
+        if not isinstance(panels, dict):
+            raise ValueError("UI page template 'panels' must be an object.")
+        for panel, components in panels.items():
+            if not isinstance(components, list) or any(
+                not isinstance(component, dict) or not isinstance(component.get("type"), str) for component in components
+            ):
+                raise ValueError(f"UI page template panel '{panel}' must contain a list of components with a string 'type'.")
+        for field_name in ("ts_created", "ts_updated"):
+            timestamp = _convert_data_product_timestamp(getattr(self, field_name))
+            if not isinstance(timestamp, datetime):
+                raise ValueError(f"UI page template '{field_name}' must be a timestamp.")
+            setattr(self, field_name, timestamp)
+
+
 @dataclass(kw_only=True)
 class DataProductParams(BaseParams):
     """Optional filters for listing data products."""

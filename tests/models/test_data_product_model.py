@@ -42,6 +42,16 @@ from allie_sdk.models.data_product_model import (
 )
 
 EMPTY_MARKETPLACE_COUNTS = {"total": 0, "listed": 0, "warning": 0, "suspended": 0, "public": 0, "unrestricted": 0, "restricted": 0}
+UI_PAGE_TEMPLATE: dict[str, Any] = {
+    "id": "87738a62-e0c6-4968-85f8-ee51a69bb4ca",
+    "external_id": "product-details",
+    "name": "Product details",
+    "type": "data_product",
+    "spec": "# Product layout\ntemplate:\n  type: data_product\n",
+    "spec_json": {"template": {"type": "data_product"}},
+    "ts_created": "2026-12-01T09:00:00.123Z",
+    "ts_updated": "2026-12-01T12:00:00+01:00",
+}
 MARKETPLACE_CUSTOM_FIELD: dict[str, Any] = {
     "id": "4459bebd-7f92-443d-b216-289148606301",
     "name": "Region",
@@ -1702,6 +1712,84 @@ class TestDataProductModels:
         row = {"domain_id": 1, "domain_ids": [1], "name": "Finance", "ancestor_titles": [], "product_count": 3}
         with pytest.raises(ValueError, match=field_name):
             allie.DomainProductCount.from_api_response({**row, field_name: value})
+
+    @pytest.mark.parametrize("page_type", ["product", "", " ", "MARKETPLACE", False, 1, []])
+    def test_ui_page_template_params_invalid_type(self, page_type: object) -> None:
+        """Reject unsupported filters, including empty values.
+
+        Args:
+            page_type: Invalid value supplied for the type parameter.
+
+        Returns:
+            None. Checks that serialization raises a validation error.
+
+        See https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplaces/list_templates.md
+        """
+        params = allie.UIPageTemplateParams(type=page_type)  # type: ignore[arg-type]
+        with pytest.raises(ValueError, match="type"):
+            params.generate_params_dict()
+
+    def test_ui_page_template_preserves_layout(self) -> None:
+        """Retain the original YAML, nested layout, and timezone offsets.
+
+        Args:
+            self: Data product model test case.
+
+        Returns:
+            None. Checks the parsed template and both timestamps.
+
+        See https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplaces/list_templates.md
+        """
+        panels = {
+            "mainPanel": [
+                {"type": "heading", "configuration": {"size": "large"}, "content": "# Overview"},
+                {"type": "field", "id": "x-region", "fieldType": "singleSelect", "options": ["East", "West"], "en": {"label": "Region"}},
+            ],
+            "sidePanel": [{"type": "catalogField", "catalogFieldId": "4459bebd-7f92-443d-b216-289148606301"}],
+            "hidden": [{"type": "field", "id": "x-context", "fieldType": "text", "en": {"label": "Context"}}],
+        }
+        specification = {"schema": "./template.yaml", "template": {"type": "data_product", "panels": panels}, "x-version": 2}
+        template = allie.UIPageTemplate.from_api_response({**UI_PAGE_TEMPLATE, "spec_json": specification})
+
+        assert template.id == UI_PAGE_TEMPLATE["id"]
+        assert template.name == UI_PAGE_TEMPLATE["name"]
+        assert template.spec == UI_PAGE_TEMPLATE["spec"]
+        assert template.spec_json == specification
+        assert template.ts_created == datetime(2026, 12, 1, 9, 0, 0, 123000, tzinfo=timezone.utc)
+        assert template.ts_updated.isoformat() == "2026-12-01T12:00:00+01:00"
+
+    @pytest.mark.parametrize(
+        ("field_name", "value"),
+        [
+            ("id", "87738a62-e0c6-1968-85f8-ee51a69bb4ca"),
+            ("external_id", 123),
+            ("name", None),
+            ("type", "product"),
+            ("spec", {}),
+            ("spec_json", None),
+            ("spec_json", {}),
+            ("spec_json", {"template": {"type": "marketplace"}}),
+            ("spec_json", {"template": {"type": "data_product", "panels": []}}),
+            ("spec_json", {"template": {"type": "data_product", "panels": {"mainPanel": {}}}}),
+            ("spec_json", {"template": {"type": "data_product", "panels": {"mainPanel": [{}]}}}),
+            ("ts_created", None),
+            ("ts_updated", "invalid"),
+        ],
+    )
+    def test_ui_page_template_invalid_fields(self, field_name: str, value: object) -> None:
+        """Reject malformed template metadata and layouts.
+
+        Args:
+            field_name: Response field to replace.
+            value: Invalid value returned by Alation.
+
+        Returns:
+            None. Checks that malformed data raises a validation error.
+
+        See https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplaces/list_templates.md
+        """
+        with pytest.raises(ValueError):
+            allie.UIPageTemplate.from_api_response({**UI_PAGE_TEMPLATE, field_name: value})
 
     def test_marketplace_response_maps_nested_models(self):
         api_response = {

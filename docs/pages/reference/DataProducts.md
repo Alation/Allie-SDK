@@ -25,6 +25,7 @@ The SDK uses the `/dps/integration/data-products/v1/` API namespace.
 - Data product sync configuration
 - On-demand drift checks for data product versions
 - Marketplace CRUD, product statistics, approval workflows, custom fields, domains, and filter options
+- UI page templates for data products and marketplaces
 - Publishing
 - Pending reviews for owned products
 - Approval workflow request listing and approval
@@ -120,6 +121,7 @@ Use `DataMarketplaceSpec` when creating or updating a marketplace.
 | `MarketplaceAggregationRule` | Aggregation type and optional parameters for a marketplace custom field. |
 | `DomainProductCount` | A marketplace domain or alias group, its ancestor titles, and its visible product count. |
 | `MarketplaceDomainsResponse` | One API page of domain counts with `count`, `next`, `previous`, and typed `results`. |
+| `UIPageTemplate` | Page layout with its UUID, external ID, display name, page type, YAML, parsed JSON, and timestamps. |
 | `JobDetails` | Operation `status`, optional message in `msg`, and method-specific response in `result`. |
 | `DataProductMarketplaceAssociation` | Marketplace and listing state attached to a product or version summary. |
 | `DataProductMarketplaceAssociationMarketplace` | Marketplace name and external ID for an association. |
@@ -144,6 +146,8 @@ Use `DataMarketplaceSpec` when creating or updating a marketplace.
 | `MarketplaceCustomFieldUpdate` | Changes to send to `update_marketplace_custom_field`. |
 | `MarketplaceAggregationRuleCreate` | Aggregation type and optional parameters for creating or updating a field. |
 | `MarketplaceDomainParams` | Domain selection, listing status, sort order, and page bounds for `get_marketplace_domains`. |
+| `UIPageTemplateParams` | Optional page type filter for `get_ui_page_templates`. |
+| `UIPageTemplateType` | Type hint for the two valid page types, `"data_product"` and `"marketplace"`. |
 | `PublishedDataProductParams` | Pagination, badge, owner, pick-list custom field, and visit count options for `get_published_data_products`. |
 | `DataProductPublishParams` | Optional `version` query parameter for publish/update-published calls. |
 | `PublishInfo` | Standalone helper for serializing a product ID and optional version ID. The publication methods take `product_id` directly. |
@@ -1112,6 +1116,42 @@ Adding those counts together would count the same products twice.
 See Alation's [List a marketplace's domains](https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplaces/list_marketplace_domains.md) reference
 for `GET /dps/integration/data-products/v1/marketplace/{external_marketplace_id}/domains/`.
 
+### List UI Page Templates
+
+```python
+get_ui_page_templates(query_params: UIPageTemplateParams | None = None) -> list[UIPageTemplate]
+```
+
+List the current tenant's templates, newest first. Call the method without
+arguments for both page types, or set `type` to `"data_product"` or
+`"marketplace"`. The SDK sends one request without pagination and returns
+`[]` when no templates match.
+
+```python
+templates = alation.data_product.get_ui_page_templates()
+for template in templates:
+    print(template.external_id, template.name, template.type, template.ts_created)
+
+product_templates = alation.data_product.get_ui_page_templates(
+    query_params=allie.UIPageTemplateParams(type="data_product"),
+)
+for template in product_templates:
+    panels = template.spec_json["template"].get("panels", {})
+    print(template.name, panels.get("mainPanel", []))
+```
+
+Use `spec` for the original YAML or `spec_json` for the parsed dictionary.
+Panels can include `mainPanel` and `sidePanel`. Data product templates can
+also include `hidden`. The SDK keeps the template UUID in `id` as a string
+and converts `ts_created` and `ts_updated` to `datetime` objects.
+
+An unsupported page type raises `ValueError` before the request. Passing a
+different query model raises `UnsupportedQueryParams`. Malformed responses
+raise `ValueError`, and HTTP failures raise `requests.HTTPError`.
+
+See Alation's [List UI page templates](https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplaces/list_templates.md) reference
+for `GET /dps/integration/data-products/v1/templates/`.
+
 ### Marketplace Filters
 
 ```python
@@ -1544,6 +1584,16 @@ To try an invalid page size, enable `LIST_MARKETPLACE_DOMAINS_INVALID_LIMIT`
 in `[data_product_examples]` of `example_errors/config.ini` and run
 `example_errors/data_product/get_marketplace_domains_invalid_limit.py`.
 The SDK raises `ValueError` before sending a request.
+
+To list UI page templates, enable `LIST_UI_PAGE_TEMPLATES` in
+`[data_product_examples]` of `examples/config.ini`. Leave `UI_PAGE_TEMPLATE_TYPE`
+blank in `[data_product]` for all templates, or set it to `data_product` or
+`marketplace`.
+
+To see why `product` is an invalid template type, enable
+`LIST_UI_PAGE_TEMPLATES_INVALID_TYPE` in `[data_product_examples]` of
+`example_errors/config.ini` and run
+`example_errors/data_product/get_ui_page_templates_invalid_type.py`.
 
 ### Validation Errors
 
