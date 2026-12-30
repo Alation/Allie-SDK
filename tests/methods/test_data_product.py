@@ -56,7 +56,16 @@ MARKETPLACE_CUSTOM_FIELD_ID = "4459bebd-7f92-443d-b216-289148606301"
 MARKETPLACE_CUSTOM_FIELD_PATH = f"{MARKETPLACE_CUSTOM_FIELDS_PATH}{MARKETPLACE_CUSTOM_FIELD_ID}/"
 MARKETPLACE_DOMAINS_PATH = "/dps/integration/data-products/v1/marketplace/finance:public/domains/"
 UI_PAGE_TEMPLATES_PATH = "/dps/integration/data-products/v1/templates/"
+UI_PAGE_TEMPLATE_PATH = f"{UI_PAGE_TEMPLATES_PATH}sales:overview/"
 UI_PAGE_TEMPLATE_PAYLOAD = {"external_id": "sales:overview", "name": "Sales overview", "spec": "template:\n  type: marketplace\n"}
+UI_PAGE_TEMPLATE_RESPONSE = {
+    **UI_PAGE_TEMPLATE_PAYLOAD,
+    "id": "4459bebd-7f92-443d-b216-289148606301",
+    "type": "marketplace",
+    "spec_json": {"template": {"type": "marketplace"}},
+    "ts_created": "2026-12-02T12:00:00Z",
+    "ts_updated": "2026-12-03T14:30:00+01:00",
+}
 ACTIVE_DRAFTS_PATH = "/dps/integration/data-products/v1/data-product/last-quarter-sales/active-drafts/"
 RELATED_FEEDS_PRODUCT_ID = "finance:sales#quarter"
 RELATED_FEEDS_PATH = "/dps/integration/data-products/v1/data-product/finance:sales%23quarter/related-feeds/"
@@ -4511,6 +4520,110 @@ class TestDataProductMethods:
         requests_mock.get(UI_PAGE_TEMPLATES_PATH, status_code=status_code, json=body)
         with pytest.raises(requests.HTTPError) as error:
             self.mock_data_product.get_ui_page_templates()
+        assert error.value.response is not None
+        assert error.value.response.status_code == status_code
+        assert error.value.response.json() == body
+
+    @pytest.mark.parametrize(
+        ("page_type", "external_id", "path"),
+        [
+            ("marketplace", "sales:overview", UI_PAGE_TEMPLATE_PATH),
+            ("data_product", "sales:Q1/Q2 ?#%", f"{UI_PAGE_TEMPLATES_PATH}sales:Q1%2FQ2%20%3F%23%25/"),
+        ],
+    )
+    def test_get_ui_page_template(self, requests_mock: Mocker, page_type: allie.UIPageTemplateType, external_id: str, path: str) -> None:
+        """Fetch one template by external ID and preserve the complete layout.
+
+        Args:
+            requests_mock: Fixture intercepting the GET to Alation.
+            page_type: Kind of page described by the template.
+            external_id: Unencoded identifier supplied by the caller.
+            path: Expected path with the identifier encoded as a single segment.
+
+        Returns:
+            None. Checks authentication, the exact URL, and the typed result.
+
+        See https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplaces/get_template.md
+        """
+        spec = f"# Sales layout\ntemplate:\n  type: {page_type}\n  panels:\n    mainPanel:\n      - type: heading\n        content: '# Sales'\n"
+        response = {
+            **UI_PAGE_TEMPLATE_RESPONSE,
+            "external_id": external_id,
+            "type": page_type,
+            "spec": spec,
+            "spec_json": yaml.safe_load(spec),
+        }
+        requests_mock.get(path, json=response, headers={"X-Next-Page": "/unexpected"})
+
+        template = self.mock_data_product.get_ui_page_template(external_id=external_id)
+
+        assert requests_mock.call_count == 1
+        request = requests_mock.last_request
+        assert request is not None
+        assert request.url == f"https://test.com{path}"
+        assert request.headers["TOKEN"] == "test-token"
+        assert isinstance(template, allie.UIPageTemplate)
+        assert asdict(template) == {
+            **response,
+            "ts_created": datetime(2026, 12, 2, 12, tzinfo=timezone.utc),
+            "ts_updated": datetime.fromisoformat("2026-12-03T14:30:00+01:00"),
+        }
+
+    @pytest.mark.parametrize("external_id", [None, 42, "", "  ", ".", ".."])
+    def test_get_ui_page_template_invalid_id(self, requests_mock: Mocker, external_id: object) -> None:
+        """Reject invalid template identifiers before sending a request.
+
+        Args:
+            requests_mock: Fixture intercepting any unintended requests.
+            external_id: Invalid identifier for the template lookup.
+
+        Returns:
+            None. Checks the validation error and absence of HTTP calls.
+
+        See https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplaces/get_template.md
+        """
+        with pytest.raises(InvalidPostBody, match="external_id"):
+            self.mock_data_product.get_ui_page_template(cast(str, external_id))
+        assert not requests_mock.called
+
+    @pytest.mark.parametrize("response", [[], "unexpected text", {}, {**UI_PAGE_TEMPLATE_RESPONSE, "spec_json": {"template": {"type": "data_product"}}}])
+    def test_get_ui_page_template_invalid_response(self, requests_mock: Mocker, response: object) -> None:
+        """Reject malformed successful responses to a template lookup.
+
+        Args:
+            requests_mock: Fixture intercepting the GET to Alation.
+            response: Unexpected JSON value, missing fields, or a mismatched page type.
+
+        Returns:
+            None. Checks that the error identifies the failed lookup.
+
+        See https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplaces/get_template.md
+        """
+        requests_mock.get(UI_PAGE_TEMPLATE_PATH, json=response)
+        with pytest.raises(ValueError, match="Invalid UI page template lookup response"):
+            self.mock_data_product.get_ui_page_template("sales:overview")
+
+    @pytest.mark.parametrize("status_code", [401, 403, 404, 422, 429, 500])
+    def test_get_ui_page_template_http_error(self, requests_mock: Mocker, status_code: int) -> None:
+        """Preserve Alation's response when a template lookup fails.
+
+        Args:
+            requests_mock: Fixture intercepting the GET to Alation.
+            status_code: HTTP error status documented for this endpoint.
+
+        Returns:
+            None. Checks the original status code and response body.
+
+        See https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplaces/get_template.md
+        """
+        body = (
+            {"detail": [{"loc": ["path", "external_id"], "msg": "Invalid identifier", "type": "value_error"}]}
+            if status_code == 422
+            else {"detail": "Template unavailable."}
+        )
+        requests_mock.get(UI_PAGE_TEMPLATE_PATH, status_code=status_code, json=body)
+        with pytest.raises(requests.HTTPError) as error:
+            self.mock_data_product.get_ui_page_template("sales:overview")
         assert error.value.response is not None
         assert error.value.response.status_code == status_code
         assert error.value.response.json() == body

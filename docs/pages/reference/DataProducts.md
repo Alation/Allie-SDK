@@ -25,7 +25,7 @@ The SDK uses the `/dps/integration/data-products/v1/` API namespace.
 - Data product sync configuration
 - On-demand drift checks for data product versions
 - Marketplace CRUD, product statistics, approval workflows, custom fields, domains, and filter options
-- Creating and listing UI page templates for data products and marketplaces
+- Creating, listing, and fetching UI page templates for data products and marketplaces
 - Publishing
 - Pending reviews for owned products
 - Approval workflow request listing and approval
@@ -121,7 +121,7 @@ Use `DataMarketplaceSpec` when creating or updating a marketplace.
 | `MarketplaceAggregationRule` | Aggregation type and optional parameters for a marketplace custom field. |
 | `DomainProductCount` | A marketplace domain or alias group, its ancestor titles, and its visible product count. |
 | `MarketplaceDomainsResponse` | One API page of domain counts with `count`, `next`, `previous`, and typed `results`. |
-| `UIPageTemplate` | Page layout returned by listing and in `JobDetails.result` after creation. Includes its UUID, external ID, display name, page type, YAML, parsed JSON, and timestamps. |
+| `UIPageTemplate` | Page layout returned by template lookups and listings. Creation returns the same model in `JobDetails.result`. Includes the UUID, external ID, display name, page type, YAML, parsed JSON, and timestamps. |
 | `JobDetails` | Operation `status`, optional message in `msg`, and method-specific response in `result`. |
 | `DataProductMarketplaceAssociation` | Marketplace and listing state attached to a product or version summary. |
 | `DataProductMarketplaceAssociationMarketplace` | Marketplace name and external ID for an association. |
@@ -1206,6 +1206,33 @@ raise `ValueError`, and HTTP failures raise `requests.HTTPError`.
 See Alation's [List UI page templates](https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplaces/list_templates.md) reference
 for `GET /dps/integration/data-products/v1/templates/`.
 
+### Get a UI Page Template
+
+```python
+get_ui_page_template(external_id: str) -> UIPageTemplate
+```
+
+Pass the `external_id` you chose when creating the template or read from
+`get_ui_page_templates()`. The separate `id` field holds Alation's internal UUID.
+The SDK encodes the external ID in the URL and returns one `UIPageTemplate`.
+
+```python
+template = alation.data_product.get_ui_page_template(external_id="sales:product-details")
+print(template.name, template.type, template.ts_updated)
+print(template.spec)  # Original YAML
+panels = template.spec_json["template"].get("panels", {})
+for component in panels.get("mainPanel", []):
+    print(component["type"])
+```
+
+Blank IDs, non-string values, `.` and `..` raise `InvalidPostBody` before the
+request. An unknown external ID raises `requests.HTTPError` with a 404 response.
+Other HTTP errors also preserve the original response. A malformed success
+response raises `ValueError`.
+
+See Alation's [Get a UI page template](https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplaces/get_template.md) reference
+for `GET /dps/integration/data-products/v1/templates/{external_id}/`.
+
 ### Marketplace Filters
 
 ```python
@@ -1660,6 +1687,14 @@ To see why `product` is an invalid template type, enable
 `LIST_UI_PAGE_TEMPLATES_INVALID_TYPE` in `[data_product_examples]` of
 `example_errors/config.ini` and run
 `example_errors/data_product/get_ui_page_templates_invalid_type.py`.
+
+To fetch one template, enable `FETCH_UI_PAGE_TEMPLATE` in `[data_product_examples]`
+of `examples/config.ini` and set `UI_PAGE_TEMPLATE_EXTERNAL_ID` in `[data_product]`.
+Enable `CREATE_UI_PAGE_TEMPLATE` in the same run to fetch the template you just created.
+
+To try a blank ID, enable `FETCH_UI_PAGE_TEMPLATE_INVALID_ID` in
+`[data_product_examples]` of `example_errors/config.ini` and run
+`example_errors/data_product/get_ui_page_template_invalid_id.py`.
 
 ### Validation Errors
 

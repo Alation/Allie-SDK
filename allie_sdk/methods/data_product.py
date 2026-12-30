@@ -1926,6 +1926,31 @@ class AlationDataProduct(RequestHandler):
             raise ValueError(message) from error
         return domains
 
+    @staticmethod
+    def _parse_ui_page_template(response: object, operation: str) -> UIPageTemplate:
+        """Validate a single template returned by Alation.
+
+        Args:
+            response: Decoded JSON from template creation or lookup.
+            operation: Name of the operation to include in validation errors.
+
+        Returns:
+            The UIPageTemplate with its original YAML and parsed layout.
+
+        Raises:
+            ValueError: If the response is malformed or missing required fields.
+
+        See https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplaces/get_template.md
+        """
+        try:
+            if not isinstance(response, dict):
+                raise ValueError("Expected a UI page template object.")
+            return UIPageTemplate.from_api_response(response)
+        except (TypeError, ValueError) as error:
+            message = f"Invalid UI page template {operation} response: {error}"
+            LOGGER.error(message)
+            raise ValueError(message) from error
+
     def create_ui_page_template(self, template: UIPageTemplateCreate) -> JobDetails:
         """Create a data product or marketplace page template for the current tenant.
 
@@ -1948,15 +1973,7 @@ class AlationDataProduct(RequestHandler):
         body = template.generate_api_payload()
         LOGGER.info(f"Creating UI page template {template.external_id!r}.")
         response = self.post(url="/dps/integration/data-products/v1/templates/", body=body)
-        try:
-            if not isinstance(response, dict):
-                raise ValueError("Expected a UI page template object.")
-            created_template = UIPageTemplate.from_api_response(response)
-        except (TypeError, ValueError) as error:
-            message = f"Invalid UI page template creation response: {error}"
-            LOGGER.error(message)
-            raise ValueError(message) from error
-
+        created_template = self._parse_ui_page_template(response, "creation")
         return JobDetails.from_api_response(self._map_request_success_to_job_details(response_data=created_template))
 
     def get_ui_page_templates(self, query_params: UIPageTemplateParams | None = None) -> list[UIPageTemplate]:
@@ -1995,6 +2012,36 @@ class AlationDataProduct(RequestHandler):
             message = f"Invalid UI page templates response: {error}"
             LOGGER.error(message)
             raise ValueError(message) from error
+
+    def get_ui_page_template(self, external_id: str) -> UIPageTemplate:
+        """Fetch a UI page template by its external identifier.
+
+        Args:
+            external_id: The template's external_id from creation or listing.
+
+        Returns:
+            A UIPageTemplate with the original YAML, parsed layout and timestamps.
+
+        Raises:
+            InvalidPostBody: If external_id is blank, a dot segment or not a string.
+            ValueError: If Alation returns a malformed template.
+            requests.HTTPError: If Alation rejects the request, including HTTP 404
+                for an unknown external ID.
+
+        See https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplaces/get_template.md
+        """
+        if not isinstance(external_id, str) or not external_id.strip() or external_id in (".", ".."):
+            message = "'external_id' must be a valid non-empty UI page template identifier."
+            LOGGER.error(message)
+            raise InvalidPostBody(message)
+
+        encoded_external_id = quote(external_id, safe=":")
+        LOGGER.info(f"Fetching UI page template {external_id!r}.")
+        response = self.get(
+            url=f"/dps/integration/data-products/v1/templates/{encoded_external_id}/",
+            pagination=False,
+        )
+        return self._parse_ui_page_template(response, "lookup")
 
     def get_marketplace_filter_options(self, marketplace_id: str) -> MarketplaceFilterOptions:
         """Get the filter groups enabled for a marketplace, in display order.

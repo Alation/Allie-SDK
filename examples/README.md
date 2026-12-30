@@ -36,6 +36,11 @@ set `UI_PAGE_TEMPLATE_NAME` and enable `CREATE_UI_PAGE_TEMPLATE`. The example re
 your own layout. Enable `LIST_UI_PAGE_TEMPLATES` to list templates after creation.
 The example leaves the new template in place.
 
+To retrieve one template, set `UI_PAGE_TEMPLATE_EXTERNAL_ID` to its external ID
+and enable `FETCH_UI_PAGE_TEMPLATE`. You can also enable creation and retrieval
+in the same run. The example logs the template details and component count for
+each panel.
+
 All reads and updates precede cleanup. Cleanup runs in this order when enabled:
 unpublish the product, delete the permission using its current role, delete the
 product version, delete the product, and delete the marketplace. Enable those

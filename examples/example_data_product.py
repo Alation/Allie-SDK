@@ -637,6 +637,17 @@ if example_switches.getboolean("LIST_UI_PAGE_TEMPLATES", fallback=False):
         logging.info(f"{template.name} ({template.external_id}, type={template.type}, created={template.ts_created.isoformat()})")
 
 # ================================
+# FETCH A UI PAGE TEMPLATE
+# ================================
+
+if example_switches.getboolean("FETCH_UI_PAGE_TEMPLATE", fallback=False):
+    page_template = alation.data_product.get_ui_page_template(external_id=data_product_settings["UI_PAGE_TEMPLATE_EXTERNAL_ID"])
+    panels = page_template.spec_json["template"].get("panels", {})
+    logging.info(f"Fetched {page_template.name} ({page_template.external_id}, type={page_template.type}, updated={page_template.ts_updated.isoformat()})")
+    for panel_name, components in panels.items():
+        logging.info(f"{panel_name} contains {len(components)} component(s).")
+
+# ================================
 # LIST MARKETPLACE FILTERS
 # ================================
 
