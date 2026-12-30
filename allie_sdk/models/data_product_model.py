@@ -5,7 +5,7 @@ import re
 from dataclasses import dataclass, field, fields
 from datetime import datetime
 from enum import Enum, IntEnum
-from typing import Any, Literal, Self, get_args
+from typing import Any, Literal, Self, get_args, override
 from uuid import UUID
 
 import yaml
@@ -511,6 +511,7 @@ class DataProductSpecDefinition(BaseClass):
     extensions: dict[str, Any] = field(default_factory=dict)
 
     @classmethod
+    @override
     def from_api_response(cls, body_params: dict[str, Any]) -> "DataProductSpecDefinition":
         """Preserve product extension values when loading a wire-format spec.
 
@@ -1444,6 +1445,7 @@ class DataProductNotificationParams(BaseParams):
     limit: int | None = None
     offset: int | None = None
 
+    @override
     def generate_params_dict(self) -> dict[str, str | int | bool]:
         """Validate and serialize the notification filters and page bounds.
 
@@ -1761,6 +1763,7 @@ class DataProductReviewsParams(BaseParams):
     items_limit: int | None = None
     include_contract_alerts: bool | None = None
 
+    @override
     def generate_params_dict(self) -> dict[str, int | bool]:
         """Validate and serialize the review query parameters.
 
@@ -2006,6 +2009,7 @@ class DataProductRelatedFeedsParams(BaseParams):
     limit: int | None = None
     offset: int | None = None
 
+    @override
     def generate_params_dict(self) -> dict[str, int]:
         """Validate and serialize the explicitly set page bounds.
 
@@ -2352,6 +2356,7 @@ class DataProductWorkflowRequestParams(BaseParams):
     limit: int | None = None
     offset: int | None = None
 
+    @override
     def generate_params_dict(self) -> dict[str, Any]:
         """Validate and serialize filters using the endpoint's offset key.
 
@@ -2869,6 +2874,7 @@ class MarketplaceDomainParams(BaseParams):
     limit: int | None = None
     offset: int | None = None
 
+    @override
     def generate_params_dict(self) -> dict[str, str | int | list[int]]:
         """Validate domain filters and serialize the supplied query parameters.
 
@@ -3132,6 +3138,7 @@ class UIPageTemplateParams(BaseParams):
 
     type: UIPageTemplateType | None = None
 
+    @override
     def generate_params_dict(self) -> dict[str, str]:
         """Validate the page type and omit an unset filter.
 
@@ -3227,6 +3234,7 @@ class DataProductParams(BaseParams):
     product_ids: list[str] = field(default_factory=list)
     group_by_product: bool | None = field(default=None)
 
+    @override
     def generate_params_dict(self) -> dict[str, Any]:
         """Generate query parameters for listing data products."""
 
@@ -3267,6 +3275,7 @@ class BookmarkedDataProductParams(BaseParams):
     offset: int | None = None
     show_pending_reviews: bool | None = None
 
+    @override
     def generate_params_dict(self) -> dict[str, str | int | bool]:
         """Validate and serialize the bookmark query parameters.
 
@@ -3306,6 +3315,7 @@ class DataMarketplaceParams(BaseParams):
     limit: int | None = field(default=None)
     offset: int | None = field(default=None)
 
+    @override
     def generate_params_dict(self) -> dict[str, Any]:
         """Generate query parameters for marketplace list and detail calls."""
 
@@ -3339,6 +3349,7 @@ class PublishedDataProductParams(BaseParams):
     custom_field: list[str] = field(default_factory=list)
     count: bool | None = None
 
+    @override
     def generate_params_dict(self) -> dict[str, Any]:
         """Build query parameters for published data product lists.
 
@@ -3372,6 +3383,7 @@ class DataProductPublishParams(BaseParams):
 
     version: str | None = field(default=None)
 
+    @override
     def generate_params_dict(self) -> dict[str, Any]:
         """Generate query parameters for publish and update-published calls."""
 
@@ -3444,6 +3456,7 @@ class DataProductSyncConfigResponse(BaseClass):
     auto_export_on_publish: bool
 
     @classmethod
+    @override
     def from_api_response(cls, body_params: dict[str, Any]) -> Self:
         """Validate the two sync settings returned by Alation before mapping them.
 
@@ -3484,11 +3497,11 @@ class DataProductVersionPartialUpdate(BaseClass):
     Unspecified fields are omitted from the payload. Pass None to send JSON null.
     """
 
-    status: DataProductVersionStatus | Literal[0, 1, 2, 3] | None | _Omitted = _Omitted.VALUE
-    chat_enabled: bool | None | _Omitted = _Omitted.VALUE
-    related_assets_enabled: bool | None | _Omitted = _Omitted.VALUE
-    delivery_systems_enabled: bool | None | _Omitted = _Omitted.VALUE
-    release_notes: str | None | _Omitted = _Omitted.VALUE
+    status: DataProductVersionStatus | Literal[0, 1, 2, 3] | _Omitted | None = _Omitted.VALUE
+    chat_enabled: bool | _Omitted | None = _Omitted.VALUE
+    related_assets_enabled: bool | _Omitted | None = _Omitted.VALUE
+    delivery_systems_enabled: bool | _Omitted | None = _Omitted.VALUE
+    release_notes: str | _Omitted | None = _Omitted.VALUE
 
     def generate_api_payload(self) -> dict[str, str | int | bool | None]:
         """Serialize the fields provided for the partial update.
@@ -3508,7 +3521,8 @@ class DataProductVersionPartialUpdate(BaseClass):
                 if item.name == "status":
                     if not isinstance(value, int) or isinstance(value, bool) or value not in DataProductVersionStatus:
                         raise InvalidPostBody("'status' must be a DataProductVersionStatus value (0, 1, 2, or 3).")
-                    value = int(value)
+                    if isinstance(value, DataProductVersionStatus):
+                        value = value.value
                 elif item.name == "release_notes":
                     if not isinstance(value, str):
                         raise InvalidPostBody("'release_notes' must be a string or null.")
@@ -3747,6 +3761,7 @@ class DataProductPermissionParams(BaseParams):
     object_id: str | None = field(default=None)
     role: str | None = field(default=None)
 
+    @override
     def generate_params_dict(self) -> dict[str, Any]:
         """Generate query parameters for listing permissions."""
 
