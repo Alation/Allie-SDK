@@ -183,7 +183,12 @@ def build_permission() -> DataProductPermission:
 
 
 class TestDataProductMethods:
-    def setup_method(self):
+    def setup_method(self) -> None:
+        """Create a fresh Data Products client for each test.
+
+        Returns:
+            None. Stores the client on the test instance.
+        """
         self.mock_data_product = AlationDataProduct(
             access_token="test-token",
             session=requests.session(),
@@ -2685,7 +2690,17 @@ class TestDataProductMethods:
         assert payload["product"]["productId"] == "finance:last_quarter_sales"
         assert payload["product"]["recordSets"]["sales"]["schema"][0]["name"] == "month"
 
-    def test_create_data_product_from_yaml_string(self, requests_mock):
+    def test_create_data_product_from_yaml_string(self, requests_mock: Mocker) -> None:
+        """Verify that product creation sends the original YAML string unchanged.
+
+        Args:
+            requests_mock: Fixture intercepting the creation request.
+
+        Returns:
+            None. Checks the request body and YAML content type.
+
+        See https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/data-products/create_data_product
+        """
         requests_mock.register_uri(
             method="POST",
             url="/dps/integration/data-products/v1/data-product/",
@@ -2783,7 +2798,12 @@ class TestDataProductMethods:
         ],
     )
     def test_partial_update_data_product_validates_arguments(
-        self, requests_mock: Mocker, product_id: str, update: Any, error: type[Exception], message: str
+        self,
+        requests_mock: Mocker,
+        product_id: str,
+        update: allie.DataProductVersionPartialUpdate | dict[str, bool] | None,
+        error: type[Exception],
+        message: str,
     ) -> None:
         """Reject missing or unsupported arguments before making a request.
 
@@ -2798,7 +2818,7 @@ class TestDataProductMethods:
             None. Assertions check the local error and absence of a request.
         """
         with pytest.raises(error, match=message):
-            self.mock_data_product.partial_update_data_product(product_id, update)
+            self.mock_data_product.partial_update_data_product(product_id, cast(allie.DataProductVersionPartialUpdate, update))
 
         assert not requests_mock.called
 
@@ -5359,7 +5379,18 @@ class TestDataProductMethods:
                 "finance:public", DataProductSearchQuery(user_query="Sales data")
             )
 
-    def test_permission_endpoints(self, requests_mock):
+    def test_permission_endpoints(self, requests_mock: Mocker) -> None:
+        """Exercise permission listing, creation, updates, deletion and effective access.
+
+        Args:
+            requests_mock: Fixture intercepting the permission requests.
+
+        Returns:
+            None. Checks roles, job statuses, filters and the assignment payload.
+
+        See https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/permissions/list_permissions
+        See https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/permissions/get_user_permissions
+        """
         requests_mock.register_uri(
             method="GET",
             url="/dps/integration/data-products/v1/data-products/permissions/",
