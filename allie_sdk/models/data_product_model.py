@@ -1,6 +1,7 @@
 """Alation Data Products API data models."""
 
 import logging
+import re
 from dataclasses import dataclass, field, fields
 from datetime import datetime
 from enum import Enum, IntEnum
@@ -2992,6 +2993,64 @@ class MarketplaceDomainsResponse(BaseClass):
 
 
 UIPageTemplateType = Literal["data_product", "marketplace"]
+
+
+@dataclass(kw_only=True)
+class UIPageTemplateCreate(BaseClass):
+    """Define a UI page template for the current tenant.
+
+    Attributes:
+        external_id: Tenant-wide unique identifier of 1 to 300 characters.
+        name: Display name of 1 to 255 characters.
+        spec: YAML document containing the page type in template.type.
+
+    See https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplaces/create_template.md
+    """
+
+    external_id: str
+    name: str
+    spec: str
+
+    def generate_api_payload(self) -> dict[str, str]:
+        """Validate the creation fields and keep the original YAML intact.
+
+        Args:
+            self: Template definition to send to Alation.
+
+        Returns:
+            JSON body with the external ID, display name and YAML specification.
+
+        Raises:
+            InvalidPostBody: If a field, the YAML syntax or the page type is invalid.
+
+        See https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplaces/create_template.md
+        """
+        if not isinstance(self.external_id, str) or not re.fullmatch(r"[.\w:-]{1,300}", self.external_id):
+            message = "UI page template 'external_id' must contain 1 to 300 letters, digits, underscores, periods, colons or hyphens."
+            LOGGER.error(message)
+            raise InvalidPostBody(message)
+        if not isinstance(self.name, str) or not 1 <= len(self.name) <= 255:
+            message = "UI page template 'name' must be a string of 1 to 255 characters."
+            LOGGER.error(message)
+            raise InvalidPostBody(message)
+        if not isinstance(self.spec, str) or not self.spec.strip():
+            message = "UI page template 'spec' must be a non-empty YAML string."
+            LOGGER.error(message)
+            raise InvalidPostBody(message)
+
+        try:
+            specification = yaml.safe_load(self.spec)
+        except (yaml.YAMLError, ValueError, OverflowError) as error:
+            message = "UI page template 'spec' must contain valid YAML."
+            LOGGER.error(message)
+            raise InvalidPostBody(message) from error
+        template = specification.get("template") if isinstance(specification, dict) else None
+        if not isinstance(template, dict) or template.get("type") not in get_args(UIPageTemplateType):
+            message = "UI page template 'spec.template.type' must be 'data_product' or 'marketplace'."
+            LOGGER.error(message)
+            raise InvalidPostBody(message)
+
+        return {"external_id": self.external_id, "name": self.name, "spec": self.spec}
 
 
 @dataclass(kw_only=True)

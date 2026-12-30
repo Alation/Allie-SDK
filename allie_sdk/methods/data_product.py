@@ -65,6 +65,7 @@ from ..models.data_product_model import (
     MarketplaceFilterOptions,
     PublishedDataProductParams,
     UIPageTemplate,
+    UIPageTemplateCreate,
     UIPageTemplateParams,
 )
 from ..models.job_model import JobDetails
@@ -1924,6 +1925,39 @@ class AlationDataProduct(RequestHandler):
             LOGGER.error(message)
             raise ValueError(message) from error
         return domains
+
+    def create_ui_page_template(self, template: UIPageTemplateCreate) -> JobDetails:
+        """Create a data product or marketplace page template for the current tenant.
+
+        Args:
+            template: External ID, display name and YAML specification. Alation
+                derives the page type from template.type in the YAML.
+
+        Returns:
+            Successful JobDetails with the created UIPageTemplate in result.
+
+        Raises:
+            UnsupportedPostBody: If template is not a UIPageTemplateCreate.
+            InvalidPostBody: If the creation fields or YAML page type are invalid.
+            ValueError: If Alation returns a malformed template.
+            requests.HTTPError: If Alation rejects the request.
+
+        See https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplaces/create_template.md
+        """
+        validate_rest_payload(payload=[template], expected_types=(UIPageTemplateCreate,))
+        body = template.generate_api_payload()
+        LOGGER.info(f"Creating UI page template {template.external_id!r}.")
+        response = self.post(url="/dps/integration/data-products/v1/templates/", body=body)
+        try:
+            if not isinstance(response, dict):
+                raise ValueError("Expected a UI page template object.")
+            created_template = UIPageTemplate.from_api_response(response)
+        except (TypeError, ValueError) as error:
+            message = f"Invalid UI page template creation response: {error}"
+            LOGGER.error(message)
+            raise ValueError(message) from error
+
+        return JobDetails.from_api_response(self._map_request_success_to_job_details(response_data=created_template))
 
     def get_ui_page_templates(self, query_params: UIPageTemplateParams | None = None) -> list[UIPageTemplate]:
         """List UI page templates for the current tenant, newest first.

@@ -1713,6 +1713,61 @@ class TestDataProductModels:
         with pytest.raises(ValueError, match=field_name):
             allie.DomainProductCount.from_api_response({**row, field_name: value})
 
+    @pytest.mark.parametrize(("external_id", "name"), [("a", "A"), ("sales:us.v1_" + "x" * 288, "X" * 255), ("sales-details", "Sales details")])
+    def test_ui_page_template_create_payload(self, external_id: str, name: str) -> None:
+        """Accept the documented field limits and preserve YAML text verbatim.
+
+        Args:
+            external_id: Valid identifier including allowed punctuation.
+            name: Template display name.
+
+        Returns:
+            None. Checks that only the three writable fields are serialized.
+
+        See https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplaces/create_template.md
+        """
+        payload = {"external_id": external_id, "name": name, "spec": UI_PAGE_TEMPLATE["spec"]}
+        assert allie.UIPageTemplateCreate(**payload).generate_api_payload() == payload
+
+    @pytest.mark.parametrize(
+        ("field_name", "value"),
+        [
+            ("external_id", ""),
+            ("external_id", 42),
+            ("external_id", "x" * 301),
+            ("external_id", "sales team"),
+            ("external_id", "sales/overview"),
+            ("external_id", "sales\n"),
+            ("name", ""),
+            ("name", None),
+            ("name", "X" * 256),
+            ("spec", ""),
+            ("spec", "  \n"),
+            ("spec", {"template": {"type": "marketplace"}}),
+            ("spec", "template: ["),
+            ("spec", "- template"),
+            ("spec", "type: marketplace"),
+            ("spec", "template: {}"),
+            ("spec", "template: {type: product}"),
+        ],
+    )
+    def test_ui_page_template_create_invalid_field(self, field_name: str, value: object) -> None:
+        """Validate creation fields, YAML syntax and the nested page type.
+
+        Args:
+            field_name: Request field to replace.
+            value: Invalid input for that field.
+
+        Returns:
+            None. Checks that the SDK identifies the invalid field.
+
+        See https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplaces/create_template.md
+        """
+        payload = {key: UI_PAGE_TEMPLATE[key] for key in ("external_id", "name", "spec")}
+        payload[field_name] = value
+        with pytest.raises(InvalidPostBody, match=field_name):
+            allie.UIPageTemplateCreate(**payload).generate_api_payload()
+
     @pytest.mark.parametrize("page_type", ["product", "", " ", "MARKETPLACE", False, 1, []])
     def test_ui_page_template_params_invalid_type(self, page_type: object) -> None:
         """Reject unsupported filters, including empty values.

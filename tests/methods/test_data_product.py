@@ -56,6 +56,7 @@ MARKETPLACE_CUSTOM_FIELD_ID = "4459bebd-7f92-443d-b216-289148606301"
 MARKETPLACE_CUSTOM_FIELD_PATH = f"{MARKETPLACE_CUSTOM_FIELDS_PATH}{MARKETPLACE_CUSTOM_FIELD_ID}/"
 MARKETPLACE_DOMAINS_PATH = "/dps/integration/data-products/v1/marketplace/finance:public/domains/"
 UI_PAGE_TEMPLATES_PATH = "/dps/integration/data-products/v1/templates/"
+UI_PAGE_TEMPLATE_PAYLOAD = {"external_id": "sales:overview", "name": "Sales overview", "spec": "template:\n  type: marketplace\n"}
 ACTIVE_DRAFTS_PATH = "/dps/integration/data-products/v1/data-product/last-quarter-sales/active-drafts/"
 RELATED_FEEDS_PRODUCT_ID = "finance:sales#quarter"
 RELATED_FEEDS_PATH = "/dps/integration/data-products/v1/data-product/finance:sales%23quarter/related-feeds/"
@@ -4288,6 +4289,107 @@ class TestDataProductMethods:
         requests_mock.get(MARKETPLACE_DOMAINS_PATH, status_code=status_code, json=body)
         with pytest.raises(requests.HTTPError) as error:
             self.mock_data_product.get_marketplace_domains("finance:public")
+        assert error.value.response is not None
+        assert error.value.response.status_code == status_code
+        assert error.value.response.json() == body
+
+    @pytest.mark.parametrize("page_type", ["data_product", "marketplace"])
+    def test_create_ui_page_template(self, requests_mock: Mocker, page_type: allie.UIPageTemplateType) -> None:
+        """Post the original YAML in JSON and return the complete created template.
+
+        Args:
+            requests_mock: Fixture intercepting the POST to Alation.
+            page_type: Page kind declared only in the YAML.
+
+        Returns:
+            None. Checks authentication, the exact request and the typed job result.
+
+        See https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplaces/create_template.md
+        """
+        spec = f"# Sales layout\ntemplate:\n  type: {page_type}\n  panels:\n    mainPanel:\n      - type: heading\n        content: '# Sales'\n"
+        payload = {**UI_PAGE_TEMPLATE_PAYLOAD, "spec": spec}
+        response = {
+            **payload,
+            "id": "4459bebd-7f92-443d-b216-289148606301",
+            "type": page_type,
+            "spec_json": yaml.safe_load(spec),
+            "ts_created": "2026-12-02T12:00:00Z",
+            "ts_updated": "2026-12-02T12:00:00Z",
+        }
+        requests_mock.post(UI_PAGE_TEMPLATES_PATH, status_code=201, json=response)
+
+        job = self.mock_data_product.create_ui_page_template(template=allie.UIPageTemplateCreate(**payload))
+
+        assert requests_mock.call_count == 1
+        request = requests_mock.last_request
+        assert request is not None
+        assert request.url == f"https://test.com{UI_PAGE_TEMPLATES_PATH}"
+        assert request.headers["TOKEN"] == "test-token"
+        assert request.headers["Content-Type"].startswith("application/json")
+        assert request.json() == payload
+        assert isinstance(job, JobDetails)
+        assert job.status == "successful"
+        assert isinstance(job.result, allie.UIPageTemplate)
+        created_at = datetime(2026, 12, 2, 12, tzinfo=timezone.utc)
+        assert asdict(job.result) == {**response, "ts_created": created_at, "ts_updated": created_at}
+
+    def test_create_ui_page_template_invalid_arguments(self, requests_mock: Mocker) -> None:
+        """Reject unsupported bodies and invalid templates before making a request.
+
+        Args:
+            requests_mock: Fixture intercepting any unintended HTTP requests.
+
+        Returns:
+            None. Checks the exception types and that no request was sent.
+
+        See https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplaces/create_template.md
+        """
+        with pytest.raises(UnsupportedPostBody, match="UIPageTemplateCreate"):
+            self.mock_data_product.create_ui_page_template(UI_PAGE_TEMPLATE_PAYLOAD)  # type: ignore[arg-type]
+        template = allie.UIPageTemplateCreate(**UI_PAGE_TEMPLATE_PAYLOAD)
+        template.spec = "template: {type: product}"
+        with pytest.raises(InvalidPostBody, match=r"template\.type"):
+            self.mock_data_product.create_ui_page_template(template)
+        assert requests_mock.call_count == 0
+
+    @pytest.mark.parametrize("response", [[], {"id": "4459bebd-7f92-443d-b216-289148606301"}])
+    def test_create_ui_page_template_invalid_response(self, requests_mock: Mocker, response: object) -> None:
+        """Reject malformed HTTP 201 responses before returning a successful job.
+
+        Args:
+            requests_mock: Fixture intercepting the POST to Alation.
+            response: Unexpected JSON value or incomplete template.
+
+        Returns:
+            None. Checks that the error identifies the failed operation.
+
+        See https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplaces/create_template.md
+        """
+        requests_mock.post(UI_PAGE_TEMPLATES_PATH, status_code=201, json=response)
+        with pytest.raises(ValueError, match="Invalid UI page template creation response"):
+            self.mock_data_product.create_ui_page_template(allie.UIPageTemplateCreate(**UI_PAGE_TEMPLATE_PAYLOAD))
+
+    @pytest.mark.parametrize("status_code", [401, 403, 422, 429, 500])
+    def test_create_ui_page_template_http_error(self, requests_mock: Mocker, status_code: int) -> None:
+        """Preserve Alation's error details when template creation fails.
+
+        Args:
+            requests_mock: Fixture intercepting the POST to Alation.
+            status_code: Documented error status returned by Alation.
+
+        Returns:
+            None. Checks the original status code and error body.
+
+        See https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplaces/create_template.md
+        """
+        body = (
+            {"detail": [{"loc": ["body", "spec"], "msg": "Invalid layout", "type": "value_error"}]}
+            if status_code == 422
+            else {"detail": "Template creation failed."}
+        )
+        requests_mock.post(UI_PAGE_TEMPLATES_PATH, status_code=status_code, json=body)
+        with pytest.raises(requests.HTTPError) as error:
+            self.mock_data_product.create_ui_page_template(allie.UIPageTemplateCreate(**UI_PAGE_TEMPLATE_PAYLOAD))
         assert error.value.response is not None
         assert error.value.response.status_code == status_code
         assert error.value.response.json() == body

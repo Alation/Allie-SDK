@@ -8,7 +8,7 @@ Adjust the config settings in each example file. Each file will list any prerequ
 ## Data Products example
 
 `example_data_product.py` demonstrates product and marketplace CRUD, version
-management, publishing, workflow approvals, search, standards checks, reviews,
+management, UI page templates, publishing, workflow approvals, search, standards checks, reviews,
 bookmarks, and permissions.
 
 Copy the `[data_product]` and `[data_product_examples]` sections from
@@ -29,6 +29,12 @@ to the latest version. Set `VERSION_STATUS=ready` and enable
 `UPDATE_DATA_PRODUCT_VERSION_STATUS` before publishing a draft version.
 For permission examples, set `PERMISSION_SUBJECT_ID` to an existing test user or
 group other than your own account.
+
+To create a UI page template, choose a tenant-wide unique `UI_PAGE_TEMPLATE_EXTERNAL_ID`,
+set `UI_PAGE_TEMPLATE_NAME` and enable `CREATE_UI_PAGE_TEMPLATE`. The example reads
+`sample_ui_page_template.yaml` by default. Set `UI_PAGE_TEMPLATE_SPEC_PATH` to use
+your own layout. Enable `LIST_UI_PAGE_TEMPLATES` to list templates after creation.
+The example leaves the new template in place.
 
 All reads and updates precede cleanup. Cleanup runs in this order when enabled:
 unpublish the product, delete the permission using its current role, delete the

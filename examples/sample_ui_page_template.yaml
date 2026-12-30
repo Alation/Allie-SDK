@@ -1,0 +1,10 @@
+template:
+  type: data_product
+  panels:
+    mainPanel:
+      - type: field
+        id: x-business-purpose
+        fieldType: markdown
+        en:
+          label: Business purpose
+          helpText: Describe how the sales team uses this data product.

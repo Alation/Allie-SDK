@@ -286,6 +286,7 @@ from .models import (
     TrustCheckFlagParams,
     TrustCheckFlagSubject,
     UIPageTemplate as UIPageTemplate,
+    UIPageTemplateCreate as UIPageTemplateCreate,
     UIPageTemplateParams as UIPageTemplateParams,
     UIPageTemplateType as UIPageTemplateType,
     DataDictionaryItem,

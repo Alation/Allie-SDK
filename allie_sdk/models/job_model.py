@@ -21,6 +21,7 @@ from .data_product_model import (
     DataProductSyncConfigResponse,
     DataProductWorkflowRequest,
     MarketplaceCustomField,
+    UIPageTemplate,
 )
 
 
@@ -57,6 +58,7 @@ type _JobResult = (
     | DataProductSyncConfigResponse
     | DataProductWorkflowRequest
     | MarketplaceCustomField
+    | UIPageTemplate
     | AlationAIDataProductTask
     | AlationAIGenerateRelationshipsResponse
     | AlationAIReviseDataProductResponse

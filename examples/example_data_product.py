@@ -6,7 +6,7 @@ Configure the ``config.ini`` file beside this script before running it:
 - ``[data_product]``: schema and example item types, product/version/marketplace IDs, JSON spec definitions,
   update values, search text, pagination, bookmark, review and workflow filters,
   notification ID, content, creation options, list filters, and email settings,
-  marketplace custom field definition, ID and changes, domain and listing filters, UI page template type,
+  marketplace custom field definition, ID and changes, domain and listing filters, UI page template ID, name, YAML path and type filter,
   approval request ID and comment, and permission subject.
 - ``[data_product_examples]``: switches selecting the examples to run.
 
@@ -606,6 +606,24 @@ if example_switches.getboolean("LIST_MARKETPLACE_DOMAINS", fallback=False):
     for domain in domains:
         domain_path = " / ".join([*domain.ancestor_titles, domain.name or f"Domain {domain.domain_id}"])
         logging.info(f"{domain_path} (ID {domain.domain_id}, group {domain.domain_ids}, visible products={domain.product_count})")
+
+# ================================
+# CREATE A UI PAGE TEMPLATE
+# ================================
+
+if example_switches.getboolean("CREATE_UI_PAGE_TEMPLATE", fallback=False):
+    template_path = config_path.parent / data_product_settings["UI_PAGE_TEMPLATE_SPEC_PATH"]
+    template_job = alation.data_product.create_ui_page_template(
+        template=allie.UIPageTemplateCreate(
+            external_id=data_product_settings["UI_PAGE_TEMPLATE_EXTERNAL_ID"],
+            name=data_product_settings["UI_PAGE_TEMPLATE_NAME"],
+            spec=template_path.read_text(encoding="utf-8"),
+        ),
+    )
+    created_template = template_job.result
+    if not isinstance(created_template, allie.UIPageTemplate):
+        raise TypeError("Expected a UIPageTemplate in the creation result.")
+    logging.info(f"Created {created_template.type} template {created_template.name} (ID {created_template.id}, external ID {created_template.external_id}).")
 
 # ================================
 # LIST UI PAGE TEMPLATES

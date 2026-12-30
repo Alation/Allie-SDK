@@ -25,7 +25,7 @@ The SDK uses the `/dps/integration/data-products/v1/` API namespace.
 - Data product sync configuration
 - On-demand drift checks for data product versions
 - Marketplace CRUD, product statistics, approval workflows, custom fields, domains, and filter options
-- UI page templates for data products and marketplaces
+- Creating and listing UI page templates for data products and marketplaces
 - Publishing
 - Pending reviews for owned products
 - Approval workflow request listing and approval
@@ -121,7 +121,7 @@ Use `DataMarketplaceSpec` when creating or updating a marketplace.
 | `MarketplaceAggregationRule` | Aggregation type and optional parameters for a marketplace custom field. |
 | `DomainProductCount` | A marketplace domain or alias group, its ancestor titles, and its visible product count. |
 | `MarketplaceDomainsResponse` | One API page of domain counts with `count`, `next`, `previous`, and typed `results`. |
-| `UIPageTemplate` | Page layout with its UUID, external ID, display name, page type, YAML, parsed JSON, and timestamps. |
+| `UIPageTemplate` | Page layout returned by listing and in `JobDetails.result` after creation. Includes its UUID, external ID, display name, page type, YAML, parsed JSON, and timestamps. |
 | `JobDetails` | Operation `status`, optional message in `msg`, and method-specific response in `result`. |
 | `DataProductMarketplaceAssociation` | Marketplace and listing state attached to a product or version summary. |
 | `DataProductMarketplaceAssociationMarketplace` | Marketplace name and external ID for an association. |
@@ -146,6 +146,7 @@ Use `DataMarketplaceSpec` when creating or updating a marketplace.
 | `MarketplaceCustomFieldUpdate` | Changes to send to `update_marketplace_custom_field`. |
 | `MarketplaceAggregationRuleCreate` | Aggregation type and optional parameters for creating or updating a field. |
 | `MarketplaceDomainParams` | Domain selection, listing status, sort order, and page bounds for `get_marketplace_domains`. |
+| `UIPageTemplateCreate` | External ID, name and YAML specification for `create_ui_page_template`. |
 | `UIPageTemplateParams` | Optional page type filter for `get_ui_page_templates`. |
 | `UIPageTemplateType` | Type hint for the two valid page types, `"data_product"` and `"marketplace"`. |
 | `PublishedDataProductParams` | Pagination, badge, owner, pick-list custom field, and visit count options for `get_published_data_products`. |
@@ -1116,6 +1117,59 @@ Adding those counts together would count the same products twice.
 See Alation's [List a marketplace's domains](https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplaces/list_marketplace_domains.md) reference
 for `GET /dps/integration/data-products/v1/marketplace/{external_marketplace_id}/domains/`.
 
+### Create a UI Page Template
+
+```python
+create_ui_page_template(template: UIPageTemplateCreate) -> JobDetails
+```
+
+You need admin access to at least one marketplace. Choose an `external_id`
+unique within your tenant. It can contain 1 to 300 letters, digits, underscores,
+periods, colons or hyphens. The display `name` must contain 1 to 255 characters.
+
+Pass the layout as a YAML string in `spec`. Alation reads the page type from
+`template.type` in the YAML. Set it to `data_product` or `marketplace`.
+The SDK sends only `external_id`, `name` and `spec` in the JSON body.
+
+This example adds a business purpose field to the main panel of a data product page.
+
+```python
+layout = """\
+template:
+  type: data_product
+  panels:
+    mainPanel:
+      - type: field
+        id: x-business-purpose
+        fieldType: markdown
+        en:
+          label: Business purpose
+"""
+job = alation.data_product.create_ui_page_template(
+    template=allie.UIPageTemplateCreate(
+        external_id="sales:product-details",
+        name="Sales product details",
+        spec=layout,
+    ),
+)
+created = job.result
+print(created.id, created.external_id, created.type)
+print(created.spec_json["template"]["panels"]["mainPanel"])
+```
+
+On HTTP 201, `job.status` is `"successful"` and `job.result` is a
+`UIPageTemplate`. The SDK preserves the YAML in `spec` and exposes the
+parsed layout in `spec_json`. Use `get_spec(item_type="template")` to check
+which panels and components each page type supports.
+
+The SDK raises `UnsupportedPostBody` for a different request model and
+`InvalidPostBody` for invalid fields, malformed YAML or a missing or unsupported
+page type. Alation validates the layout. HTTP errors raise `requests.HTTPError`
+with the original response, and a malformed success response raises `ValueError`.
+
+See Alation's [Create a UI page template](https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplaces/create_template.md) reference
+for `POST /dps/integration/data-products/v1/templates/`.
+
 ### List UI Page Templates
 
 ```python
@@ -1584,6 +1638,18 @@ To try an invalid page size, enable `LIST_MARKETPLACE_DOMAINS_INVALID_LIMIT`
 in `[data_product_examples]` of `example_errors/config.ini` and run
 `example_errors/data_product/get_marketplace_domains_invalid_limit.py`.
 The SDK raises `ValueError` before sending a request.
+
+To create a template, enable `CREATE_UI_PAGE_TEMPLATE` in `[data_product_examples]`
+of `examples/config.ini`. Set `UI_PAGE_TEMPLATE_EXTERNAL_ID`, `UI_PAGE_TEMPLATE_NAME`
+and `UI_PAGE_TEMPLATE_SPEC_PATH` in `[data_product]`. The example resolves the
+YAML path relative to the configuration file and defaults to
+`sample_ui_page_template.yaml`. Enable listing in the same run to see the new
+template. Disable creation before rerunning with the same external ID.
+
+To try an invalid external ID, enable `CREATE_UI_PAGE_TEMPLATE_INVALID_ID` in
+`[data_product_examples]` of `example_errors/config.ini` and run
+`example_errors/data_product/create_ui_page_template_invalid_id.py`.
+The SDK rejects the slash in `sales/overview` before sending a request.
 
 To list UI page templates, enable `LIST_UI_PAGE_TEMPLATES` in
 `[data_product_examples]` of `examples/config.ini`. Leave `UI_PAGE_TEMPLATE_TYPE`
