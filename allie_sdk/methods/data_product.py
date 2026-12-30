@@ -746,6 +746,23 @@ class AlationDataProduct(RequestHandler):
 
         LOGGER.info(f"Deleting notification {notification_uuid} for data product {product_id!r} (permanent={permanent}).")
         response = self.delete(url=f"{url}/{notification_uuid}", query_params={"permanent": "true"} if permanent else None)
+        return self._parse_deletion_job(response)
+
+    @staticmethod
+    def _parse_deletion_job(response: object) -> JobDetails:
+        """Convert a DELETE job to JobDetails, mapping an empty HTTP 204 body to None.
+
+        Args:
+            response: Job dictionary returned by the synchronous DELETE handler.
+
+        Returns:
+            JobDetails with any response content preserved in result.
+
+        Raises:
+            TypeError: If the handler did not return a job dictionary.
+
+        Official documentation: https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplaces/delete_marketplace_custom_field.md
+        """
         if not isinstance(response, dict):
             message = "Expected a job details dictionary from the delete request handler."
             LOGGER.error(message)
@@ -1779,6 +1796,30 @@ class AlationDataProduct(RequestHandler):
             LOGGER.error(message)
             raise ValueError(message) from error
 
+    def _marketplace_custom_field_path(self, marketplace_id: str, field_id: str) -> str:
+        """Build the shared path for updating or deleting a marketplace custom field.
+
+        Args:
+            marketplace_id: External identifier of the marketplace.
+            field_id: UUID string from MarketplaceCustomField.id.
+
+        Returns:
+            Relative API path with the encoded marketplace ID and canonical field UUID.
+
+        Raises:
+            InvalidPostBody: If either identifier is invalid.
+
+        Official documentation: https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplaces/delete_marketplace_custom_field.md
+        """
+        encoded_marketplace_id = self._encode_marketplace_id(marketplace_id)
+        try:
+            field_uuid = UUID(field_id)
+        except (AttributeError, TypeError, ValueError) as error:
+            message = "'field_id' must be a valid custom field UUID string."
+            LOGGER.error(message)
+            raise InvalidPostBody(message) from error
+        return f"/dps/integration/data-products/v1/marketplace/{encoded_marketplace_id}/custom-fields/{field_uuid}/"
+
     def update_marketplace_custom_field(
         self,
         marketplace_id: str,
@@ -1803,22 +1844,34 @@ class AlationDataProduct(RequestHandler):
 
         Official documentation: https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplaces/update_marketplace_custom_field.md
         """
-        encoded_marketplace_id = self._encode_marketplace_id(marketplace_id)
-        try:
-            field_uuid = UUID(field_id)
-        except (AttributeError, TypeError, ValueError) as error:
-            message = "'field_id' must be a valid custom field UUID string."
-            LOGGER.error(message)
-            raise InvalidPostBody(message) from error
+        url = self._marketplace_custom_field_path(marketplace_id, field_id)
         validate_rest_payload(payload=[custom_field], expected_types=(MarketplaceCustomFieldUpdate,))
         body = custom_field.generate_api_payload()
 
-        LOGGER.info(f"Updating custom field {field_uuid} for marketplace {marketplace_id!r}.")
-        response = self.put(
-            url=f"/dps/integration/data-products/v1/marketplace/{encoded_marketplace_id}/custom-fields/{field_uuid}/",
-            body=body,
-        )
+        LOGGER.info(f"Updating custom field {field_id!r} for marketplace {marketplace_id!r}.")
+        response = self.put(url=url, body=body)
         return self._marketplace_custom_field_job(response, "update")
+
+    def delete_marketplace_custom_field(self, marketplace_id: str, field_id: str) -> JobDetails:
+        """Delete a custom field definition from a marketplace.
+
+        Args:
+            marketplace_id: External identifier of the marketplace.
+            field_id: UUID string from MarketplaceCustomField.id.
+
+        Returns:
+            Successful JobDetails with result set to None for HTTP 204.
+
+        Raises:
+            InvalidPostBody: If the marketplace identifier or field UUID is invalid.
+            TypeError: If the DELETE handler did not return a job dictionary.
+            requests.HTTPError: If Alation rejects the deletion.
+
+        Official documentation: https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplaces/delete_marketplace_custom_field.md
+        """
+        url = self._marketplace_custom_field_path(marketplace_id, field_id)
+        LOGGER.info(f"Deleting custom field {field_id!r} from marketplace {marketplace_id!r}.")
+        return self._parse_deletion_job(self.delete(url=url))
 
     def get_marketplace_domains(
         self,

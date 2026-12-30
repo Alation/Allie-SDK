@@ -1038,6 +1038,32 @@ raise `requests.HTTPError`.
 See Alation's [Update a custom field](https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplaces/update_marketplace_custom_field.md) reference
 for `PUT /dps/integration/data-products/v1/marketplace/{external_marketplace_id}/custom-fields/{field_id}/`.
 
+#### Delete a Marketplace Custom Field
+
+```python
+delete_marketplace_custom_field(marketplace_id: str, field_id: str) -> JobDetails
+```
+
+Pass the external marketplace ID and the UUID of the field definition to remove.
+Use the field's `id` from `get_marketplace_custom_fields()` or the creation job's
+`result.id`. The separate `related_field_id` identifies a linked Alation field.
+
+```python
+job = alation.data_product.delete_marketplace_custom_field(
+    marketplace_id="finance:public",
+    field_id="4459bebd-7f92-443d-b216-289148606301",
+)
+print(job.status)
+```
+
+The SDK sends a DELETE without a request body. On HTTP 204, `job.status` is
+`"successful"` and `job.result` is `None`. An invalid marketplace ID or field
+UUID raises `InvalidPostBody` before the request. HTTP failures, including
+404 for a missing marketplace or field, raise `requests.HTTPError`.
+
+See Alation's [Delete a custom field](https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplaces/delete_marketplace_custom_field.md) reference
+for `DELETE /dps/integration/data-products/v1/marketplace/{external_marketplace_id}/custom-fields/{field_id}/`.
+
 ### Marketplace Domains
 
 ```python
@@ -1481,6 +1507,13 @@ and the `MARKETPLACE_CUSTOM_FIELD_UPDATE` JSON object in `[data_product]` of
 If creation is also enabled, the update uses the newly created field's UUID
 instead of the configured ID. Listing runs between creation and update.
 
+To delete a field during cleanup, set `MARKETPLACE_ID` and
+`MARKETPLACE_CUSTOM_FIELD_ID` in `[data_product]` and enable
+`DELETE_MARKETPLACE_CUSTOM_FIELD` in `[data_product_examples]`. This switch
+defaults to `False`. To try the full lifecycle with a disposable field,
+enable creation, listing, update, and deletion together. The script uses the
+new field's UUID for both the update and deletion, even if an ID is configured.
+
 To try a name longer than 255 characters, enable
 `CREATE_MARKETPLACE_CUSTOM_FIELD_INVALID_NAME` in `[data_product_examples]` of
 `example_errors/config.ini` and run
@@ -1495,6 +1528,12 @@ To try an invalid field UUID, enable `UPDATE_MARKETPLACE_CUSTOM_FIELD_INVALID_ID
 in `[data_product_examples]` of `example_errors/config.ini` and run
 `example_errors/data_product/update_marketplace_custom_field_invalid_id.py`.
 The SDK raises `InvalidPostBody` before sending a request.
+
+To test deletion with an invalid field UUID, enable
+`DELETE_MARKETPLACE_CUSTOM_FIELD_INVALID_ID` in `[data_product_examples]` of
+`example_errors/config.ini` and run
+`example_errors/data_product/delete_marketplace_custom_field_invalid_id.py`.
+The SDK raises `InvalidPostBody` locally and sends no DELETE.
 
 To list domains, enable `LIST_MARKETPLACE_DOMAINS` in `[data_product_examples]`
 of `examples/config.ini`. Set `MARKETPLACE_ID` and the `MARKETPLACE_DOMAIN_PARAMS`

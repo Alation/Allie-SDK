@@ -4048,6 +4048,90 @@ class TestDataProductMethods:
         assert error.value.response.status_code == status_code
         assert error.value.response.json() == body
 
+    def test_delete_marketplace_custom_field(self, requests_mock: Mocker) -> None:
+        """Delete one field using the encoded marketplace ID and canonical UUID.
+
+        Args:
+            requests_mock: Fixture intercepting requests to Alation.
+
+        Returns:
+            None. Checks the authenticated, bodyless DELETE and the HTTP 204 job.
+
+        See https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplaces/delete_marketplace_custom_field.md
+        """
+        url = f"https://test.com/dps/integration/data-products/v1/marketplace/finance:public%2FUS%23east/custom-fields/{MARKETPLACE_CUSTOM_FIELD_ID}/"
+        requests_mock.delete(url, status_code=204)
+
+        job = self.mock_data_product.delete_marketplace_custom_field(
+            marketplace_id="finance:public/US#east",
+            field_id=MARKETPLACE_CUSTOM_FIELD_ID.upper(),
+        )
+
+        assert requests_mock.call_count == 1
+        request = requests_mock.last_request
+        assert request is not None
+        assert request.url == url
+        assert request.headers["TOKEN"] == "test-token"
+        assert request.body is None
+        assert job == JobDetails(status="successful", msg="", result=None)
+
+    @pytest.mark.parametrize(
+        ("marketplace_id", "field_id", "invalid_argument"),
+        [
+            (" ", MARKETPLACE_CUSTOM_FIELD_ID, "marketplace_id"),
+            ("..", MARKETPLACE_CUSTOM_FIELD_ID, "marketplace_id"),
+            (None, MARKETPLACE_CUSTOM_FIELD_ID, "marketplace_id"),
+            ("finance:public", None, "field_id"),
+            ("finance:public", 42, "field_id"),
+            ("finance:public", "", "field_id"),
+            ("finance:public", "not-a-uuid", "field_id"),
+            ("finance:public", "../another-field", "field_id"),
+        ],
+    )
+    def test_delete_marketplace_custom_field_invalid_id(self, requests_mock: Mocker, marketplace_id: object, field_id: object, invalid_argument: str) -> None:
+        """Reject invalid identifiers before sending a DELETE.
+
+        Args:
+            requests_mock: Fixture intercepting requests to Alation.
+            marketplace_id: External marketplace identifier to test.
+            field_id: Custom field identifier to test.
+            invalid_argument: Name of the argument that should fail validation.
+
+        Returns:
+            None. Checks the validation error and that no request was made.
+
+        See https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplaces/delete_marketplace_custom_field.md
+        """
+        with pytest.raises(InvalidPostBody, match=invalid_argument):
+            self.mock_data_product.delete_marketplace_custom_field(cast(str, marketplace_id), cast(str, field_id))
+        assert requests_mock.call_count == 0
+
+    @pytest.mark.parametrize("status_code", [401, 403, 404, 422, 429, 500])
+    def test_delete_marketplace_custom_field_http_error(self, requests_mock: Mocker, status_code: int) -> None:
+        """Keep the original HTTP response when a marketplace field deletion fails.
+
+        Args:
+            requests_mock: Fixture intercepting requests to Alation.
+            status_code: Documented error status returned by Alation.
+
+        Returns:
+            None. Checks the status, error details and any retry delay.
+
+        See https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplaces/delete_marketplace_custom_field.md
+        """
+        body = {"detail": [{"loc": ["path", "field_id"], "msg": "Invalid UUID", "type": "uuid_parsing"}]} if status_code == 422 else {"detail": "Deletion failed."}
+        headers = {"Retry-After": "30"} if status_code == 429 else {}
+        requests_mock.delete(MARKETPLACE_CUSTOM_FIELD_PATH, status_code=status_code, json=body, headers=headers)
+
+        with pytest.raises(requests.HTTPError) as error:
+            self.mock_data_product.delete_marketplace_custom_field("finance:public", MARKETPLACE_CUSTOM_FIELD_ID)
+
+        assert error.value.response is not None
+        assert error.value.response.status_code == status_code
+        assert error.value.response.json() == body
+        if status_code == 429:
+            assert error.value.response.headers["Retry-After"] == "30"
+
     @pytest.mark.parametrize("next_link", [None, "?limit=2&offset=1&domain_id=34&domain_id=12&domain_id=99"])
     def test_get_marketplace_domains_paginates(self, requests_mock: Mocker, next_link: str | None) -> None:
         """Follow page links or advance by offset while retaining explicit domain IDs.
