@@ -219,7 +219,7 @@ class AlationDataProduct(RequestHandler):
         """
         publication_response = response.get("result")
         if publication_response is None or publication_response == "":
-            publication_response = {}
+            publication_response = dict[str, object]()
         if not isinstance(publication_response, dict):
             message = "Data product publication responses must be an object or empty."
             LOGGER.error(message)
