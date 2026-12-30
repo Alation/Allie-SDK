@@ -116,7 +116,7 @@ Use `DataMarketplaceSpec` when creating or updating a marketplace.
 | `ApprovalWorkflow` | Configured actions, marketplace scope, activity and default settings, and review steps. |
 | `ApprovalWorkflowStep` | Review order, step name, required approval count, and assigned approvers. |
 | `ApprovalWorkflowStepApprover` | User, group, or role assigned to a review step. |
-| `MarketplaceCustomField` | Field definition returned by listing and stored in `JobDetails.result` after creation. Includes its UUID, name, type, related Alation field ID, and aggregation rule. |
+| `MarketplaceCustomField` | Field definition returned by listing and stored in `JobDetails.result` after creation or update. Includes its UUID, name, type, related Alation field ID, and aggregation rule. |
 | `MarketplaceAggregationRule` | Aggregation type and optional parameters for a marketplace custom field. |
 | `DomainProductCount` | A marketplace domain or alias group, its ancestor titles, and its visible product count. |
 | `MarketplaceDomainsResponse` | One API page of domain counts with `count`, `next`, `previous`, and typed `results`. |
@@ -141,7 +141,8 @@ Use `DataMarketplaceSpec` when creating or updating a marketplace.
 | `DataProductReviewsParams` | Optional product pagination, per-product item limit, and contract alert filter for `get_data_product_reviews`. |
 | `DataMarketplaceParams` | Optional query parameters for `get_data_marketplaces` and `get_data_marketplace`. |
 | `MarketplaceCustomFieldCreate` | Request body for `create_marketplace_custom_field`. |
-| `MarketplaceAggregationRuleCreate` | Aggregation type and optional parameters for a new field. |
+| `MarketplaceCustomFieldUpdate` | Changes to send to `update_marketplace_custom_field`. |
+| `MarketplaceAggregationRuleCreate` | Aggregation type and optional parameters for creating or updating a field. |
 | `MarketplaceDomainParams` | Domain selection, listing status, sort order, and page bounds for `get_marketplace_domains`. |
 | `PublishedDataProductParams` | Pagination, badge, owner, pick-list custom field, and visit count options for `get_published_data_products`. |
 | `DataProductPublishParams` | Optional `version` query parameter for publish/update-published calls. |
@@ -995,6 +996,48 @@ Malformed responses raise `ValueError`, and HTTP failures raise `requests.HTTPEr
 See Alation's [List custom fields for a marketplace](https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplaces/list_marketplace_custom_fields.md) reference
 for `GET /dps/integration/data-products/v1/marketplace/{external_marketplace_id}/custom-fields/`.
 
+#### Update a Marketplace Custom Field
+
+```python
+update_marketplace_custom_field(
+    marketplace_id: str,
+    field_id: str,
+    custom_field: MarketplaceCustomFieldUpdate,
+) -> JobDetails
+```
+
+Use the external marketplace ID and the field's UUID from
+`get_marketplace_custom_fields()` or the creation job's `result.id`.
+The following example renames a field while leaving its other properties unchanged.
+
+```python
+job = alation.data_product.update_marketplace_custom_field(
+    marketplace_id="finance:public",
+    field_id="4459bebd-7f92-443d-b216-289148606301",
+    custom_field=allie.MarketplaceCustomFieldUpdate(name="Primary business purpose"),
+)
+print(job.result.id, job.result.name, job.result.type)
+```
+
+The PUT sends only the properties you supply. Pass `None` to send JSON `null`,
+for example `MarketplaceCustomFieldUpdate(aggregation_rule=None)`.
+
+| Property | Accepted non-null value |
+|----------|-------------------------|
+| `name` | Display name of 1–255 characters. |
+| `type` | Field type of 1–50 characters. |
+| `related_field_id` | Linked Alation custom field ID as a string, separate from the marketplace field UUID. |
+| `aggregation_rule` | A `MarketplaceAggregationRuleCreate` or a dictionary with a string `type` and optional `params` dictionary. Use a dictionary with `"params": None` to send explicit null parameters. |
+
+On HTTP 200, `job.result` contains the complete updated `MarketplaceCustomField`,
+including any `MarketplaceAggregationRule`. Invalid identifiers or property values
+raise `InvalidPostBody` before the request. The wrong request model raises
+`UnsupportedPostBody`. Malformed responses raise `ValueError`, and HTTP failures
+raise `requests.HTTPError`.
+
+See Alation's [Update a custom field](https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplaces/update_marketplace_custom_field.md) reference
+for `PUT /dps/integration/data-products/v1/marketplace/{external_marketplace_id}/custom-fields/{field_id}/`.
+
 ### Marketplace Domains
 
 ```python
@@ -1431,6 +1474,13 @@ JSON object in `[data_product]` of `examples/config.ini`. Enable
 Enable `LIST_MARKETPLACE_CUSTOM_FIELDS` to list the definitions and aggregation
 rules after creation or independently.
 
+To update an existing field, set `MARKETPLACE_ID`, `MARKETPLACE_CUSTOM_FIELD_ID`
+and the `MARKETPLACE_CUSTOM_FIELD_UPDATE` JSON object in `[data_product]` of
+`examples/config.ini`. Enable `UPDATE_MARKETPLACE_CUSTOM_FIELD` in
+`[data_product_examples]` and run `examples/example_data_product.py`.
+If creation is also enabled, the update uses the newly created field's UUID
+instead of the configured ID. Listing runs between creation and update.
+
 To try a name longer than 255 characters, enable
 `CREATE_MARKETPLACE_CUSTOM_FIELD_INVALID_NAME` in `[data_product_examples]` of
 `example_errors/config.ini` and run
@@ -1440,6 +1490,11 @@ The example raises `InvalidPostBody` locally.
 To try a blank marketplace ID, enable `LIST_MARKETPLACE_CUSTOM_FIELDS_INVALID_ID`
 in `[data_product_examples]` of `example_errors/config.ini` and run
 `example_errors/data_product/get_marketplace_custom_fields_invalid_id.py`.
+
+To try an invalid field UUID, enable `UPDATE_MARKETPLACE_CUSTOM_FIELD_INVALID_ID`
+in `[data_product_examples]` of `example_errors/config.ini` and run
+`example_errors/data_product/update_marketplace_custom_field_invalid_id.py`.
+The SDK raises `InvalidPostBody` before sending a request.
 
 To list domains, enable `LIST_MARKETPLACE_DOMAINS` in `[data_product_examples]`
 of `examples/config.ini`. Set `MARKETPLACE_ID` and the `MARKETPLACE_DOMAIN_PARAMS`

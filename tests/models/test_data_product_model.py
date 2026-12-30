@@ -1457,6 +1457,77 @@ class TestDataProductModels:
         with pytest.raises(InvalidPostBody, match=invalid_field):
             allie.MarketplaceCustomFieldCreate(**fields).generate_api_payload()
 
+    @pytest.mark.parametrize(
+        "changes",
+        [
+            {},
+            {"name": "A"},
+            {"type": "B"},
+            {"name": "a" * 255, "type": "b" * 50, "related_field_id": "007"},
+            {"name": None, "type": None, "related_field_id": None, "aggregation_rule": None},
+            {"aggregation_rule": {"type": "union"}},
+            {"aggregation_rule": {"type": "union", "params": None}},
+            {"aggregation_rule": {"type": "union", "params": {}}},
+        ],
+    )
+    def test_marketplace_custom_field_update_payload(self, changes: dict[str, Any]) -> None:
+        """Preserve omitted, nullable and boundary values in partial updates.
+
+        Args:
+            changes: Supplied properties and their expected JSON representation.
+
+        Returns:
+            None. Checks the exact keys and values sent to Alation.
+
+        See https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplaces/update_marketplace_custom_field.md
+        """
+        update = allie.MarketplaceCustomFieldUpdate(**changes)
+        assert update.generate_api_payload() == changes
+
+    def test_marketplace_custom_field_update_typed_rule(self) -> None:
+        """Serialize a typed aggregation rule without requiring other field properties.
+
+        Returns:
+            None. Checks that nested parameters are preserved.
+
+        See https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplaces/update_marketplace_custom_field.md
+        """
+        params = {"priority": ["East", "West"], "include_empty": False}
+        update = allie.MarketplaceCustomFieldUpdate(aggregation_rule=allie.MarketplaceAggregationRuleCreate(type="priority", params=params))
+        assert update.generate_api_payload() == {"aggregation_rule": {"type": "priority", "params": params}}
+
+    @pytest.mark.parametrize(
+        ("changes", "invalid_field"),
+        [
+            ({"name": ""}, "name"),
+            ({"name": "a" * 256}, "name"),
+            ({"name": False}, "name"),
+            ({"type": ""}, "type"),
+            ({"type": "b" * 51}, "type"),
+            ({"type": 42}, "type"),
+            ({"related_field_id": 7}, "related_field_id"),
+            ({"aggregation_rule": []}, "aggregation_rule"),
+            ({"aggregation_rule": {}}, "type"),
+            ({"aggregation_rule": {"type": "union", "extra": True}}, "aggregation_rule"),
+            ({"aggregation_rule": {"type": None}}, "type"),
+            ({"aggregation_rule": {"type": "union", "params": []}}, "params"),
+        ],
+    )
+    def test_marketplace_custom_field_update_invalid_values(self, changes: dict[str, Any], invalid_field: str) -> None:
+        """Reject invalid field properties and malformed aggregation rules.
+
+        Args:
+            changes: Proposed changes containing one invalid value.
+            invalid_field: Name of the property expected in the validation error.
+
+        Returns:
+            None. Checks that serialization identifies the invalid property.
+
+        See https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplaces/update_marketplace_custom_field.md
+        """
+        with pytest.raises(InvalidPostBody, match=invalid_field):
+            allie.MarketplaceCustomFieldUpdate(**changes).generate_api_payload()
+
     @pytest.mark.parametrize("params", [None, {}, {"priority": ["East", "West"], "include_empty": False}])
     def test_marketplace_custom_field_aggregation_rule(self, params: dict[str, Any] | None) -> None:
         """Preserve nullable rule parameters and accept already mapped rules.

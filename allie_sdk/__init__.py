@@ -227,6 +227,7 @@ from .models import (
     MarketplaceAggregationRuleCreate as MarketplaceAggregationRuleCreate,
     MarketplaceCustomField as MarketplaceCustomField,
     MarketplaceCustomFieldCreate as MarketplaceCustomFieldCreate,
+    MarketplaceCustomFieldUpdate as MarketplaceCustomFieldUpdate,
     MarketplaceDomainParams as MarketplaceDomainParams,
     MarketplaceDomainsResponse as MarketplaceDomainsResponse,
     MarketplaceFilterGroup,

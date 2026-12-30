@@ -52,6 +52,8 @@ BOOKMARKS_PATH = "/dps/integration/data-products/v1/data-product/bookmarks/"
 MARKETPLACE_ADMIN_STATS_PATH = "/dps/integration/data-products/v1/marketplace/finance:public/admin/stats/"
 MARKETPLACE_WORKFLOWS_PATH = "/dps/integration/data-products/v1/marketplace/finance:public/workflows"
 MARKETPLACE_CUSTOM_FIELDS_PATH = "/dps/integration/data-products/v1/marketplace/finance:public/custom-fields/"
+MARKETPLACE_CUSTOM_FIELD_ID = "4459bebd-7f92-443d-b216-289148606301"
+MARKETPLACE_CUSTOM_FIELD_PATH = f"{MARKETPLACE_CUSTOM_FIELDS_PATH}{MARKETPLACE_CUSTOM_FIELD_ID}/"
 MARKETPLACE_DOMAINS_PATH = "/dps/integration/data-products/v1/marketplace/finance:public/domains/"
 ACTIVE_DRAFTS_PATH = "/dps/integration/data-products/v1/data-product/last-quarter-sales/active-drafts/"
 RELATED_FEEDS_PRODUCT_ID = "finance:sales#quarter"
@@ -3917,6 +3919,131 @@ class TestDataProductMethods:
         requests_mock.get(MARKETPLACE_CUSTOM_FIELDS_PATH, status_code=status_code, json=body)
         with pytest.raises(requests.HTTPError) as error:
             self.mock_data_product.get_marketplace_custom_fields("finance:public")
+        assert error.value.response is not None
+        assert error.value.response.status_code == status_code
+        assert error.value.response.json() == body
+
+    @pytest.mark.parametrize(
+        "changes",
+        [
+            {"name": "Sales region"},
+            {"related_field_id": None, "aggregation_rule": None},
+            {"type": "picklist", "related_field_id": "007", "aggregation_rule": {"type": "union", "params": {"include": ["tables"]}}},
+        ],
+    )
+    def test_update_marketplace_custom_field(self, requests_mock: Mocker, changes: dict[str, Any]) -> None:
+        """Send only the changes and map the entire HTTP 200 field definition.
+
+        Args:
+            requests_mock: Fixture intercepting requests to Alation.
+            changes: Properties supplied for the partial update.
+
+        Returns:
+            None. Checks the authenticated PUT, encoded path, body and typed job result.
+
+        See https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplaces/update_marketplace_custom_field.md
+        """
+        url = f"https://test.com/dps/integration/data-products/v1/marketplace/finance:public%2FUS%23east/custom-fields/{MARKETPLACE_CUSTOM_FIELD_ID}/"
+        response = {"id": MARKETPLACE_CUSTOM_FIELD_ID, "name": "Region", "type": "text", "related_field_id": "12", "aggregation_rule": None, **changes}
+        requests_mock.put(url, status_code=200, json=response)
+
+        job = self.mock_data_product.update_marketplace_custom_field(
+            marketplace_id="finance:public/US#east",
+            field_id=MARKETPLACE_CUSTOM_FIELD_ID,
+            custom_field=allie.MarketplaceCustomFieldUpdate(**changes),
+        )
+
+        assert requests_mock.call_count == 1
+        request = requests_mock.last_request
+        assert request is not None
+        assert request.url == url
+        assert request.headers["TOKEN"] == "test-token"
+        assert request.json() == changes
+        assert isinstance(job, JobDetails)
+        assert job.status == "successful"
+        assert isinstance(job.result, allie.MarketplaceCustomField)
+        assert asdict(job.result) == response
+        if response["aggregation_rule"] is not None:
+            assert isinstance(job.result.aggregation_rule, allie.MarketplaceAggregationRule)
+
+    @pytest.mark.parametrize("field_id", [None, 42, "", " ", "not-a-uuid", "../another-field"])
+    def test_update_marketplace_custom_field_invalid_id(self, requests_mock: Mocker, field_id: object) -> None:
+        """Reject malformed custom field identifiers before issuing the PUT.
+
+        Args:
+            requests_mock: Fixture intercepting requests to Alation.
+            field_id: Invalid identifier supplied in place of a UUID string.
+
+        Returns:
+            None. Checks that the SDK fails locally.
+
+        See https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplaces/update_marketplace_custom_field.md
+        """
+        with pytest.raises(InvalidPostBody, match="field_id"):
+            self.mock_data_product.update_marketplace_custom_field("finance:public", cast(str, field_id), allie.MarketplaceCustomFieldUpdate(name="Region"))
+        assert requests_mock.call_count == 0
+
+    def test_update_marketplace_custom_field_invalid_arguments(self, requests_mock: Mocker) -> None:
+        """Validate the marketplace identifier, request model and field properties before sending a PUT.
+
+        Args:
+            requests_mock: Fixture intercepting requests to Alation.
+
+        Returns:
+            None. Checks that invalid updates cannot reach the server.
+
+        See https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplaces/update_marketplace_custom_field.md
+        """
+        update = self.mock_data_product.update_marketplace_custom_field
+        with pytest.raises(InvalidPostBody, match="marketplace_id"):
+            update("..", MARKETPLACE_CUSTOM_FIELD_ID, allie.MarketplaceCustomFieldUpdate(name="Region"))
+        with pytest.raises(UnsupportedPostBody, match="MarketplaceCustomFieldUpdate"):
+            update("finance:public", MARKETPLACE_CUSTOM_FIELD_ID, allie.MarketplaceCustomFieldCreate(name="Region", type="text"))  # type: ignore[arg-type]
+        with pytest.raises(InvalidPostBody, match="name"):
+            update("finance:public", MARKETPLACE_CUSTOM_FIELD_ID, allie.MarketplaceCustomFieldUpdate(name=""))
+        assert requests_mock.call_count == 0
+
+    @pytest.mark.parametrize(
+        "response",
+        [
+            [],
+            {"id": MARKETPLACE_CUSTOM_FIELD_ID, "name": "Region", "type": "text"},
+            {"id": MARKETPLACE_CUSTOM_FIELD_ID, "name": "Region", "type": "text", "related_field_id": None, "aggregation_rule": {"type": "union"}},
+        ],
+    )
+    def test_update_marketplace_custom_field_invalid_response(self, requests_mock: Mocker, response: object) -> None:
+        """Reject incomplete field definitions and malformed aggregation rules.
+
+        Args:
+            requests_mock: Fixture intercepting requests to Alation.
+            response: Invalid JSON value returned with status 200.
+
+        Returns:
+            None. Checks that the response error identifies the update operation.
+
+        See https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplaces/update_marketplace_custom_field.md
+        """
+        requests_mock.put(MARKETPLACE_CUSTOM_FIELD_PATH, json=response)
+        with pytest.raises(ValueError, match="Invalid marketplace custom field update response"):
+            self.mock_data_product.update_marketplace_custom_field("finance:public", MARKETPLACE_CUSTOM_FIELD_ID, allie.MarketplaceCustomFieldUpdate(name="Region"))
+
+    @pytest.mark.parametrize("status_code", [401, 403, 404, 422, 429, 500])
+    def test_update_marketplace_custom_field_http_error(self, requests_mock: Mocker, status_code: int) -> None:
+        """Preserve the status and error details returned by Alation.
+
+        Args:
+            requests_mock: Fixture intercepting requests to Alation.
+            status_code: Documented HTTP error status for the update.
+
+        Returns:
+            None. Checks the response attached to the HTTP error.
+
+        See https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplaces/update_marketplace_custom_field.md
+        """
+        body = {"detail": [{"loc": ["body", "type"], "msg": "Invalid type", "type": "value_error"}]} if status_code == 422 else {"detail": "Update failed."}
+        requests_mock.put(MARKETPLACE_CUSTOM_FIELD_PATH, status_code=status_code, json=body)
+        with pytest.raises(requests.HTTPError) as error:
+            self.mock_data_product.update_marketplace_custom_field("finance:public", MARKETPLACE_CUSTOM_FIELD_ID, allie.MarketplaceCustomFieldUpdate(type="text"))
         assert error.value.response is not None
         assert error.value.response.status_code == status_code
         assert error.value.response.json() == body

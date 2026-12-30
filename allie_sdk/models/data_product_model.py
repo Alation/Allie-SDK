@@ -2606,9 +2606,15 @@ class ApprovalWorkflow(_ApprovalWorkflowRecord):
         self.steps = _map_list(self.steps, ApprovalWorkflowStep)
 
 
+class _Omitted(Enum):
+    """Distinguish an omitted update property from an explicit null."""
+
+    VALUE = "omitted"
+
+
 @dataclass(kw_only=True)
 class MarketplaceAggregationRuleCreate(BaseClass):
-    """Aggregation type and optional parameters for a new marketplace field.
+    """Aggregation type and optional parameters for creating or updating a marketplace field.
 
     Official documentation: https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplaces/create_marketplace_custom_field.md
     """
@@ -2673,35 +2679,97 @@ class MarketplaceCustomFieldCreate(BaseClass):
 
         Official documentation: https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplaces/create_marketplace_custom_field.md
         """
-        for field_name, value, maximum_length in (("name", self.name, 255), ("type", self.type, 50)):
-            if not isinstance(value, str) or not 1 <= len(value) <= maximum_length:
-                message = f"'{field_name}' must be a string of 1 to {maximum_length} characters."
-                LOGGER.error(message)
-                raise InvalidPostBody(message)
-
         payload: dict[str, Any] = {"name": self.name, "type": self.type}
         if self.related_field_id is not None:
-            if not isinstance(self.related_field_id, str):
-                message = "'related_field_id' must be a string or None."
-                LOGGER.error(message)
-                raise InvalidPostBody(message)
             payload["related_field_id"] = self.related_field_id
+        if self.aggregation_rule is not None:
+            payload["aggregation_rule"] = self.aggregation_rule
+        return _serialize_marketplace_custom_field(payload, partial=False)
 
-        rule = self.aggregation_rule
-        if isinstance(rule, dict):
-            try:
-                rule = MarketplaceAggregationRuleCreate(**rule)
-            except TypeError as error:
-                message = "'aggregation_rule' must contain 'type' and may also contain 'params'."
-                LOGGER.error(message)
-                raise InvalidPostBody(message) from error
-        if rule is not None:
-            if not isinstance(rule, MarketplaceAggregationRuleCreate):
-                message = "'aggregation_rule' must be a MarketplaceAggregationRuleCreate, a dictionary or None."
-                LOGGER.error(message)
-                raise InvalidPostBody(message)
-            payload["aggregation_rule"] = rule.generate_api_payload()
-        return payload
+
+@dataclass(kw_only=True)
+class MarketplaceCustomFieldUpdate(BaseClass):
+    """Partial update to a marketplace custom field. Pass None to send JSON null.
+
+    Attributes:
+        name: Display name of 1 to 255 characters.
+        type: Field type of 1 to 50 characters.
+        related_field_id: Linked Alation custom field ID as a string.
+        aggregation_rule: Rule model or dictionary with a type and optional params.
+
+    Official documentation: https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplaces/update_marketplace_custom_field.md
+    """
+
+    name: str | _Omitted | None = _Omitted.VALUE
+    type: str | _Omitted | None = _Omitted.VALUE
+    related_field_id: str | _Omitted | None = _Omitted.VALUE
+    aggregation_rule: MarketplaceAggregationRuleCreate | dict[str, Any] | _Omitted | None = _Omitted.VALUE
+
+    def generate_api_payload(self) -> dict[str, Any]:
+        """Validate the supplied changes and omit properties the caller left unset.
+
+        Args:
+            self: Changes to the marketplace field definition.
+
+        Returns:
+            JSON request body containing only supplied properties, including explicit nulls.
+
+        Raises:
+            InvalidPostBody: If a field or its aggregation rule is invalid.
+
+        Official documentation: https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplaces/update_marketplace_custom_field.md
+        """
+        payload = {item.name: value for item in fields(self) if (value := getattr(self, item.name)) is not _Omitted.VALUE}
+        return _serialize_marketplace_custom_field(payload, partial=True)
+
+
+def _serialize_marketplace_custom_field(payload: dict[str, Any], *, partial: bool) -> dict[str, Any]:
+    """Validate a create or update body and serialize any aggregation rule.
+
+    Args:
+        payload: Field properties selected for the request.
+        partial: Whether name and type can be omitted or null for an update.
+
+    Returns:
+        The validated request body with any rule converted to a JSON object.
+
+    Raises:
+        InvalidPostBody: If a field or its aggregation rule is invalid.
+
+    Official documentation: https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplaces/update_marketplace_custom_field.md
+    """
+    for field_name, maximum_length in (("name", 255), ("type", 50)):
+        value = payload.get(field_name)
+        if partial and value is None:
+            continue
+        if not isinstance(value, str) or not 1 <= len(value) <= maximum_length:
+            message = f"'{field_name}' must be a string of 1 to {maximum_length} characters."
+            LOGGER.error(message)
+            raise InvalidPostBody(message)
+
+    if payload.get("related_field_id") is not None and not isinstance(payload["related_field_id"], str):
+        message = "'related_field_id' must be a string or None."
+        LOGGER.error(message)
+        raise InvalidPostBody(message)
+
+    rule = payload.get("aggregation_rule")
+    explicit_null_params = partial and isinstance(rule, dict) and "params" in rule and rule["params"] is None
+    if isinstance(rule, dict):
+        try:
+            rule = MarketplaceAggregationRuleCreate(**rule)
+        except TypeError as error:
+            message = "'aggregation_rule' must contain 'type' and may also contain 'params'."
+            LOGGER.error(message)
+            raise InvalidPostBody(message) from error
+    if rule is not None:
+        if not isinstance(rule, MarketplaceAggregationRuleCreate):
+            message = "'aggregation_rule' must be a MarketplaceAggregationRuleCreate, a dictionary or None."
+            LOGGER.error(message)
+            raise InvalidPostBody(message)
+        payload["aggregation_rule"] = rule.generate_api_payload()
+        if explicit_null_params:
+            payload["aggregation_rule"]["params"] = None
+    return payload
 
 
 @dataclass(kw_only=True)
@@ -3183,12 +3251,6 @@ class DataProductVersionStatus(IntEnum):
     READY = 1
     ARCHIVED = 2
     CANCELLED = 3
-
-
-class _Omitted(Enum):
-    """Distinguish an omitted PATCH field from an explicit null."""
-
-    VALUE = "omitted"
 
 
 @dataclass(kw_only=True)

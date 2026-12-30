@@ -6,7 +6,8 @@ Configure the ``config.ini`` file beside this script before running it:
 - ``[data_product]``: schema and example item types, product/version/marketplace IDs, JSON spec definitions,
   update values, search text, pagination, bookmark, review and workflow filters,
   notification ID, content, creation options, list filters, and email settings,
-  marketplace custom field definition, domain and listing filters, approval request ID and comment, and permission subject.
+  marketplace custom field definition, ID and changes, domain and listing filters,
+  approval request ID and comment, and permission subject.
 - ``[data_product_examples]``: switches selecting the examples to run.
 
 HTTPS requests use the operating system's trusted certificates through Truststore.
@@ -547,6 +548,7 @@ if example_switches.getboolean("LIST_MARKETPLACE_APPROVAL_WORKFLOWS", fallback=F
 # CREATE A MARKETPLACE CUSTOM FIELD
 # ================================
 
+custom_field_id = data_product_settings.get("MARKETPLACE_CUSTOM_FIELD_ID", "").strip()
 if example_switches.getboolean("CREATE_MARKETPLACE_CUSTOM_FIELD", fallback=False):
     custom_field_job = alation.data_product.create_marketplace_custom_field(
         marketplace_id=MARKETPLACE_ID,
@@ -555,6 +557,7 @@ if example_switches.getboolean("CREATE_MARKETPLACE_CUSTOM_FIELD", fallback=False
     created_field = custom_field_job.result
     if not isinstance(created_field, allie.MarketplaceCustomField):
         raise TypeError("Expected a MarketplaceCustomField in the creation result.")
+    custom_field_id = created_field.id
     logging.info(f"Created field {created_field.name} (ID {created_field.id}, type={created_field.type}) in marketplace {MARKETPLACE_ID}.")
 
 # ================================
@@ -569,6 +572,25 @@ if example_switches.getboolean("LIST_MARKETPLACE_CUSTOM_FIELDS", fallback=False)
         if custom_field.aggregation_rule is not None:
             rule = custom_field.aggregation_rule
             logging.info(f"Aggregation rule {rule.type} (params={rule.params})")
+
+# ================================
+# UPDATE A MARKETPLACE CUSTOM FIELD
+# ================================
+
+if example_switches.getboolean("UPDATE_MARKETPLACE_CUSTOM_FIELD", fallback=False):
+    if not custom_field_id:
+        message = "Set MARKETPLACE_CUSTOM_FIELD_ID or enable CREATE_MARKETPLACE_CUSTOM_FIELD to update a field."
+        logging.error(message)
+        raise ValueError(message)
+    update_job = alation.data_product.update_marketplace_custom_field(
+        marketplace_id=MARKETPLACE_ID,
+        field_id=custom_field_id,
+        custom_field=allie.MarketplaceCustomFieldUpdate(**json.loads(data_product_settings["MARKETPLACE_CUSTOM_FIELD_UPDATE"])),
+    )
+    updated_field = update_job.result
+    if not isinstance(updated_field, allie.MarketplaceCustomField):
+        raise TypeError("Expected a MarketplaceCustomField in the update result.")
+    logging.info(f"Updated field {updated_field.name} (ID {updated_field.id}, type={updated_field.type}) in marketplace {MARKETPLACE_ID}.")
 
 # ================================
 # LIST MARKETPLACE DOMAINS

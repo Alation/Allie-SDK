@@ -59,6 +59,7 @@ from ..models.data_product_model import (
     MarketplaceAdminStats,
     MarketplaceCustomField,
     MarketplaceCustomFieldCreate,
+    MarketplaceCustomFieldUpdate,
     MarketplaceDomainParams,
     MarketplaceDomainsResponse,
     MarketplaceFilterOptions,
@@ -1688,6 +1689,32 @@ class AlationDataProduct(RequestHandler):
             LOGGER.error(message)
             raise ValueError(message) from error
 
+    def _marketplace_custom_field_job(self, response: object, operation: Literal["creation", "update"]) -> JobDetails:
+        """Map the field returned by a marketplace POST or PUT to a successful job.
+
+        Args:
+            response: Decoded field definition from Alation.
+            operation: Operation to identify in validation errors.
+
+        Returns:
+            JobDetails with the complete MarketplaceCustomField in result.
+
+        Raises:
+            ValueError: If the response is not a valid field definition.
+
+        Official documentation: https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplaces/update_marketplace_custom_field.md
+        """
+        try:
+            if not isinstance(response, dict):
+                raise ValueError("Expected a custom field object.")
+            custom_field = MarketplaceCustomField.from_api_response(response)
+        except (TypeError, ValueError) as error:
+            message = f"Invalid marketplace custom field {operation} response: {error}"
+            LOGGER.error(message)
+            raise ValueError(message) from error
+
+        return JobDetails.from_api_response(self._map_request_success_to_job_details(response_data=custom_field))
+
     def create_marketplace_custom_field(
         self,
         marketplace_id: str,
@@ -1719,16 +1746,7 @@ class AlationDataProduct(RequestHandler):
             url=f"/dps/integration/data-products/v1/marketplace/{encoded_marketplace_id}/custom-fields/",
             body=body,
         )
-        try:
-            if not isinstance(response, dict):
-                raise ValueError("Expected a custom field object.")
-            created_field = MarketplaceCustomField.from_api_response(response)
-        except (TypeError, ValueError) as error:
-            message = f"Invalid marketplace custom field creation response: {error}"
-            LOGGER.error(message)
-            raise ValueError(message) from error
-
-        return JobDetails.from_api_response(self._map_request_success_to_job_details(response_data=created_field))
+        return self._marketplace_custom_field_job(response, "creation")
 
     def get_marketplace_custom_fields(self, marketplace_id: str) -> list[MarketplaceCustomField]:
         """List all custom field definitions for a marketplace in one request.
@@ -1760,6 +1778,47 @@ class AlationDataProduct(RequestHandler):
             message = f"Invalid marketplace custom fields response: {error}"
             LOGGER.error(message)
             raise ValueError(message) from error
+
+    def update_marketplace_custom_field(
+        self,
+        marketplace_id: str,
+        field_id: str,
+        custom_field: MarketplaceCustomFieldUpdate,
+    ) -> JobDetails:
+        """Update selected properties of a marketplace custom field definition.
+
+        Args:
+            marketplace_id: External identifier of the marketplace.
+            field_id: UUID string from MarketplaceCustomField.id.
+            custom_field: Changes to send. Omit unchanged properties and use None for JSON null.
+
+        Returns:
+            Successful JobDetails with the updated MarketplaceCustomField in result.
+
+        Raises:
+            InvalidPostBody: If an identifier or a supplied field property is invalid.
+            UnsupportedPostBody: If custom_field is not a MarketplaceCustomFieldUpdate.
+            ValueError: If Alation returns a malformed field definition.
+            requests.HTTPError: If Alation rejects the request.
+
+        Official documentation: https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplaces/update_marketplace_custom_field.md
+        """
+        encoded_marketplace_id = self._encode_marketplace_id(marketplace_id)
+        try:
+            field_uuid = UUID(field_id)
+        except (AttributeError, TypeError, ValueError) as error:
+            message = "'field_id' must be a valid custom field UUID string."
+            LOGGER.error(message)
+            raise InvalidPostBody(message) from error
+        validate_rest_payload(payload=[custom_field], expected_types=(MarketplaceCustomFieldUpdate,))
+        body = custom_field.generate_api_payload()
+
+        LOGGER.info(f"Updating custom field {field_uuid} for marketplace {marketplace_id!r}.")
+        response = self.put(
+            url=f"/dps/integration/data-products/v1/marketplace/{encoded_marketplace_id}/custom-fields/{field_uuid}/",
+            body=body,
+        )
+        return self._marketplace_custom_field_job(response, "update")
 
     def get_marketplace_domains(
         self,
