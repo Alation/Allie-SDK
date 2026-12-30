@@ -41,6 +41,12 @@ and enable `FETCH_UI_PAGE_TEMPLATE`. You can also enable creation and retrieval
 in the same run. The example logs the template details and component count for
 each panel.
 
+To update the same template, enable `UPDATE_UI_PAGE_TEMPLATE` and set
+`UI_PAGE_TEMPLATE_UPDATE_NAME` to the new display name. To replace the entire
+layout, set `UI_PAGE_TEMPLATE_UPDATE_SPEC_PATH` to a YAML file relative to
+`config.ini`. Leave either setting blank to keep its current value. The update
+runs after creation, listing and retrieval when those switches are enabled.
+
 All reads and updates precede cleanup. Cleanup runs in this order when enabled:
 unpublish the product, delete the permission using its current role, delete the
 product version, delete the product, and delete the marketplace. Enable those

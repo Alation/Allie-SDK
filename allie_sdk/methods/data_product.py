@@ -67,6 +67,7 @@ from ..models.data_product_model import (
     UIPageTemplate,
     UIPageTemplateCreate,
     UIPageTemplateParams,
+    UIPageTemplateUpdate,
 )
 from ..models.job_model import JobDetails
 
@@ -1931,7 +1932,7 @@ class AlationDataProduct(RequestHandler):
         """Validate a single template returned by Alation.
 
         Args:
-            response: Decoded JSON from template creation or lookup.
+            response: Decoded JSON from template creation, lookup or update.
             operation: Name of the operation to include in validation errors.
 
         Returns:
@@ -2013,6 +2014,29 @@ class AlationDataProduct(RequestHandler):
             LOGGER.error(message)
             raise ValueError(message) from error
 
+    @staticmethod
+    def _ui_page_template_path(external_id: str) -> str:
+        """Build the path for reading or updating a UI page template.
+
+        Args:
+            external_id: External identifier assigned when creating the template.
+
+        Returns:
+            Relative API path with the external ID encoded as one segment.
+
+        Raises:
+            InvalidPostBody: If external_id is blank, a dot segment or not a string.
+
+        See https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplaces/update_template.md
+        """
+        if not isinstance(external_id, str) or not external_id.strip() or external_id in (".", ".."):
+            message = "'external_id' must be a valid non-empty UI page template identifier."
+            LOGGER.error(message)
+            raise InvalidPostBody(message)
+
+        encoded_external_id = quote(external_id, safe=":")
+        return f"/dps/integration/data-products/v1/templates/{encoded_external_id}/"
+
     def get_ui_page_template(self, external_id: str) -> UIPageTemplate:
         """Fetch a UI page template by its external identifier.
 
@@ -2030,18 +2054,37 @@ class AlationDataProduct(RequestHandler):
 
         See https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplaces/get_template.md
         """
-        if not isinstance(external_id, str) or not external_id.strip() or external_id in (".", ".."):
-            message = "'external_id' must be a valid non-empty UI page template identifier."
-            LOGGER.error(message)
-            raise InvalidPostBody(message)
-
-        encoded_external_id = quote(external_id, safe=":")
+        url = self._ui_page_template_path(external_id)
         LOGGER.info(f"Fetching UI page template {external_id!r}.")
-        response = self.get(
-            url=f"/dps/integration/data-products/v1/templates/{encoded_external_id}/",
-            pagination=False,
-        )
+        response = self.get(url=url, pagination=False)
         return self._parse_ui_page_template(response, "lookup")
+
+    def update_ui_page_template(self, external_id: str, template: UIPageTemplateUpdate) -> JobDetails:
+        """Rename a UI page template, replace its YAML layout or do both.
+
+        Args:
+            external_id: Immutable external identifier of the existing template.
+            template: Changes to the display name or specification. Alation derives
+                the page type from template.type in the replacement YAML.
+
+        Returns:
+            Successful JobDetails with the complete updated UIPageTemplate in result.
+
+        Raises:
+            InvalidPostBody: If the identifier, name or YAML specification is invalid.
+            UnsupportedPostBody: If template is not a UIPageTemplateUpdate.
+            ValueError: If Alation returns a malformed template.
+            requests.HTTPError: If Alation rejects the update.
+
+        See https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplaces/update_template.md
+        """
+        url = self._ui_page_template_path(external_id)
+        validate_rest_payload(payload=[template], expected_types=(UIPageTemplateUpdate,))
+        body = template.generate_api_payload()
+        LOGGER.info(f"Updating UI page template {external_id!r}.")
+        response = self.put(url=url, body=body)
+        updated_template = self._parse_ui_page_template(response, "update")
+        return JobDetails.from_api_response(self._map_request_success_to_job_details(response_data=updated_template))
 
     def get_marketplace_filter_options(self, marketplace_id: str) -> MarketplaceFilterOptions:
         """Get the filter groups enabled for a marketplace, in display order.

@@ -4570,20 +4570,23 @@ class TestDataProductMethods:
         }
 
     @pytest.mark.parametrize("external_id", [None, 42, "", "  ", ".", ".."])
-    def test_get_ui_page_template_invalid_id(self, requests_mock: Mocker, external_id: object) -> None:
-        """Reject invalid template identifiers before sending a request.
+    def test_ui_page_template_invalid_id(self, requests_mock: Mocker, external_id: object) -> None:
+        """Reject invalid template identifiers before sending a GET or PUT.
 
         Args:
             requests_mock: Fixture intercepting any unintended requests.
-            external_id: Invalid identifier for the template lookup.
+            external_id: Invalid identifier for the template lookup or update.
 
         Returns:
             None. Checks the validation error and absence of HTTP calls.
 
         See https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplaces/get_template.md
+        See https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplaces/update_template.md
         """
         with pytest.raises(InvalidPostBody, match="external_id"):
             self.mock_data_product.get_ui_page_template(cast(str, external_id))
+        with pytest.raises(InvalidPostBody, match="external_id"):
+            self.mock_data_product.update_ui_page_template(cast(str, external_id), allie.UIPageTemplateUpdate(name="Sales"))
         assert not requests_mock.called
 
     @pytest.mark.parametrize("response", [[], "unexpected text", {}, {**UI_PAGE_TEMPLATE_RESPONSE, "spec_json": {"template": {"type": "data_product"}}}])
@@ -4627,6 +4630,119 @@ class TestDataProductMethods:
         assert error.value.response is not None
         assert error.value.response.status_code == status_code
         assert error.value.response.json() == body
+
+    @pytest.mark.parametrize(
+        ("external_id", "path", "changes"),
+        [
+            ("sales:overview", UI_PAGE_TEMPLATE_PATH, {"name": "Sales dashboard"}),
+            ("sales:overview", UI_PAGE_TEMPLATE_PATH, {"spec": "# Product layout\ntemplate:\n  type: data_product\n  panels:\n    mainPanel:\n      - type: heading\n"}),
+            ("sales:Q1/Q2 ?#%", f"{UI_PAGE_TEMPLATES_PATH}sales:Q1%2FQ2%20%3F%23%25/", {"name": "Quarterly sales", "spec": "template: {type: marketplace}\n"}),
+        ],
+    )
+    def test_update_ui_page_template(self, requests_mock: Mocker, external_id: str, path: str, changes: dict[str, str]) -> None:
+        """Send only supplied changes and return the entire updated template.
+
+        Args:
+            requests_mock: Fixture intercepting the PUT to Alation.
+            external_id: Immutable template identifier supplied by the caller.
+            path: Expected request path with the identifier encoded.
+            changes: Display name, replacement YAML or both.
+
+        Returns:
+            None. Checks the request and the server's layout, page type and timestamps.
+
+        See https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplaces/update_template.md
+        """
+        layout = yaml.safe_load(changes.get("spec", UI_PAGE_TEMPLATE_PAYLOAD["spec"]))
+        response = {
+            **UI_PAGE_TEMPLATE_RESPONSE,
+            **changes,
+            "external_id": external_id,
+            "type": layout["template"]["type"],
+            "spec_json": layout,
+        }
+        requests_mock.put(path, json=response)
+
+        job = self.mock_data_product.update_ui_page_template(external_id=external_id, template=allie.UIPageTemplateUpdate(**changes))
+
+        assert requests_mock.call_count == 1
+        request = requests_mock.last_request
+        assert request is not None
+        assert request.url == f"https://test.com{path}"
+        assert request.headers["TOKEN"] == "test-token"
+        assert request.headers["Content-Type"].startswith("application/json")
+        assert request.json() == changes
+        assert isinstance(job, JobDetails)
+        assert job.status == "successful"
+        assert isinstance(job.result, allie.UIPageTemplate)
+        assert asdict(job.result) == {
+            **response,
+            "ts_created": datetime(2026, 12, 2, 12, tzinfo=timezone.utc),
+            "ts_updated": datetime.fromisoformat("2026-12-03T14:30:00+01:00"),
+        }
+
+    def test_update_ui_page_template_invalid_body(self, requests_mock: Mocker) -> None:
+        """Reject creation models and invalid replacement YAML locally.
+
+        Args:
+            requests_mock: Fixture intercepting unintended requests.
+
+        Returns:
+            None. Checks the validation errors and absence of HTTP requests.
+
+        See https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplaces/update_template.md
+        """
+        creation = allie.UIPageTemplateCreate(**UI_PAGE_TEMPLATE_PAYLOAD)
+        with pytest.raises(UnsupportedPostBody, match="UIPageTemplateUpdate"):
+            self.mock_data_product.update_ui_page_template("sales:overview", cast(allie.UIPageTemplateUpdate, creation))
+        with pytest.raises(InvalidPostBody, match=r"template\.type"):
+            self.mock_data_product.update_ui_page_template("sales:overview", allie.UIPageTemplateUpdate(spec="template: {type: product}"))
+        assert not requests_mock.called
+
+    @pytest.mark.parametrize("response", [[], {}, {**UI_PAGE_TEMPLATE_RESPONSE, "ts_updated": "invalid"}])
+    def test_update_ui_page_template_invalid_response(self, requests_mock: Mocker, response: object) -> None:
+        """Reject a malformed successful PUT response before creating a job.
+
+        Args:
+            requests_mock: Fixture intercepting the PUT to Alation.
+            response: Unexpected JSON value, incomplete template or invalid timestamp.
+
+        Returns:
+            None. Checks that the error identifies the template update.
+
+        See https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplaces/update_template.md
+        """
+        requests_mock.put(UI_PAGE_TEMPLATE_PATH, json=response)
+        with pytest.raises(ValueError, match="Invalid UI page template update response"):
+            self.mock_data_product.update_ui_page_template("sales:overview", allie.UIPageTemplateUpdate(name="Sales"))
+
+    @pytest.mark.parametrize("status_code", [401, 403, 404, 422, 429, 500])
+    def test_update_ui_page_template_http_error(self, requests_mock: Mocker, status_code: int) -> None:
+        """Preserve Alation's response when a template update fails.
+
+        Args:
+            requests_mock: Fixture intercepting the PUT to Alation.
+            status_code: HTTP error status documented for the update endpoint.
+
+        Returns:
+            None. Checks the original status code and response body.
+
+        See https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplaces/update_template.md
+        """
+        body: dict[str, Any] = {"detail": "Template update failed."}
+        if status_code == 403:
+            body["missing"] = [{"type": "role", "object_type": "marketplace", "one_of": ["marketplace_admin"]}]
+        elif status_code == 422:
+            body["detail"] = [{"loc": ["body", "spec"], "msg": "Invalid layout", "type": "value_error"}]
+        headers = {"Retry-After": "30"} if status_code == 429 else {}
+        requests_mock.put(UI_PAGE_TEMPLATE_PATH, status_code=status_code, json=body, headers=headers)
+        with pytest.raises(requests.HTTPError) as error:
+            self.mock_data_product.update_ui_page_template("sales:overview", allie.UIPageTemplateUpdate(spec=UI_PAGE_TEMPLATE_PAYLOAD["spec"]))
+        assert error.value.response is not None
+        assert error.value.response.status_code == status_code
+        assert error.value.response.json() == body
+        if status_code == 429:
+            assert error.value.response.headers["Retry-After"] == "30"
 
     @pytest.mark.parametrize("show_badges", [True, False])
     def test_get_marketplace_filter_options(self, requests_mock: Mocker, show_badges: bool) -> None:

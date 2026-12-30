@@ -1768,6 +1768,61 @@ class TestDataProductModels:
         with pytest.raises(InvalidPostBody, match=field_name):
             allie.UIPageTemplateCreate(**payload).generate_api_payload()
 
+    @pytest.mark.parametrize(
+        "changes",
+        [
+            {},
+            {"name": "A"},
+            {"spec": UI_PAGE_TEMPLATE["spec"]},
+            {"name": "X" * 255, "spec": "template: {type: marketplace}\n"},
+            {"name": None},
+            {"spec": None},
+            {"name": None, "spec": None},
+        ],
+    )
+    def test_ui_page_template_update_payload(self, changes: dict[str, str | None]) -> None:
+        """Keep omitted properties distinct from explicit nulls in template updates.
+
+        Args:
+            changes: Supplied fields and their expected JSON representation.
+
+        Returns:
+            None. Checks exact keys, name boundaries and original YAML formatting.
+
+        See https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplaces/update_template.md
+        """
+        assert allie.UIPageTemplateUpdate(**changes).generate_api_payload() == changes
+
+    @pytest.mark.parametrize(
+        ("field_name", "value"),
+        [
+            ("name", ""),
+            ("name", 42),
+            ("name", "X" * 256),
+            ("spec", ""),
+            ("spec", " \n"),
+            ("spec", {"template": {"type": "data_product"}}),
+            ("spec", "template: ["),
+            ("spec", "template: {}"),
+            ("spec", "template: {type: product}"),
+        ],
+    )
+    def test_ui_page_template_update_invalid_field(self, field_name: str, value: object) -> None:
+        """Reject invalid values for each writable property of a template.
+
+        Args:
+            field_name: Property to update.
+            value: Invalid display name or replacement specification.
+
+        Returns:
+            None. Checks that validation identifies the supplied property.
+
+        See https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplaces/update_template.md
+        """
+        changes: dict[str, Any] = {field_name: value}
+        with pytest.raises(InvalidPostBody, match=field_name):
+            allie.UIPageTemplateUpdate(**changes).generate_api_payload()
+
     @pytest.mark.parametrize("page_type", ["product", "", " ", "MARKETPLACE", False, 1, []])
     def test_ui_page_template_params_invalid_type(self, page_type: object) -> None:
         """Reject unsupported filters, including empty values.

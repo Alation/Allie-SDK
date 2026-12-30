@@ -25,7 +25,7 @@ The SDK uses the `/dps/integration/data-products/v1/` API namespace.
 - Data product sync configuration
 - On-demand drift checks for data product versions
 - Marketplace CRUD, product statistics, approval workflows, custom fields, domains, and filter options
-- Creating, listing, and fetching UI page templates for data products and marketplaces
+- Creating, listing, fetching, and updating UI page templates for data products and marketplaces
 - Publishing
 - Pending reviews for owned products
 - Approval workflow request listing and approval
@@ -121,7 +121,7 @@ Use `DataMarketplaceSpec` when creating or updating a marketplace.
 | `MarketplaceAggregationRule` | Aggregation type and optional parameters for a marketplace custom field. |
 | `DomainProductCount` | A marketplace domain or alias group, its ancestor titles, and its visible product count. |
 | `MarketplaceDomainsResponse` | One API page of domain counts with `count`, `next`, `previous`, and typed `results`. |
-| `UIPageTemplate` | Page layout returned by template lookups and listings. Creation returns the same model in `JobDetails.result`. Includes the UUID, external ID, display name, page type, YAML, parsed JSON, and timestamps. |
+| `UIPageTemplate` | Page layout returned by template lookups and listings. Creation and updates return the same model in `JobDetails.result`. Includes the UUID, external ID, display name, page type, YAML, parsed JSON, and timestamps. |
 | `JobDetails` | Operation `status`, optional message in `msg`, and method-specific response in `result`. |
 | `DataProductMarketplaceAssociation` | Marketplace and listing state attached to a product or version summary. |
 | `DataProductMarketplaceAssociationMarketplace` | Marketplace name and external ID for an association. |
@@ -148,6 +148,7 @@ Use `DataMarketplaceSpec` when creating or updating a marketplace.
 | `MarketplaceDomainParams` | Domain selection, listing status, sort order, and page bounds for `get_marketplace_domains`. |
 | `UIPageTemplateCreate` | External ID, name and YAML specification for `create_ui_page_template`. |
 | `UIPageTemplateParams` | Optional page type filter for `get_ui_page_templates`. |
+| `UIPageTemplateUpdate` | New display name, replacement YAML specification or both for `update_ui_page_template`. |
 | `UIPageTemplateType` | Type hint for the two valid page types, `"data_product"` and `"marketplace"`. |
 | `PublishedDataProductParams` | Pagination, badge, owner, pick-list custom field, and visit count options for `get_published_data_products`. |
 | `DataProductPublishParams` | Optional `version` query parameter for publish/update-published calls. |
@@ -1233,6 +1234,55 @@ response raises `ValueError`.
 See Alation's [Get a UI page template](https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplaces/get_template.md) reference
 for `GET /dps/integration/data-products/v1/templates/{external_id}/`.
 
+### Update a UI Page Template
+
+```python
+update_ui_page_template(external_id: str, template: UIPageTemplateUpdate) -> JobDetails
+```
+
+You need admin access to at least one marketplace. Pass the template's
+`external_id` from creation or listing. This ID stays fixed because product
+and marketplace specifications reference it.
+
+To change only the display name, supply a `name` of 1 to 255 characters.
+The SDK sends only the fields you supply. Passing `None` explicitly sends
+JSON `null`.
+
+```python
+job = alation.data_product.update_ui_page_template(
+    external_id="sales:product-details",
+    template=allie.UIPageTemplateUpdate(name="Sales product overview"),
+)
+print(job.result.name, job.result.ts_updated)
+```
+
+To replace the entire layout, pass a YAML string in `spec`. You can include
+`name` in the same call. Alation derives the page type again from
+`template.type`, which must be `data_product` or `marketplace`.
+This example reads a layout from the `examples` directory.
+
+```python
+from pathlib import Path
+
+layout = Path("examples/sample_ui_page_template.yaml").read_text(encoding="utf-8")
+job = alation.data_product.update_ui_page_template(
+    external_id="sales:product-details",
+    template=allie.UIPageTemplateUpdate(spec=layout),
+)
+print(job.result.type, job.result.spec_json["template"])
+```
+
+On HTTP 200, `job.status` is `"successful"` and `job.result` is the complete
+updated `UIPageTemplate`, including the original YAML and parsed layout.
+Invalid identifiers, names, YAML or page types raise `InvalidPostBody` before
+the request. A different request model raises `UnsupportedPostBody`.
+Alation validates the layout. HTTP failures, including a 404 for an unknown
+template, raise `requests.HTTPError` with the original response. A malformed
+success response raises `ValueError`.
+
+See Alation's [Update a UI page template](https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplaces/update_template.md) reference
+for `PUT /dps/integration/data-products/v1/templates/{external_id}/`.
+
 ### Marketplace Filters
 
 ```python
@@ -1695,6 +1745,18 @@ Enable `CREATE_UI_PAGE_TEMPLATE` in the same run to fetch the template you just 
 To try a blank ID, enable `FETCH_UI_PAGE_TEMPLATE_INVALID_ID` in
 `[data_product_examples]` of `example_errors/config.ini` and run
 `example_errors/data_product/get_ui_page_template_invalid_id.py`.
+
+To update a template, enable `UPDATE_UI_PAGE_TEMPLATE` in `[data_product_examples]`
+of `examples/config.ini`. Set `UI_PAGE_TEMPLATE_EXTERNAL_ID` in `[data_product]`
+and supply `UI_PAGE_TEMPLATE_UPDATE_NAME`, `UI_PAGE_TEMPLATE_UPDATE_SPEC_PATH`
+or both. The example resolves the YAML path relative to the configuration
+file and omits blank settings. By default, enabling the switch changes only
+the display name.
+
+To try an unsupported page type, enable `UPDATE_UI_PAGE_TEMPLATE_INVALID_SPEC`
+in `[data_product_examples]` of `example_errors/config.ini` and run
+`example_errors/data_product/update_ui_page_template_invalid_spec.py`.
+The SDK rejects `product` before sending the update.
 
 ### Validation Errors
 

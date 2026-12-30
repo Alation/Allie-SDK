@@ -2995,6 +2995,60 @@ class MarketplaceDomainsResponse(BaseClass):
 UIPageTemplateType = Literal["data_product", "marketplace"]
 
 
+def _validate_ui_page_template_name(name: str) -> str:
+    """Check the display name for template creation or update.
+
+    Args:
+        name: Proposed display name.
+
+    Returns:
+        The unchanged display name.
+
+    Raises:
+        InvalidPostBody: If the name is not a string of 1 to 255 characters.
+
+    See https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplaces/update_template.md
+    """
+    if not isinstance(name, str) or not 1 <= len(name) <= 255:
+        message = "UI page template 'name' must be a string of 1 to 255 characters."
+        LOGGER.error(message)
+        raise InvalidPostBody(message)
+    return name
+
+
+def _validate_ui_page_template_spec(spec: str) -> str:
+    """Check the YAML syntax and page type for template creation or update.
+
+    Args:
+        spec: Complete YAML layout for a data product or marketplace page.
+
+    Returns:
+        The original YAML string, including comments and formatting.
+
+    Raises:
+        InvalidPostBody: If the YAML or its template.type is invalid.
+
+    See https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplaces/update_template.md
+    """
+    if not isinstance(spec, str) or not spec.strip():
+        message = "UI page template 'spec' must be a non-empty YAML string."
+        LOGGER.error(message)
+        raise InvalidPostBody(message)
+
+    try:
+        specification = yaml.safe_load(spec)
+    except (yaml.YAMLError, ValueError, OverflowError) as error:
+        message = "UI page template 'spec' must contain valid YAML."
+        LOGGER.error(message)
+        raise InvalidPostBody(message) from error
+    template = specification.get("template") if isinstance(specification, dict) else None
+    if not isinstance(template, dict) or template.get("type") not in get_args(UIPageTemplateType):
+        message = "UI page template 'spec.template.type' must be 'data_product' or 'marketplace'."
+        LOGGER.error(message)
+        raise InvalidPostBody(message)
+    return spec
+
+
 @dataclass(kw_only=True)
 class UIPageTemplateCreate(BaseClass):
     """Define a UI page template for the current tenant.
@@ -3029,28 +3083,47 @@ class UIPageTemplateCreate(BaseClass):
             message = "UI page template 'external_id' must contain 1 to 300 letters, digits, underscores, periods, colons or hyphens."
             LOGGER.error(message)
             raise InvalidPostBody(message)
-        if not isinstance(self.name, str) or not 1 <= len(self.name) <= 255:
-            message = "UI page template 'name' must be a string of 1 to 255 characters."
-            LOGGER.error(message)
-            raise InvalidPostBody(message)
-        if not isinstance(self.spec, str) or not self.spec.strip():
-            message = "UI page template 'spec' must be a non-empty YAML string."
-            LOGGER.error(message)
-            raise InvalidPostBody(message)
+        return {
+            "external_id": self.external_id,
+            "name": _validate_ui_page_template_name(self.name),
+            "spec": _validate_ui_page_template_spec(self.spec),
+        }
 
-        try:
-            specification = yaml.safe_load(self.spec)
-        except (yaml.YAMLError, ValueError, OverflowError) as error:
-            message = "UI page template 'spec' must contain valid YAML."
-            LOGGER.error(message)
-            raise InvalidPostBody(message) from error
-        template = specification.get("template") if isinstance(specification, dict) else None
-        if not isinstance(template, dict) or template.get("type") not in get_args(UIPageTemplateType):
-            message = "UI page template 'spec.template.type' must be 'data_product' or 'marketplace'."
-            LOGGER.error(message)
-            raise InvalidPostBody(message)
 
-        return {"external_id": self.external_id, "name": self.name, "spec": self.spec}
+@dataclass(kw_only=True)
+class UIPageTemplateUpdate(BaseClass):
+    """Changes to a UI page template. Pass None to send an explicit JSON null.
+
+    Attributes:
+        name: New display name of 1 to 255 characters.
+        spec: Complete replacement YAML containing the page type in template.type.
+
+    See https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplaces/update_template.md
+    """
+
+    name: str | _Omitted | None = _Omitted.VALUE
+    spec: str | _Omitted | None = _Omitted.VALUE
+
+    def generate_api_payload(self) -> dict[str, str | None]:
+        """Validate supplied template changes and omit fields left unset.
+
+        Args:
+            self: Changes to the template's name or YAML layout.
+
+        Returns:
+            JSON body containing only the supplied fields, preserving explicit nulls.
+
+        Raises:
+            InvalidPostBody: If a supplied name, YAML document or page type is invalid.
+
+        See https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplaces/update_template.md
+        """
+        payload: dict[str, str | None] = {}
+        if self.name is not _Omitted.VALUE:
+            payload["name"] = None if self.name is None else _validate_ui_page_template_name(self.name)
+        if self.spec is not _Omitted.VALUE:
+            payload["spec"] = None if self.spec is None else _validate_ui_page_template_spec(self.spec)
+        return payload
 
 
 @dataclass(kw_only=True)

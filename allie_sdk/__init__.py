@@ -289,6 +289,7 @@ from .models import (
     UIPageTemplateCreate as UIPageTemplateCreate,
     UIPageTemplateParams as UIPageTemplateParams,
     UIPageTemplateType as UIPageTemplateType,
+    UIPageTemplateUpdate as UIPageTemplateUpdate,
     DataDictionaryItem,
     AlationAIGetUpstreamTablesFromBiObjectResponse,
     User,

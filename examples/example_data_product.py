@@ -6,7 +6,7 @@ Configure the ``config.ini`` file beside this script before running it:
 - ``[data_product]``: schema and example item types, product/version/marketplace IDs, JSON spec definitions,
   update values, search text, pagination, bookmark, review and workflow filters,
   notification ID, content, creation options, list filters, and email settings,
-  marketplace custom field definition, ID and changes, domain and listing filters, UI page template ID, name, YAML path and type filter,
+  marketplace custom field definition, ID and changes, domain and listing filters, UI page template ID, name, YAML path, type filter and changes,
   approval request ID and comment, and permission subject.
 - ``[data_product_examples]``: switches selecting the examples to run.
 
@@ -646,6 +646,32 @@ if example_switches.getboolean("FETCH_UI_PAGE_TEMPLATE", fallback=False):
     logging.info(f"Fetched {page_template.name} ({page_template.external_id}, type={page_template.type}, updated={page_template.ts_updated.isoformat()})")
     for panel_name, components in panels.items():
         logging.info(f"{panel_name} contains {len(components)} component(s).")
+
+# ================================
+# UPDATE A UI PAGE TEMPLATE
+# ================================
+
+if example_switches.getboolean("UPDATE_UI_PAGE_TEMPLATE", fallback=False):
+    new_template_name = data_product_settings.get("UI_PAGE_TEMPLATE_UPDATE_NAME", "").strip()
+    new_template_path = data_product_settings.get("UI_PAGE_TEMPLATE_UPDATE_SPEC_PATH", "").strip()
+    if not new_template_name and not new_template_path:
+        message = "Set UI_PAGE_TEMPLATE_UPDATE_NAME or UI_PAGE_TEMPLATE_UPDATE_SPEC_PATH to update a template."
+        logging.error(message)
+        raise ValueError(message)
+
+    template_changes = allie.UIPageTemplateUpdate()
+    if new_template_name:
+        template_changes.name = new_template_name
+    if new_template_path:
+        template_changes.spec = (config_path.parent / new_template_path).read_text(encoding="utf-8")
+    template_update_job = alation.data_product.update_ui_page_template(
+        external_id=data_product_settings["UI_PAGE_TEMPLATE_EXTERNAL_ID"],
+        template=template_changes,
+    )
+    updated_template = template_update_job.result
+    if not isinstance(updated_template, allie.UIPageTemplate):
+        raise TypeError("Expected a UIPageTemplate in the update result.")
+    logging.info(f"Updated {updated_template.type} template {updated_template.name} ({updated_template.external_id}, updated={updated_template.ts_updated.isoformat()})")
 
 # ================================
 # LIST MARKETPLACE FILTERS
