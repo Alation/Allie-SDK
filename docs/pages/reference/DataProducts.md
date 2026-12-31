@@ -25,6 +25,7 @@ The SDK uses the `/dps/integration/data-products/v1/` API namespace.
 - Data product sync configuration
 - On-demand drift checks for data product versions
 - Marketplace CRUD, product statistics, approval workflows, custom fields, and domains
+- Listing an agent in a marketplace, with or without approval
 - Available marketplace filters for admins and enabled filter options for visitors
 - Creating, listing, fetching, updating, and deleting UI page templates for data products and marketplaces
 - Publishing
@@ -93,6 +94,8 @@ Use `DataMarketplaceSpec` when creating or updating a marketplace.
 | `DataProductSourceResponse` | Created source with its UUID, product UUID, catalog details, and timestamps. Stored in `JobDetails.result`. |
 | `DataProductWithMarketplaceInfo` | Data product response with `marketplace_context` and an optional marketplace page-visit `count`. |
 | `DataProductMarketplaceContext` | Marketplace badges on a published product or search result. |
+| `AgentListingApplyResponse` | Message, agent UUID and status for a listing that took effect immediately. |
+| `AgentListingWorkflowResponse` | Message and workflow request UUID for a listing awaiting approval. |
 | `AvailableMarketplaceFilters` | Effective filter mode and all filters an admin can enable, including disabled ones. |
 | `AvailableMarketplaceFilter` | A filter's type, name, field ID, source, options, enabled state and display position. |
 | `MarketplaceFilterOptions` | Ordered enabled filter groups and the deprecated `badges` and `owners` lists. |
@@ -153,6 +156,8 @@ Use `DataMarketplaceSpec` when creating or updating a marketplace.
 | `UIPageTemplateParams` | Optional page type filter for `get_ui_page_templates`. |
 | `UIPageTemplateUpdate` | New display name, replacement YAML specification or both for `update_ui_page_template`. |
 | `UIPageTemplateType` | Type hint for the two valid page types, `"data_product"` and `"marketplace"`. |
+| `ListingActionBody` | Optional approval comment and workflow UUID for `list_agent`. |
+| `MarketplaceListingStatus` | Listing status returned by Alation, one of `listed`, `warning`, `suspended` or `overridden`. |
 | `PublishedDataProductParams` | Pagination, badge, owner, pick-list custom field, and visit count options for `get_published_data_products`. |
 | `DataProductPublishParams` | Optional `version` query parameter for publish/update-published calls. |
 | `PublishInfo` | Standalone helper for serializing a product ID and optional version ID. The publication methods take `product_id` directly. |
@@ -1314,6 +1319,59 @@ and `..` raise `InvalidPostBody` before the request. HTTP failures, including
 See Alation's [Delete a UI page template](https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplaces/delete_template.md) reference
 for `DELETE /dps/integration/data-products/v1/templates/{external_id}/`.
 
+### List an Agent in a Marketplace
+
+```python
+list_agent(
+    marketplace_id: str,
+    agent_ref: str,
+    listing_action: ListingActionBody | None = None,
+) -> JobDetails
+```
+
+This call **publishes an agent** or creates a request for approval. You need
+`list_to_marketplace` permission on the agent. Pass the external marketplace ID
+and the agent's UUID. Omit `listing_action` to send no request body.
+
+```python
+job = alation.data_product.list_agent(
+    marketplace_id="acme-market-2",
+    agent_ref="f753782e-3206-4b60-9ecf-8bd568f504eb",
+    listing_action=allie.ListingActionBody(comment="Ready for the finance team to review."),
+)
+
+result = job.result
+if isinstance(result, allie.AgentListingApplyResponse):
+    print(result.agent_ref, result.status, result.message)
+elif isinstance(result, allie.AgentListingWorkflowResponse):
+    print("Awaiting approval", result.workflow_request_id, result.message)
+```
+
+When an approval workflow applies, Alation uses the marketplace default unless
+you pass a `workflow_id` (UUIDv4) in `ListingActionBody`. The returned
+`workflow_request_id` identifies the new [approval request](#approve-a-workflow-request).
+The listing takes effect only after approval. Without a workflow, Alation ignores
+both options and applies the listing immediately.
+
+In both cases `job.status` is `"successful"` and `job.msg` contains the API message.
+For immediate listings, check `result.status` to distinguish `listed` from `warning`.
+
+Invalid identifiers or comments raise `InvalidPostBody` before sending the POST.
+Passing a different body type raises `UnsupportedPostBody`. A malformed success
+response raises `ValueError`. For HTTP failures, inspect the original response on
+`requests.HTTPError`. The following standards checks prevent publication.
+
+| HTTP status | `detail.code` | What to do |
+|-------------|---------------|------------|
+| 422 | `agent_standards_failed` | Review `detail.full_evaluation` and fix the failing standards that require suspension. |
+| 503 | `agent_standards_unchecked` | Check `detail.unchecked_keys` and retry when checks are available. |
+
+Other 422 responses can contain validation errors or a message, for example
+when the agent is already listed or a request is pending.
+
+See Alation's [List an agent in a marketplace](https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplace-listings/list_agent.md)
+for `POST /dps/integration/data-products/v1/marketplace/{marketplace_id}/agent/{agent_ref}/`.
+
 ### Available Marketplace Filters
 
 ```python
@@ -1841,6 +1899,16 @@ To try a blank ID, enable `DELETE_UI_PAGE_TEMPLATE_INVALID_ID` in
 `[data_product_examples]` of `example_errors/config.ini` and run
 `example_errors/data_product/delete_ui_page_template_invalid_id.py`.
 The SDK raises `InvalidPostBody` before sending a DELETE.
+
+To publish a test agent, set `MARKETPLACE_ID` and `AGENT_REF` in `[data_product]`
+of `examples/config.ini` and enable only `LIST_AGENT` in `[data_product_examples]`.
+Optionally set `AGENT_LISTING_COMMENT` and `AGENT_LISTING_WORKFLOW_ID`.
+The script logs the listing status or the workflow request ID.
+
+To try an invalid agent UUID, enable `LIST_AGENT_INVALID_REF` in
+`[data_product_examples]` of `example_errors/config.ini` and run
+`example_errors/data_product/list_agent_invalid_ref.py`. This raises
+`InvalidPostBody` locally.
 
 To inspect the available filters on an existing marketplace, set `MARKETPLACE_ID`
 in `[data_product]` of `examples/config.ini` and enable only

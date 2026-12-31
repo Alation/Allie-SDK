@@ -1290,6 +1290,57 @@ class TestDataProductModels:
         assert match.suggestion == ""
         assert response.search_id is None
 
+    @pytest.mark.parametrize(
+        "fields",
+        [{}, {"comment": ""}, {"comment": "  Keep spacing  "}, {"workflow_id": "4459bebd-7f92-443d-b216-289148606301"}],
+    )
+    def test_listing_action_body(self, fields: dict[str, str]) -> None:
+        """Omit unset approval options while keeping supplied strings intact.
+
+        Args:
+            fields: Optional listing fields to serialize.
+
+        Returns:
+            None. Checks the JSON payload.
+
+        See https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplace-listings/list_agent.md
+        """
+        assert allie.ListingActionBody(**fields).generate_api_payload() == fields
+
+    @pytest.mark.parametrize(
+        ("field_name", "value"),
+        [("comment", False), ("workflow_id", 123), ("workflow_id", ""), ("workflow_id", "6ba7b810-9dad-11d1-80b4-00c04fd430c8")],
+    )
+    def test_listing_action_invalid_fields(self, field_name: str, value: object) -> None:
+        """Reject non-string comments and workflow IDs that are not UUIDv4.
+
+        Args:
+            field_name: Invalid approval option.
+            value: Value supplied for that option.
+
+        Returns:
+            None. Verifies that the validation error names the invalid option.
+
+        See https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplace-listings/list_agent.md
+        """
+        action = allie.ListingActionBody(**{field_name: cast(str, value)})
+        with pytest.raises(InvalidPostBody, match=field_name):
+            action.generate_api_payload()
+
+    def test_agent_listing_response_uuid_versions(self) -> None:
+        """Check that both listing results require UUIDv4 identifiers.
+
+        Returns:
+            None. Checks the field named in each validation error.
+
+        See https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplace-listings/list_agent.md
+        """
+        version_one_uuid = "6ba7b810-9dad-11d1-80b4-00c04fd430c8"
+        with pytest.raises(ValueError, match="agent_ref"):
+            allie.AgentListingApplyResponse(message="Listed.", agent_ref=version_one_uuid, status="listed")
+        with pytest.raises(ValueError, match="workflow_request_id"):
+            allie.AgentListingWorkflowResponse(message="Pending.", workflow_request_id=version_one_uuid)
+
     @pytest.mark.parametrize(("mode", "enabled"), [("all", True), ("none", False)])
     def test_available_marketplace_filters_uniform_mode(self, mode: str, enabled: bool) -> None:
         """Parse filters without positions when all or none are enabled.

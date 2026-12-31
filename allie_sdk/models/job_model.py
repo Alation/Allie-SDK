@@ -11,6 +11,8 @@ from .alation_ai_data_product_model import (
     AlationAIReviseDataProductResponse,
 )
 from .data_product_model import (
+    AgentListingApplyResponse,
+    AgentListingWorkflowResponse,
     DataMarketplace,
     DataProduct,
     DataProductDriftCheckResponse,
@@ -48,6 +50,8 @@ type _JobResult = (
     str
     | dict
     | list
+    | AgentListingApplyResponse
+    | AgentListingWorkflowResponse
     | DataMarketplace
     | DataProduct
     | DataProductDriftCheckResponse

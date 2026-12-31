@@ -1,6 +1,8 @@
 from .alation import Alation
 from .models import (
     AccessToken,
+    AgentListingApplyResponse as AgentListingApplyResponse,
+    AgentListingWorkflowResponse as AgentListingWorkflowResponse,
     ApprovalWorkflow as ApprovalWorkflow,
     ApprovalWorkflowStep as ApprovalWorkflowStep,
     ApprovalWorkflowStepApprover as ApprovalWorkflowStepApprover,
@@ -224,6 +226,7 @@ from .models import (
     AlationAIMetricSource,
     AlationAIMetricWithErrors,
     AlationAIMetricWithSource,
+    ListingActionBody as ListingActionBody,
     MarketplaceAdminStats as MarketplaceAdminStats,
     MarketplaceAggregationRule as MarketplaceAggregationRule,
     MarketplaceAggregationRuleCreate as MarketplaceAggregationRuleCreate,
@@ -234,6 +237,7 @@ from .models import (
     MarketplaceDomainsResponse as MarketplaceDomainsResponse,
     MarketplaceFilterGroup,
     MarketplaceFilterOptions,
+    MarketplaceListingStatus as MarketplaceListingStatus,
     MarketplaceProductCounts as MarketplaceProductCounts,
     NativeDatasource,
     NativeDatasourceParams,

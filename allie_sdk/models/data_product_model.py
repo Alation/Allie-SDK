@@ -1006,6 +1006,131 @@ class CustomFieldFilterOption(BaseClass):
     product_count: int
 
 
+MarketplaceListingStatus = Literal["listed", "warning", "suspended", "overridden"]
+
+
+def _is_uuid4(value: object) -> bool:
+    """Check a marketplace listing identifier without changing its UUID version.
+
+    Args:
+        value: Identifier supplied by the caller or returned by Alation.
+
+    Returns:
+        True if the value is a UUIDv4 string.
+
+    See https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplace-listings/list_agent.md
+    """
+    try:
+        return isinstance(value, str) and UUID(value).version == 4
+    except ValueError:
+        return False
+
+
+@dataclass(kw_only=True)
+class ListingActionBody(BaseClass):
+    """Optional approval settings for a marketplace listing.
+
+    Alation ignores both fields when the listing takes effect immediately.
+
+    See https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplace-listings/list_agent.md
+    """
+
+    comment: str | None = None
+    workflow_id: str | None = None
+
+    def generate_api_payload(self) -> dict[str, str]:
+        """Build the JSON body, omitting unset fields and preserving empty comments.
+
+        Args:
+            self: Approval comment and optional workflow UUIDv4.
+
+        Returns:
+            The supplied fields, or an empty object for the marketplace defaults.
+
+        Raises:
+            InvalidPostBody: If the comment or workflow identifier is invalid.
+
+        See https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplace-listings/list_agent.md
+        """
+        payload: dict[str, str] = {}
+        if self.comment is not None:
+            if not isinstance(self.comment, str):
+                message = "'comment' must be a string or None."
+                LOGGER.error(message)
+                raise InvalidPostBody(message)
+            payload["comment"] = self.comment
+        if self.workflow_id is not None:
+            if not _is_uuid4(self.workflow_id):
+                message = "'workflow_id' must be a UUIDv4 string or None."
+                LOGGER.error(message)
+                raise InvalidPostBody(message)
+            payload["workflow_id"] = self.workflow_id
+        return payload
+
+
+@dataclass(kw_only=True)
+class AgentListingApplyResponse(BaseClass):
+    """An agent listing that took effect immediately.
+
+    See https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplace-listings/list_agent.md
+    """
+
+    message: str
+    agent_ref: str
+    status: MarketplaceListingStatus
+
+    def __post_init__(self) -> None:
+        """Validate the result of an immediate listing.
+
+        Args:
+            self: Message, agent UUIDv4 and marketplace status returned by Alation.
+
+        Returns:
+            None.
+
+        Raises:
+            ValueError: If any response field is invalid.
+
+        See https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplace-listings/list_agent.md
+        """
+        if not isinstance(self.message, str):
+            raise ValueError("'message' must be a string.")
+        if not _is_uuid4(self.agent_ref):
+            raise ValueError("'agent_ref' must be a UUIDv4 string.")
+        if self.status not in get_args(MarketplaceListingStatus):
+            raise ValueError(f"Invalid marketplace listing status {self.status!r}.")
+
+
+@dataclass(kw_only=True)
+class AgentListingWorkflowResponse(BaseClass):
+    """An approval request that must complete before the agent is listed.
+
+    See https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplace-listings/list_agent.md
+    """
+
+    message: str
+    workflow_request_id: str
+
+    def __post_init__(self) -> None:
+        """Validate the approval request returned for a listing.
+
+        Args:
+            self: Message and workflow request UUIDv4 returned by Alation.
+
+        Returns:
+            None.
+
+        Raises:
+            ValueError: If either response field is invalid.
+
+        See https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplace-listings/list_agent.md
+        """
+        if not isinstance(self.message, str):
+            raise ValueError("'message' must be a string.")
+        if not _is_uuid4(self.workflow_request_id):
+            raise ValueError("'workflow_request_id' must be a UUIDv4 string.")
+
+
 _MarketplaceFilterType = Literal["domain", "badge", "owner", "productName", "customField"]
 _MarketplaceFilterSource = Literal["catalog", "template"]
 _MarketplaceFilterMode = Literal["all", "none", "selected"]

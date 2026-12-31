@@ -16,6 +16,8 @@ from ..core.custom_exceptions import (
 )
 from ..core.request_handler import RequestHandler
 from ..models.data_product_model import (
+    AgentListingApplyResponse,
+    AgentListingWorkflowResponse,
     ApprovalWorkflow,
     AvailableMarketplaceFilters,
     BookmarkedDataProduct,
@@ -57,6 +59,7 @@ from ..models.data_product_model import (
     DataProductWorkflowRequest,
     DataProductWorkflowRequestParams,
     DomainProductCount,
+    ListingActionBody,
     MarketplaceAdminStats,
     MarketplaceCustomField,
     MarketplaceCustomFieldCreate,
@@ -2107,6 +2110,64 @@ class AlationDataProduct(RequestHandler):
         url = self._ui_page_template_path(external_id)
         LOGGER.info(f"Deleting UI page template {external_id!r}.")
         return self._parse_deletion_job(self.delete(url=url))
+
+    def list_agent(self, marketplace_id: str, agent_ref: str, listing_action: ListingActionBody | None = None) -> JobDetails:
+        """Publish an agent in a marketplace or request approval to publish it.
+
+        Requires list_to_marketplace permission on the agent.
+
+        Args:
+            marketplace_id: External identifier of the marketplace.
+            agent_ref: UUID string identifying the agent.
+            listing_action: Optional approval comment and workflow selection.
+                None sends no request body and uses the marketplace defaults.
+
+        Returns:
+            JobDetails with an AgentListingApplyResponse in result for an immediate
+            listing or an AgentListingWorkflowResponse when approval is pending.
+
+        Raises:
+            InvalidPostBody: If an identifier or the comment is invalid.
+            UnsupportedPostBody: If listing_action has the wrong type.
+            ValueError: If Alation returns a malformed listing response.
+            requests.HTTPError: If Alation rejects the listing or cannot check standards.
+
+        See https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplace-listings/list_agent.md
+        """
+        encoded_marketplace_id = self._encode_marketplace_id(marketplace_id)
+        try:
+            agent_uuid = UUID(agent_ref)
+        except (AttributeError, TypeError, ValueError) as error:
+            message = "'agent_ref' must be a valid agent UUID string."
+            LOGGER.error(message)
+            raise InvalidPostBody(message) from error
+
+        body = None
+        if listing_action is not None:
+            validate_rest_payload(payload=[listing_action], expected_types=(ListingActionBody,))
+            body = listing_action.generate_api_payload()
+
+        LOGGER.info(f"Listing agent {agent_uuid} in marketplace {marketplace_id!r}.")
+        response = self.post(
+            url=f"/dps/integration/data-products/v1/marketplace/{encoded_marketplace_id}/agent/{agent_uuid}/",
+            body=body,
+        )
+        try:
+            if not isinstance(response, dict):
+                raise ValueError("Expected a JSON object.")
+            result: AgentListingApplyResponse | AgentListingWorkflowResponse
+            if "workflow_request_id" in response:
+                if "agent_ref" in response or "status" in response:
+                    raise ValueError("A pending approval cannot also include an applied listing.")
+                result = AgentListingWorkflowResponse.from_api_response(response)
+            else:
+                result = AgentListingApplyResponse.from_api_response(response)
+        except (TypeError, ValueError) as error:
+            message = f"Invalid agent listing response: {error}"
+            LOGGER.error(message)
+            raise ValueError(message) from error
+
+        return JobDetails.from_api_response(self._map_request_success_to_job_details(response_data=result, msg=result.message))
 
     def get_available_marketplace_filters(self, marketplace_id: str) -> AvailableMarketplaceFilters:
         """List every filter a marketplace admin can enable, including disabled filters.

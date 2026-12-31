@@ -30,6 +30,12 @@ to the latest version. Set `VERSION_STATUS=ready` and enable
 For permission examples, set `PERMISSION_SUBJECT_ID` to an existing test user or
 group other than your own account.
 
+To publish a test agent, set `MARKETPLACE_ID` and `AGENT_REF` (the agent UUID)
+and enable only `LIST_AGENT`. You need `list_to_marketplace` permission on the
+agent. Leave `AGENT_LISTING_COMMENT` and `AGENT_LISTING_WORKFLOW_ID` blank to use
+the marketplace defaults. The example logs the listing status or the approval
+request ID. It leaves the listing or request in place.
+
 To inspect an existing marketplace, set `MARKETPLACE_ID` and enable only
 `LIST_AVAILABLE_MARKETPLACE_FILTERS`. This requires permission to update
 `marketplace.filters` and shows both enabled and disabled filters. Use

@@ -7,7 +7,7 @@ Configure the ``config.ini`` file beside this script before running it:
   update values, search text, pagination, bookmark, review and workflow filters,
   notification ID, content, creation options, list filters, and email settings,
   marketplace custom field definition, ID and changes, domain and listing filters, UI page template ID, name, YAML path, type filter and changes,
-  approval request ID and comment, and permission subject.
+  agent UUID and optional listing approval settings, approval request ID and comment, and permission subject.
 - ``[data_product_examples]``: switches selecting the examples to run.
 
 HTTPS requests use the operating system's trusted certificates through Truststore.
@@ -672,6 +672,27 @@ if example_switches.getboolean("UPDATE_UI_PAGE_TEMPLATE", fallback=False):
     if not isinstance(updated_template, allie.UIPageTemplate):
         raise TypeError("Expected a UIPageTemplate in the update result.")
     logging.info(f"Updated {updated_template.type} template {updated_template.name} ({updated_template.external_id}, updated={updated_template.ts_updated.isoformat()})")
+
+# ================================
+# LIST AN AGENT IN A MARKETPLACE
+# ================================
+
+if example_switches.getboolean("LIST_AGENT", fallback=False):
+    agent_ref = data_product_settings["AGENT_REF"].strip()
+    listing_comment = data_product_settings.get("AGENT_LISTING_COMMENT", "") or None
+    listing_workflow_id = data_product_settings.get("AGENT_LISTING_WORKFLOW_ID", "").strip() or None
+    listing_action = None
+    if listing_comment or listing_workflow_id:
+        listing_action = allie.ListingActionBody(comment=listing_comment, workflow_id=listing_workflow_id)
+
+    listing_job = alation.data_product.list_agent(marketplace_id=MARKETPLACE_ID, agent_ref=agent_ref, listing_action=listing_action)
+    listing_result = listing_job.result
+    if isinstance(listing_result, allie.AgentListingApplyResponse):
+        logging.info(f"Agent {listing_result.agent_ref} has status {listing_result.status} in {MARKETPLACE_ID}. {listing_result.message}")
+    elif isinstance(listing_result, allie.AgentListingWorkflowResponse):
+        logging.info(f"Agent {agent_ref} awaits approval under workflow request {listing_result.workflow_request_id}. {listing_result.message}")
+    else:
+        raise TypeError("Expected an applied agent listing or a workflow request.")
 
 # ================================
 # LIST AVAILABLE MARKETPLACE FILTERS
