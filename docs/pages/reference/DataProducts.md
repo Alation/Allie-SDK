@@ -27,6 +27,7 @@ The SDK uses the `/dps/integration/data-products/v1/` API namespace.
 - Marketplace CRUD, product statistics, approval workflows, custom fields, and domains
 - Listing an agent in a marketplace, with or without approval
 - Suspending or re-listing an agent in a marketplace
+- Removing an agent listing, with or without approval
 - Available marketplace filters for admins and enabled filter options for visitors
 - Creating, listing, fetching, updating, and deleting UI page templates for data products and marketplaces
 - Publishing
@@ -96,7 +97,8 @@ Use `DataMarketplaceSpec` when creating or updating a marketplace.
 | `DataProductWithMarketplaceInfo` | Data product response with `marketplace_context` and an optional marketplace page-visit `count`. |
 | `DataProductMarketplaceContext` | Marketplace badges on a published product or search result. |
 | `AgentListingApplyResponse` | Message, agent UUID and status for a listing that took effect immediately. |
-| `AgentListingWorkflowResponse` | Message and workflow request UUID for a listing awaiting approval. |
+| `AgentListingWorkflowResponse` | Message and workflow request UUID for a listing or removal awaiting approval. |
+| `MessageResponse` | Confirmation message for an immediate agent listing removal. |
 | `AgentListingDetail` | Updated listing with the effective status, timestamps, agent metadata and standards results. |
 | `AgentSummary` | Listed agent's identity, description, prompt, tags, owner IDs and timestamps. |
 | `StandardEvaluationResult` | One standard's check, explanation, key, type, raw status and `passed` decision. |
@@ -1433,6 +1435,48 @@ its retries on repeated 503 responses.
 See Alation's [Update an agent listing's status](https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplace-listings/update_agent_status.md)
 for `PUT /dps/integration/data-products/v1/marketplace/{marketplace_id}/agent/{agent_ref}/`.
 
+### Remove an Agent Listing
+
+```python
+remove_agent(
+    marketplace_id: str,
+    agent_ref: str,
+    workflow_id: str | None = None,
+) -> JobDetails
+```
+
+Use the marketplace's external ID and the agent's UUID to remove a listing.
+The agent itself and its listings in other marketplaces are unaffected.
+You need `list_to_marketplace` permission on the agent.
+
+```python
+job = alation.data_product.remove_agent(
+    marketplace_id="acme-market-2",
+    agent_ref="f753782e-3206-4b60-9ecf-8bd568f504eb",
+)
+result = job.result
+if isinstance(result, allie.MessageResponse):
+    print("Listing removed", result.message)
+elif isinstance(result, allie.AgentListingWorkflowResponse):
+    print("Removal awaiting approval", result.workflow_request_id, result.message)
+```
+
+Both outcomes return `job.status == "successful"` and the API message in `job.msg`.
+**When approval is required, the listing remains in place until approval.**
+Use the returned `workflow_request_id` to track the [approval request](#approval-workflow-requests).
+
+Omit `workflow_id` to use the marketplace defaults. To select a specific
+[unlisting workflow](#marketplace-approval-workflows), pass its UUID as
+`workflow_id`. The SDK sends it in the query string and sends no request body.
+
+Invalid identifiers raise `InvalidPostBody` before the DELETE. A malformed success
+response raises `ValueError`. For HTTP failures, inspect `requests.HTTPError.response`
+for details. The HTTP client can raise `requests.exceptions.RetryError` after
+exhausting its retries.
+
+See Alation's [Remove an agent listing](https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplace-listings/remove_agent.md)
+for `DELETE /dps/integration/data-products/v1/marketplace/{marketplace_id}/agent/{agent_ref}/`.
+
 ### Available Marketplace Filters
 
 ```python
@@ -1982,6 +2026,16 @@ To try a read-only status, enable `UPDATE_AGENT_STATUS_INVALID_STATUS` in
 `[data_product_examples]` of `example_errors/config.ini` and run
 `example_errors/data_product/update_agent_status_invalid_status.py`.
 The SDK rejects `overridden` locally.
+
+To remove a test listing, set `MARKETPLACE_ID` and `AGENT_REF` in `[data_product]`
+of `examples/config.ini`. Optionally set `AGENT_UNLISTING_WORKFLOW_ID`. Enable only
+`REMOVE_AGENT` in `[data_product_examples]` and run `examples/example_data_product.py`.
+The script logs the confirmation or the approval request ID.
+
+To try an invalid workflow UUID, enable `REMOVE_AGENT_INVALID_WORKFLOW_ID` in
+`[data_product_examples]` of `example_errors/config.ini` and run
+`example_errors/data_product/remove_agent_invalid_workflow_id.py`.
+The SDK raises `InvalidPostBody` before sending a DELETE.
 
 To inspect the available filters on an existing marketplace, set `MARKETPLACE_ID`
 in `[data_product]` of `examples/config.ini` and enable only

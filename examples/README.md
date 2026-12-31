@@ -43,6 +43,17 @@ The change takes effect immediately. Check the log for the status Alation
 applied after evaluating marketplace standards. If you also enable `LIST_AGENT`
 and the listing requires approval, run the update alone after approval.
 
+To remove a test listing, set `MARKETPLACE_ID` and `AGENT_REF` and enable only
+`REMOVE_AGENT`. Leave `AGENT_UNLISTING_WORKFLOW_ID` blank to use the marketplace
+defaults or supply the UUID of an unlisting workflow. The example logs a
+confirmation or an approval request ID. The listing remains in place while
+approval is pending. The agent itself is preserved.
+
+You can enable `LIST_AGENT`, `UPDATE_AGENT_STATUS` and `REMOVE_AGENT` together
+for a full run. If listing requires approval, run the remaining steps after
+approval. The script blocks marketplace deletion while an agent listing or
+removal request from this run is pending.
+
 To inspect an existing marketplace, set `MARKETPLACE_ID` and enable only
 `LIST_AVAILABLE_MARKETPLACE_FILTERS`. This requires permission to update
 `marketplace.filters` and shows both enabled and disabled filters. Use
@@ -70,7 +81,7 @@ and enable `DELETE_UI_PAGE_TEMPLATE`. If a marketplace uses it as the default
 data product template, choose a different default first to avoid HTTP 422.
 
 All reads and updates precede cleanup. When enabled, cleanup removes notifications
-and bookmarks, unpublishes the product, then deletes the marketplace custom field,
-UI page template, permission, product version, product and marketplace in that
-order. Enable cleanup only for disposable objects. The script never enables a
-prerequisite or cleanup switch automatically.
+and bookmarks, unpublishes the product, removes the agent listing, then deletes
+the marketplace custom field, UI page template, permission, product version,
+product and marketplace in that order. Enable cleanup only for disposable objects.
+The script never enables a prerequisite or cleanup switch automatically.

@@ -1339,6 +1339,22 @@ class TestDataProductModels:
         with pytest.raises(InvalidPostBody, match=field_name):
             action.generate_api_payload()
 
+    def test_message_response(self) -> None:
+        """Preserve the confirmation message and reject non-string values.
+
+        Args:
+            self: Data Products model test instance.
+
+        Returns:
+            None. Checks the public response model and its validation error.
+
+        See https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplace-listings/remove_agent.md
+        """
+        message = "Agent listing removed."
+        assert allie.MessageResponse.from_api_response({"message": message}).message == message
+        with pytest.raises(ValueError, match="message"):
+            allie.MessageResponse(message=cast(str, False))
+
     def test_agent_listing_response_uuid_versions(self) -> None:
         """Check that both listing results require UUIDv4 identifiers.
 

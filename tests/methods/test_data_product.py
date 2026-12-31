@@ -5214,6 +5214,148 @@ class TestDataProductMethods:
         assert error.value.response.status_code == status_code
         assert error.value.response.json() == {"detail": detail}
 
+    def test_remove_agent_immediate(self, requests_mock: Mocker) -> None:
+        """Remove a listing immediately using the marketplace defaults.
+
+        Args:
+            requests_mock: Fixture intercepting the DELETE to Alation.
+
+        Returns:
+            None. Checks the encoded URL, authentication, empty body and acknowledgement.
+
+        See https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplace-listings/remove_agent.md
+        """
+        path = f"/dps/integration/data-products/v1/marketplace/finance:US%2FUK%20%3F%23%25/agent/{AGENT_REF}/"
+        response = {"message": "Agent listing removed."}
+        requests_mock.delete(path, json=response)
+
+        job = self.mock_data_product.remove_agent(marketplace_id="finance:US/UK ?#%", agent_ref=AGENT_REF.upper())
+
+        assert requests_mock.call_count == 1
+        request = requests_mock.last_request
+        assert request is not None
+        assert request.url == f"https://test.com{path}"
+        assert request.headers["TOKEN"] == "test-token"
+        assert request.body is None
+        assert isinstance(job, JobDetails)
+        assert job.status == "successful"
+        assert job.msg == response["message"]
+        assert isinstance(job.result, allie.MessageResponse)
+        assert asdict(job.result) == response
+
+    @pytest.mark.parametrize("workflow_id", [None, "6ba7b810-9dad-11d1-80b4-00c04fd430c8", "b0838f50-a82f-462b-93a1-68eb0f09357e"])
+    def test_remove_agent_pending_approval(self, requests_mock: Mocker, workflow_id: str | None) -> None:
+        """Keep the optional workflow selection separate from the new approval request.
+
+        Args:
+            requests_mock: Fixture intercepting the DELETE to Alation.
+            workflow_id: Workflow UUID of any version, or None for the marketplace default.
+
+        Returns:
+            None. Checks the query parameter, empty body and pending approval result.
+
+        See https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplace-listings/remove_agent.md
+        """
+        response = {"message": "Awaiting removal approval.", "workflow_request_id": "87738a62-e0c6-4968-85f8-ee51a69bb4ca"}
+        requests_mock.delete(AGENT_LISTING_PATH, json=response)
+
+        job = self.mock_data_product.remove_agent("finance:public", AGENT_REF, workflow_id=workflow_id)
+
+        assert requests_mock.call_count == 1
+        request = requests_mock.last_request
+        assert request is not None
+        assert request.qs == ({"workflow_id": [workflow_id]} if workflow_id else {})
+        assert request.body is None
+        assert job.status == "successful"
+        assert job.msg == response["message"]
+        assert isinstance(job.result, allie.AgentListingWorkflowResponse)
+        assert asdict(job.result) == response
+
+    def test_remove_agent_invalid_inputs(self, requests_mock: Mocker) -> None:
+        """Reject invalid identifiers before attempting to remove a listing.
+
+        Args:
+            requests_mock: Fixture recording any outgoing requests.
+
+        Returns:
+            None. Checks the invalid argument names and absence of HTTP requests.
+
+        See https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplace-listings/remove_agent.md
+        """
+        with pytest.raises(InvalidPostBody, match="marketplace_id"):
+            self.mock_data_product.remove_agent("..", AGENT_REF)
+        with pytest.raises(InvalidPostBody, match="agent_ref"):
+            self.mock_data_product.remove_agent("finance:public", "invalid/agent")
+        for invalid_workflow in ("", "invalid", 123):
+            with pytest.raises(InvalidPostBody, match="workflow_id"):
+                self.mock_data_product.remove_agent("finance:public", AGENT_REF, workflow_id=cast(str, invalid_workflow))
+        assert requests_mock.call_count == 0
+
+    @pytest.mark.parametrize(
+        "response",
+        [
+            [],
+            {},
+            {"message": None},
+            {"workflow_request_id": AGENT_REF},
+            {"message": "Pending.", "workflow_request_id": None},
+            {"message": "Pending.", "workflow_request_id": "invalid"},
+            {"message": "Pending.", "workflow_request_id": "6ba7b810-9dad-11d1-80b4-00c04fd430c8"},
+            {"message": "Listed.", "agent_ref": AGENT_REF, "status": "listed"},
+            {"message": "Pending.", "workflow_request_id": AGENT_REF, "status": "listed"},
+        ],
+    )
+    def test_remove_agent_invalid_response(self, requests_mock: Mocker, response: object) -> None:
+        """Reject malformed results without reporting a completed removal.
+
+        Args:
+            requests_mock: Fixture intercepting the DELETE to Alation.
+            response: Body that matches neither documented success schema.
+
+        Returns:
+            None. Checks the endpoint-specific validation error.
+
+        See https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplace-listings/remove_agent.md
+        """
+        requests_mock.delete(AGENT_LISTING_PATH, json=response)
+        with pytest.raises(ValueError, match="Invalid agent listing removal response"):
+            self.mock_data_product.remove_agent("finance:public", AGENT_REF)
+
+    @pytest.mark.parametrize(
+        ("status_code", "body"),
+        [
+            (401, {"detail": "Not authenticated."}),
+            (403, {"detail": "Missing list_to_marketplace permission.", "missing": [{"type": "license", "one_of": ["ADMIN"]}]}),
+            (404, {"detail": "Agent listing not found."}),
+            (422, {"detail": [{"loc": ["query", "workflow_id"], "msg": "Invalid workflow", "type": "value_error"}]}),
+            (429, {"detail": "Rate limit exceeded."}),
+            (500, {"detail": "Unexpected server error."}),
+        ],
+    )
+    def test_remove_agent_http_error(self, requests_mock: Mocker, status_code: int, body: dict[str, object]) -> None:
+        """Preserve Alation's error details when removal fails.
+
+        Args:
+            requests_mock: Fixture intercepting the DELETE to Alation.
+            status_code: Documented HTTP error status.
+            body: Error response returned by Alation.
+
+        Returns:
+            None. Checks the original HTTP response and any retry delay.
+
+        See https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplace-listings/remove_agent.md
+        """
+        headers = {"Retry-After": "30"} if status_code == 429 else {}
+        requests_mock.delete(AGENT_LISTING_PATH, status_code=status_code, json=body, headers=headers)
+        with pytest.raises(requests.HTTPError) as error:
+            self.mock_data_product.remove_agent("finance:public", AGENT_REF)
+
+        assert error.value.response is not None
+        assert error.value.response.status_code == status_code
+        assert error.value.response.json() == body
+        if status_code == 429:
+            assert error.value.response.headers["Retry-After"] == "30"
+
     def test_get_available_marketplace_filters(self, requests_mock: Mocker) -> None:
         """Fetch all filters in API order, including disabled and custom filters.
 

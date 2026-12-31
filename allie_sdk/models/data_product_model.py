@@ -1119,17 +1119,45 @@ class AgentListingApplyResponse(BaseClass):
 
 
 @dataclass(kw_only=True)
+class MessageResponse(BaseClass):
+    """A Data Products acknowledgement containing only a message.
+
+    See https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplace-listings/remove_agent.md
+    """
+
+    message: str
+
+    def __post_init__(self) -> None:
+        """Validate the acknowledgement returned by Alation.
+
+        Args:
+            self: Response containing the confirmation message.
+
+        Returns:
+            None.
+
+        Raises:
+            ValueError: If the message is not a string.
+
+        See https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplace-listings/remove_agent.md
+        """
+        if not isinstance(self.message, str):
+            raise ValueError("'message' must be a string.")
+
+
+@dataclass(kw_only=True)
 class AgentListingWorkflowResponse(BaseClass):
-    """An approval request that must complete before the agent is listed.
+    """An approval request for listing or unlisting an agent.
 
     See https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplace-listings/list_agent.md
+    and https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplace-listings/remove_agent.md
     """
 
     message: str
     workflow_request_id: str
 
     def __post_init__(self) -> None:
-        """Validate the approval request returned for a listing.
+        """Validate the approval request returned for a listing change.
 
         Args:
             self: Message and workflow request UUIDv4 returned by Alation.

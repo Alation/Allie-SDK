@@ -7,7 +7,7 @@ Configure the ``config.ini`` file beside this script before running it:
   update values, search text, pagination, bookmark, review and workflow filters,
   notification ID, content, creation options, list filters, and email settings,
   marketplace custom field definition, ID and changes, domain and listing filters, UI page template ID, name, YAML path, type filter and changes,
-  agent UUID, listing approval settings and status, approval request ID and comment, and permission subject.
+  agent UUID, listing and unlisting approval settings, listing status, approval request ID and comment, and permission subject.
 - ``[data_product_examples]``: switches selecting the examples to run.
 
 HTTPS requests use the operating system's trusted certificates through Truststore.
@@ -19,7 +19,7 @@ Publishing requires a ready product version. Permission examples require an
 existing test user or group with the configured subject ID.
 
 Cleanup runs last. The cleanup switches control soft and permanent notification deletion,
-bookmark removal, unpublishing, and deletion of marketplace custom fields, UI page templates,
+bookmark removal, unpublishing, agent listing removal, and deletion of marketplace custom fields, UI page templates,
 permissions, versions, products, and marketplaces. Enable cleanup switches only for disposable objects.
 """
 
@@ -64,7 +64,7 @@ def approve_workflow(alation: allie.Alation, workflow_request_id: str, comment: 
 
 
 def require_completed_publication_workflow(workflow_request_id: str | None) -> None:
-    """Keep dependent operations from running while a publication workflow is incomplete.
+    """Block dependent operations until publication or removal is approved.
 
     Args:
         workflow_request_id: ID of an incomplete workflow, or None when the next step can proceed.
@@ -73,12 +73,12 @@ def require_completed_publication_workflow(workflow_request_id: str | None) -> N
         None.
 
     Raises:
-        RuntimeError: If the publication workflow still needs approval.
+        RuntimeError: If the workflow still needs approval.
 
     See https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/approval-workflows/approve_workflow_request.md
     """
     if workflow_request_id:
-        message = f"Publication workflow {workflow_request_id} must be approved before continuing the lifecycle."
+        message = f"Workflow request {workflow_request_id} must be approved before continuing the lifecycle."
         logging.error(message)
         raise RuntimeError(message)
 
@@ -963,6 +963,22 @@ if example_switches.getboolean("UNPUBLISH_PRODUCT_FROM_MARKETPLACE"):
     if pending_publication_workflow_id and approve_workflow(alation, pending_publication_workflow_id, "No longer needed."):
         pending_publication_workflow_id = None
 
+if example_switches.getboolean("REMOVE_AGENT", fallback=False):
+    require_completed_publication_workflow(pending_agent_workflow_id)
+    removal_job = alation.data_product.remove_agent(
+        marketplace_id=MARKETPLACE_ID,
+        agent_ref=agent_ref,
+        workflow_id=data_product_settings.get("AGENT_UNLISTING_WORKFLOW_ID", "").strip() or None,
+    )
+    removal_result = removal_job.result
+    if isinstance(removal_result, allie.MessageResponse):
+        logging.info(f"Removed the listing for agent {agent_ref} from {MARKETPLACE_ID}. {removal_result.message}")
+    elif isinstance(removal_result, allie.AgentListingWorkflowResponse):
+        pending_agent_workflow_id = removal_result.workflow_request_id
+        logging.info(f"Removal of agent listing {agent_ref} awaits approval under workflow request {pending_agent_workflow_id}. {removal_result.message}")
+    else:
+        raise TypeError("Expected a removal confirmation or a workflow request.")
+
 if example_switches.getboolean("DELETE_MARKETPLACE_CUSTOM_FIELD", fallback=False):
     if not custom_field_id:
         message = "Set MARKETPLACE_CUSTOM_FIELD_ID or enable CREATE_MARKETPLACE_CUSTOM_FIELD to delete a field."
@@ -1002,5 +1018,6 @@ if delete_product:
     logging.info(f"Delete product result: {deleted_product}")
 
 if delete_marketplace:
+    require_completed_publication_workflow(pending_agent_workflow_id)
     deleted_marketplace = alation.data_product.delete_data_marketplace(marketplace_id=MARKETPLACE_ID)
     logging.info(f"Delete marketplace result: {deleted_marketplace}")

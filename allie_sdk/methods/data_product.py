@@ -69,6 +69,7 @@ from ..models.data_product_model import (
     MarketplaceDomainParams,
     MarketplaceDomainsResponse,
     MarketplaceFilterOptions,
+    MessageResponse,
     PublishedDataProductParams,
     UIPageTemplate,
     UIPageTemplateCreate,
@@ -2114,7 +2115,7 @@ class AlationDataProduct(RequestHandler):
         return self._parse_deletion_job(self.delete(url=url))
 
     def _agent_listing_path(self, marketplace_id: str, agent_ref: str) -> str:
-        """Build the path shared by agent listing and status updates.
+        """Build the shared path for operations on an agent's marketplace listing.
 
         Args:
             marketplace_id: External identifier of the marketplace.
@@ -2224,6 +2225,59 @@ class AlationDataProduct(RequestHandler):
             LOGGER.error(message)
             raise ValueError(message) from error
         return JobDetails.from_api_response(self._map_request_success_to_job_details(response_data=listing))
+
+    def remove_agent(self, marketplace_id: str, agent_ref: str, workflow_id: str | None = None) -> JobDetails:
+        """Remove an agent's marketplace listing while keeping the agent itself.
+
+        Requires list_to_marketplace permission on the agent. The listing
+        stays in place while an unlisting request awaits approval.
+
+        Args:
+            marketplace_id: External identifier of the marketplace.
+            agent_ref: UUID string identifying the listed agent.
+            workflow_id: Optional UUID string selecting the unlisting workflow.
+                Omit it to use the marketplace defaults.
+
+        Returns:
+            JobDetails with the API message in msg. The result is a MessageResponse
+            for immediate removal or an AgentListingWorkflowResponse for pending approval.
+
+        Raises:
+            InvalidPostBody: If a marketplace, agent or workflow identifier is invalid.
+            TypeError: If the DELETE handler did not return a job dictionary.
+            ValueError: If Alation returns a malformed removal response.
+            requests.HTTPError: If Alation rejects the request.
+            requests.exceptions.RetryError: If the HTTP client's retries are exhausted.
+
+        See https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplace-listings/remove_agent.md
+        """
+        url = self._agent_listing_path(marketplace_id, agent_ref)
+        query_params = None
+        if workflow_id is not None:
+            try:
+                query_params = {"workflow_id": str(UUID(workflow_id))}
+            except (AttributeError, TypeError, ValueError) as error:
+                message = "'workflow_id' must be a valid workflow UUID string or None."
+                LOGGER.error(message)
+                raise InvalidPostBody(message) from error
+
+        LOGGER.info(f"Requesting removal of agent {agent_ref!r} from marketplace {marketplace_id!r}.")
+        job = self._parse_deletion_job(self.delete(url=url, query_params=query_params))
+        try:
+            if not isinstance(job.result, dict):
+                raise ValueError("Expected a JSON object.")
+            # Both response schemas forbid extra fields. Avoid silently dropping them.
+            if "workflow_request_id" in job.result:
+                job.result = AgentListingWorkflowResponse(**job.result)
+            else:
+                job.result = MessageResponse(**job.result)
+        except (TypeError, ValueError) as error:
+            message = f"Invalid agent listing removal response: {error}"
+            LOGGER.error(message)
+            raise ValueError(message) from error
+
+        job.msg = job.result.message
+        return job
 
     def get_available_marketplace_filters(self, marketplace_id: str) -> AvailableMarketplaceFilters:
         """List every filter a marketplace admin can enable, including disabled filters.
