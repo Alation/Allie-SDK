@@ -7,7 +7,7 @@ Configure the ``config.ini`` file beside this script before running it:
   update values, search text, pagination, bookmark, review and workflow filters,
   notification ID, content, creation options, list filters, and email settings,
   marketplace custom field definition, ID and changes, domain and listing filters, UI page template ID, name, YAML path, type filter and changes,
-  agent UUID, listing and unlisting approval settings, listing status, approval request ID and comment, and permission subject.
+  agent UUID, listing and unlisting approval settings, agent listing filters and status, approval request ID and comment, and permission subject.
 - ``[data_product_examples]``: switches selecting the examples to run.
 
 HTTPS requests use the operating system's trusted certificates through Truststore.
@@ -695,6 +695,21 @@ if example_switches.getboolean("LIST_AGENT", fallback=False):
         logging.info(f"Agent {agent_ref} awaits approval under workflow request {pending_agent_workflow_id}. {listing_result.message}")
     else:
         raise TypeError("Expected an applied agent listing or a workflow request.")
+
+# ================================
+# FETCH AGENT LISTINGS IN A MARKETPLACE
+# ================================
+
+if example_switches.getboolean("FETCH_AGENTS", fallback=False):
+    agent_listings = alation.data_product.get_agents(
+        marketplace_id=MARKETPLACE_ID,
+        query_params=allie.AgentListingParams(**json.loads(data_product_settings.get("AGENT_LISTING_PARAMS", "{}"))),
+    )
+    logging.info(f"Found {len(agent_listings)} visible agent listings in {MARKETPLACE_ID}.")
+    for agent_listing in agent_listings:
+        agent_name = agent_listing.agent.name if agent_listing.agent is not None else agent_listing.name
+        display_name = agent_name or "Unnamed agent"
+        logging.info(f"{display_name} ({agent_listing.agent_ref}) has status {agent_listing.status}, updated {agent_listing.ts_updated.isoformat()}.")
 
 # ================================
 # FETCH A SINGLE AGENT LISTING

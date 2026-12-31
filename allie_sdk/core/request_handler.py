@@ -334,6 +334,7 @@ class RequestHandler(object):
         total_key: str | None = None,
         use_first_page_total: bool = False,
         follow_next: bool = False,
+        advance_by_limit: bool = False,
     ) -> Iterator[Any]:
         """Yield GET responses from an endpoint with offset-based pagination.
 
@@ -342,7 +343,8 @@ class RequestHandler(object):
             query_params: Request filters and any explicit page size or starting offset.
                 Automatic offset requests use the handler's page size by default.
             pagination: Fetch additional pages when True.
-            offset_param: Query parameter used to advance by the number of items returned.
+            offset_param: Query parameter for the starting offset. By default,
+                advance by the number of items returned.
             items_key: Field containing the items for object responses. List responses
                 supply items directly.
             total_key: Field containing the total item count. A missing or null total
@@ -351,17 +353,27 @@ class RequestHandler(object):
             use_first_page_total: Use the first page's total for subsequent pages.
             follow_next: Follow same-endpoint JSON next links before advancing the offset.
                 With a total key configured, these endpoints use the API's default page size.
+            advance_by_limit: Advance by the requested page size when the API can
+                omit items after applying the offset and limit. Requires a total
+                count and offset pagination without next links.
 
         Yields:
             Each response body so callers can validate and map it before fetching more pages.
 
         Raises:
             requests.HTTPError: If any page request fails.
-            ValueError: If page metadata is invalid or a page cannot advance toward the total.
+            ValueError: If the pagination options or page metadata are invalid
+                or a page cannot advance toward the total.
         """
         params = dict(query_params or {})
         if pagination and (not follow_next or total_key is None):
             params.setdefault("limit", self.page_size)
+        if pagination and advance_by_limit:
+            limit = params.get("limit")
+            if total_key is None or follow_next or type(limit) is not int or limit < 1:
+                message = "Advancing by page size requires a positive integer limit, a total key and no next links."
+                API_LOGGER.error(message)
+                raise ValueError(message)
 
         offset = params.get(offset_param, 0)
         total = None
@@ -387,7 +399,7 @@ class RequestHandler(object):
                     message = "Offset-paginated GET responses must contain a list of items."
                     API_LOGGER.error(message)
                     raise ValueError(message)
-                offset += len(items)
+                offset += params["limit"] if advance_by_limit else len(items)
 
                 if total_key is not None and (first_page or not use_first_page_total):
                     total = page.get(total_key) if isinstance(page, dict) else None

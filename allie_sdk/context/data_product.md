@@ -21,7 +21,9 @@ Removing the data product from the data product marketplace:
 
 # Agent Listing Lifecycle
 
-1. Publish agent to marketplace.
+Use `get_agents(marketplace_id)` to find visible listings and their `agent_ref` values. The default status filter is `listed`. Pass `AgentListingParams(listing_status="all")` to include other statuses. Alation omits deleted agents and agents the caller cannot view.
+
+1. Call `list_agent` to publish an agent to the marketplace.
 2. If the marketplace has an approval workflow for listing/publishing, a workflow request is created and the listing takes effect once it is approved.
 3. Call `get_agent(marketplace_id, agent_ref)` to read the listing's status, agent metadata and standards results directly from `AgentListingDetail`. HTTP 404 can mean the agent is missing or the caller lacks `view` access.
 4. Call `update_agent_status` on an existing listing to suspend or re-list the agent without another approval. A manual suspension remains until you re-list the agent. For `listed` or `warning`, marketplace standards can change the requested status. Read `job.result.status` for the applied status.

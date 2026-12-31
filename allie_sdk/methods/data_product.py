@@ -18,6 +18,7 @@ from ..core.request_handler import RequestHandler
 from ..models.data_product_model import (
     AgentListingApplyResponse,
     AgentListingDetail,
+    AgentListingParams,
     AgentListingStatusUpdate,
     AgentListingWorkflowResponse,
     ApprovalWorkflow,
@@ -185,7 +186,8 @@ class AlationDataProduct(RequestHandler):
     @staticmethod
     def _paginate_when_unbounded(
         query_params: (
-            BookmarkedDataProductParams
+            AgentListingParams
+            | BookmarkedDataProductParams
             | DataProductParams
             | DataMarketplaceParams
             | PublishedDataProductParams
@@ -2189,7 +2191,7 @@ class AlationDataProduct(RequestHandler):
 
     @staticmethod
     def _parse_agent_listing_detail(response: object, operation: str) -> AgentListingDetail:
-        """Validate a single listing returned by a lookup or status update.
+        """Validate a single listing returned by a collection, lookup or status update.
 
         Args:
             response: Decoded JSON returned by Alation.
@@ -2211,6 +2213,64 @@ class AlationDataProduct(RequestHandler):
             message = f"Invalid agent listing {operation} response: {error}"
             LOGGER.error(message)
             raise ValueError(message) from error
+
+    def get_agents(self, marketplace_id: str, query_params: AgentListingParams | None = None) -> list[AgentListingDetail]:
+        """Fetch visible agent listings from a marketplace in API order.
+
+        Alation omits deleted agents and agents the caller cannot view.
+        Fetch all pages unless limit or offset is explicitly set.
+
+        Args:
+            marketplace_id: External identifier of the marketplace.
+            query_params: Optional sort order, listing status and page bounds.
+                Alation defaults to listed agents, most recently updated first.
+
+        Returns:
+            A list of AgentListingDetail objects with agent metadata and stored
+            standards results, or an empty list when no visible agents match.
+
+        Raises:
+            InvalidPostBody: If the marketplace identifier is invalid.
+            UnsupportedQueryParams: If query_params has the wrong model type.
+            ValueError: If the filters, page bounds or response are invalid.
+            requests.HTTPError: If any page request fails.
+            requests.exceptions.RetryError: If the HTTP client's retries are exhausted.
+
+        See https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplace-listings/list_agents.md
+        """
+        encoded_marketplace_id = self._encode_marketplace_id(marketplace_id)
+        if query_params is not None and not isinstance(query_params, AgentListingParams):
+            message = "'query_params' must be an AgentListingParams instance or None."
+            LOGGER.error(message)
+            raise UnsupportedQueryParams(message)
+
+        params = query_params.generate_params_dict() if query_params is not None else {}
+        paginate = self._paginate_when_unbounded(query_params)
+        if paginate:
+            params["limit"] = min(self.page_size, 1000)
+
+        LOGGER.info(f"Fetching agent listings for marketplace {marketplace_id!r}.")
+        listings: list[AgentListingDetail] = []
+        # Alation can omit inaccessible agents from a page, so its visible row count can understate the next offset.
+        for page in self._iter_offset_pages(
+            url=f"/dps/integration/data-products/v1/marketplace/{encoded_marketplace_id}/agent/",
+            query_params=params,
+            pagination=paginate,
+            items_key="data",
+            total_key="total",
+            use_first_page_total=True,
+            advance_by_limit=True,
+        ):
+            if not isinstance(page, dict) or not isinstance(page.get("data"), list):
+                message = "Agent listings response 'data' must be a list."
+                LOGGER.error(message)
+                raise ValueError(message)
+            if type(page.get("total")) is not int or page["total"] < 0:
+                message = "Agent listings response 'total' must be a non-negative integer."
+                LOGGER.error(message)
+                raise ValueError(message)
+            listings.extend(self._parse_agent_listing_detail(item, "collection") for item in page["data"])
+        return listings
 
     def get_agent(self, marketplace_id: str, agent_ref: str) -> AgentListingDetail:
         """Fetch a single agent listing from a marketplace.

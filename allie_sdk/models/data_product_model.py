@@ -1009,6 +1009,58 @@ class CustomFieldFilterOption(BaseClass):
 WritableAgentListingStatus = Literal["listed", "warning", "suspended"]
 MarketplaceListingStatus = Literal[WritableAgentListingStatus, "overridden"]
 StandardEvaluationStatus = Literal["pass", "fail", "not_applicable", "error"]
+_ListingStatusFilter = Literal["all", "listed", "warning", "suspended"]
+_AgentListingOrderBy = Literal["ts_created", "-ts_created", "ts_updated", "-ts_updated", "status", "-status"]
+
+
+@dataclass(kw_only=True)
+class AgentListingParams(BaseParams):
+    """Filters and page bounds for fetching a marketplace's agent listings.
+
+    Attributes:
+        order_by: Sort by creation time, update time or status. Prefix with
+            a minus sign for descending order. Alation defaults to -ts_updated.
+        listing_status: Request listed (default), warning, suspended or all listings.
+        limit: Maximum agents per page, from 1 to 1000. Alation defaults to 100.
+        offset: Number of agents to skip. Alation defaults to zero.
+
+    See https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplace-listings/list_agents.md
+    """
+
+    order_by: _AgentListingOrderBy | None = None
+    listing_status: _ListingStatusFilter | None = None
+    limit: int | None = None
+    offset: int | None = None
+
+    @override
+    def generate_params_dict(self) -> dict[str, str | int]:
+        """Validate and serialize the query for a marketplace's agent listings.
+
+        Args:
+            self: Agent listing filters and page bounds.
+
+        Returns:
+            Explicit query parameters, including an offset of zero.
+
+        Raises:
+            ValueError: If a filter or page bound is invalid.
+
+        See https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplace-listings/list_agents.md
+        """
+        message = None
+        if self.order_by is not None and self.order_by not in get_args(_AgentListingOrderBy):
+            message = f"Unsupported agent listing 'order_by' value {self.order_by!r}."
+        elif self.listing_status is not None and self.listing_status not in get_args(_ListingStatusFilter):
+            message = f"Unsupported agent 'listing_status' value {self.listing_status!r}."
+        elif self.limit is not None and (type(self.limit) is not int or not 1 <= self.limit <= 1000):
+            message = "'limit' must be an integer between 1 and 1000."
+        elif self.offset is not None and (type(self.offset) is not int or self.offset < 0):
+            message = "'offset' must be a non-negative integer."
+        if message:
+            LOGGER.error(message)
+            raise ValueError(message)
+
+        return {item.name: value for item in fields(self) if (value := getattr(self, item.name)) is not None}
 
 
 def _parse_listing_uuid(value: object) -> UUID | None:
@@ -1314,6 +1366,7 @@ class StandardEvaluationResult(BaseClass):
 class AgentListingDetail(BaseClass):
     """A marketplace listing with its effective status, agent and stored checks.
 
+    See https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplace-listings/list_agents.md
     See https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplace-listings/get_agent.md
     See https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplace-listings/update_agent_status.md
     """
@@ -1334,7 +1387,7 @@ class AgentListingDetail(BaseClass):
         """Validate the listing and convert timestamps and nested response objects.
 
         Args:
-            self: Listing returned by a lookup or status update.
+            self: Listing returned by a collection, lookup or status update.
 
         Returns:
             None. Populates the typed fields in place and preserves null values.
@@ -3309,7 +3362,6 @@ class MarketplaceCustomField(BaseClass):
 
 
 _DomainOrderBy = Literal["product_count", "mostProducts", "name", "alphabetical", "recentlyAdded", "mostPopular"]
-_ListingStatusFilter = Literal["all", "listed", "warning", "suspended"]
 
 
 @dataclass(kw_only=True)

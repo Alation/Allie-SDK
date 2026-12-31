@@ -209,6 +209,28 @@ class TestRequestHandler:
             self.handler.get('/test/get')
         assert context.value.response.status_code == 500
 
+    @pytest.mark.parametrize(("limit", "total_key", "follow_next"), [(0, "total", False), (1, None, False), (1, "total", True)])
+    def test_advance_by_limit_requires_bounded_offsets(self, requests_mock: Mocker, limit: int, total_key: str | None, follow_next: bool) -> None:
+        """Reject pagination settings that cannot reliably advance past hidden rows.
+
+        Args:
+            requests_mock: Fixture recording any unexpected HTTP requests.
+            limit: Requested page size.
+            total_key: Response key for the total matching row count.
+            follow_next: Whether the caller also requested link pagination.
+
+        Returns:
+            None. Checks that invalid configurations fail before the first GET.
+
+        See https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplace-listings/list_agents.md
+        """
+        pages = self.handler._iter_offset_pages(
+            "/test/get", query_params={"limit": limit}, total_key=total_key, follow_next=follow_next, advance_by_limit=True
+        )
+        with pytest.raises(ValueError, match="Advancing by page size"):
+            next(pages)
+        assert not requests_mock.called
+
     @pytest.mark.parametrize(
         ("next_link", "next_request_url"),
         [

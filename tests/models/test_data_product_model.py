@@ -1369,6 +1369,63 @@ class TestDataProductModels:
         with pytest.raises(ValueError, match="workflow_request_id"):
             allie.AgentListingWorkflowResponse(message="Pending.", workflow_request_id=version_one_uuid)
 
+    @pytest.mark.parametrize(
+        "options",
+        [
+            {},
+            {"order_by": "ts_created", "listing_status": "listed", "limit": 1, "offset": 0},
+            {"order_by": "-ts_created", "listing_status": "warning", "limit": 1000},
+            {"order_by": "ts_updated", "listing_status": "suspended", "offset": 20},
+            {"order_by": "-ts_updated", "listing_status": "all"},
+            {"order_by": "status"},
+            {"order_by": "-status"},
+        ],
+    )
+    def test_agent_listing_params(self, options: dict[str, Any]) -> None:
+        """Serialize the supported agent filters and preserve explicit zero offsets.
+
+        Args:
+            options: Query fields provided by the caller.
+
+        Returns:
+            None. Checks that only supplied fields are sent.
+
+        See https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplace-listings/list_agents.md
+        """
+        assert allie.AgentListingParams(**options).generate_params_dict() == options
+
+    @pytest.mark.parametrize(
+        "options",
+        [
+            {"order_by": "name"},
+            {"order_by": "--status"},
+            {"order_by": ""},
+            {"listing_status": "overridden"},
+            {"listing_status": "LISTED"},
+            {"listing_status": False},
+            {"limit": 0},
+            {"limit": 1001},
+            {"limit": True},
+            {"limit": 1.5},
+            {"offset": -1},
+            {"offset": False},
+            {"offset": "0"},
+        ],
+    )
+    def test_agent_listing_params_invalid(self, options: dict[str, Any]) -> None:
+        """Reject invalid sort keys, statuses and page bounds.
+
+        Args:
+            options: A query containing one invalid field.
+
+        Returns:
+            None. Checks that validation identifies the offending parameter.
+
+        See https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplace-listings/list_agents.md
+        """
+        with pytest.raises(ValueError, match=next(iter(options))):
+            allie.AgentListingParams(**options).generate_params_dict()
+
     @pytest.mark.parametrize("status", ["overridden", "unknown", "LISTED", "", None, False])
     def test_agent_listing_status_update_invalid_status(self, status: object) -> None:
         """Reject values outside the three writable agent listing statuses.

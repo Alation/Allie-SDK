@@ -36,6 +36,12 @@ agent. Leave `AGENT_LISTING_COMMENT` and `AGENT_LISTING_WORKFLOW_ID` blank to us
 the marketplace defaults. The example logs the listing status or the approval
 request ID. It leaves the listing or request in place.
 
+To find agents in a marketplace, set `MARKETPLACE_ID` and enable only
+`FETCH_AGENTS`. The example logs each visible agent's name, UUID, status
+and last update. The sample `AGENT_LISTING_PARAMS` includes all statuses.
+Use `{"listing_status": "warning", "limit": 10}` for one page of up to ten
+warnings, or `{}` for all pages of listed agents.
+
 To read an existing listing, set `MARKETPLACE_ID` and `AGENT_REF` and enable
 only `FETCH_AGENT`. The example logs the status, update time, available agent
 metadata and standards results. Alation returns HTTP 404 if the agent no
@@ -54,7 +60,7 @@ defaults or supply the UUID of an unlisting workflow. The example logs a
 confirmation or an approval request ID. The listing remains in place while
 approval is pending. The agent itself is preserved.
 
-You can enable `LIST_AGENT`, `FETCH_AGENT`, `UPDATE_AGENT_STATUS` and `REMOVE_AGENT`
+You can enable `LIST_AGENT`, `FETCH_AGENTS`, `FETCH_AGENT`, `UPDATE_AGENT_STATUS` and `REMOVE_AGENT`
 for a full run. If listing requires approval, run the remaining steps after
 approval. The script blocks marketplace deletion while an agent listing or
 removal request from this run is pending.

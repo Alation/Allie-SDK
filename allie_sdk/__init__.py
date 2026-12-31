@@ -3,6 +3,7 @@ from .models import (
     AccessToken,
     AgentListingApplyResponse as AgentListingApplyResponse,
     AgentListingDetail as AgentListingDetail,
+    AgentListingParams as AgentListingParams,
     AgentListingStatusUpdate as AgentListingStatusUpdate,
     AgentListingWorkflowResponse as AgentListingWorkflowResponse,
     AgentSummary as AgentSummary,

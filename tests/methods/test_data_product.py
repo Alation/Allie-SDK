@@ -61,7 +61,8 @@ MARKETPLACE_CUSTOM_FIELD_ID = "4459bebd-7f92-443d-b216-289148606301"
 MARKETPLACE_CUSTOM_FIELD_PATH = f"{MARKETPLACE_CUSTOM_FIELDS_PATH}{MARKETPLACE_CUSTOM_FIELD_ID}/"
 MARKETPLACE_DOMAINS_PATH = "/dps/integration/data-products/v1/marketplace/finance:public/domains/"
 AGENT_REF = "f753782e-3206-4b60-9ecf-8bd568f504eb"
-AGENT_LISTING_PATH = f"/dps/integration/data-products/v1/marketplace/finance:public/agent/{AGENT_REF}/"
+AGENT_LISTINGS_PATH = "/dps/integration/data-products/v1/marketplace/finance:public/agent/"
+AGENT_LISTING_PATH = f"{AGENT_LISTINGS_PATH}{AGENT_REF}/"
 AGENT_LISTING_DETAIL = {
     "target_kind": "agent",
     "target_id": AGENT_REF,
@@ -74,6 +75,26 @@ AGENT_LISTING_DETAIL = {
     "agent": None,
     "standards_evaluation": None,
     "standards_checked_at": None,
+}
+AGENT_SUMMARY = {
+    "id": AGENT_REF,
+    "name": "Sales assistant",
+    "description": "Answers questions about sales.",
+    "prompt": None,
+    "tags": ["sales"],
+    "owner_user_id": None,
+    "owner_tenant_user_id": None,
+    "created_at": "2026-12-01T11:00:00Z",
+    "updated_at": "2026-12-02T12:30:00+01:00",
+}
+STANDARD_EVALUATION = {"check": "required", "explanation": "Missing owner.", "key": "owner", "passed": True, "type": "metadata", "status": "fail"}
+AGENT_LISTING_WITH_METADATA = {
+    **AGENT_LISTING_DETAIL,
+    "status": "warning",
+    "name": AGENT_SUMMARY["name"],
+    "agent": AGENT_SUMMARY,
+    "standards_evaluation": [STANDARD_EVALUATION],
+    "standards_checked_at": "2026-12-03T14:29:55+01:00",
 }
 AVAILABLE_MARKETPLACE_FILTERS_PATH = "/dps/integration/data-products/v1/marketplace/finance:public/filter-options/available"
 UI_PAGE_TEMPLATES_PATH = "/dps/integration/data-products/v1/templates/"
@@ -5080,6 +5101,164 @@ class TestDataProductMethods:
         assert error.value.response.status_code == status_code
         assert error.value.response.json() == {"detail": detail}
 
+    def test_get_agents_paginates(self, requests_mock: Mocker) -> None:
+        """Keep filters and API order across partially and fully hidden pages.
+
+        Args:
+            requests_mock: Fixture intercepting requests to Alation.
+
+        Returns:
+            None. Checks offsets, listing metadata, standards and nullable fields.
+
+        See https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplace-listings/list_agents.md
+        """
+        self.mock_data_product.page_size = 2
+        other_ref = "4459bebd-7f92-443d-b216-289148606301"
+        other_listing = {**AGENT_LISTING_DETAIL, "target_id": other_ref, "agent_ref": other_ref, "status": "overridden"}
+        requests_mock.get(
+            AGENT_LISTINGS_PATH,
+            [
+                {"json": {"data": [AGENT_LISTING_WITH_METADATA], "total": 5}},
+                {"json": {"data": [], "total": 5}},
+                {"json": {"data": [other_listing], "total": 5}},
+            ],
+        )
+        params = allie.AgentListingParams(order_by="-status", listing_status="all")
+        listings = self.mock_data_product.get_agents("finance:public", query_params=params)
+
+        filters = {"limit": ["2"], "order_by": ["-status"], "listing_status": ["all"]}
+        assert [request.qs for request in requests_mock.request_history] == [filters, {**filters, "offset": ["2"]}, {**filters, "offset": ["4"]}]
+        assert params.limit is None and params.offset is None
+        assert [listing.agent_ref for listing in listings] == [AGENT_REF, other_ref]
+        first, second = listings
+        assert isinstance(first, allie.AgentListingDetail)
+        assert isinstance(first.agent, allie.AgentSummary)
+        assert first.agent.name == "Sales assistant"
+        assert first.ts_updated.utcoffset() == timedelta(hours=1)
+        assert first.standards_evaluation is not None
+        (evaluation,) = first.standards_evaluation
+        assert isinstance(evaluation, allie.StandardEvaluationResult)
+        assert asdict(evaluation) == STANDARD_EVALUATION
+        assert second.status == "overridden"
+        assert second.agent is None and second.standards_evaluation is None
+
+    @pytest.mark.parametrize("bounds", [{"limit": 1}, {"offset": 0}, {"limit": 2, "offset": 3}])
+    def test_get_agents_explicit_page(self, requests_mock: Mocker, bounds: dict[str, Any]) -> None:
+        """Request one page with an encoded marketplace ID and explicit bounds.
+
+        Args:
+            requests_mock: Fixture intercepting the GET to Alation.
+            bounds: Explicit limit, offset or both.
+
+        Returns:
+            None. Checks the path, parameters, authentication and page count.
+
+        See https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplace-listings/list_agents.md
+        """
+        marketplace_id = "finance:US/UK ?#%"
+        path = "/dps/integration/data-products/v1/marketplace/finance:US%2FUK%20%3F%23%25/agent/"
+        row = {**AGENT_LISTING_DETAIL, "external_marketplace_id": marketplace_id}
+        requests_mock.get(path, json={"data": [row], "total": 12}, headers={"X-Next-Page": "/unexpected/"})
+        params = allie.AgentListingParams(listing_status="suspended", **bounds)
+        (listing,) = self.mock_data_product.get_agents(marketplace_id=marketplace_id, query_params=params)
+
+        assert listing.agent_ref == AGENT_REF
+        (request,) = requests_mock.request_history
+        assert urlsplit(request.url).path == path
+        assert request.headers["TOKEN"] == "test-token"
+        assert request.body is None
+        assert request.qs == {"listing_status": ["suspended"], **{name: [str(value)] for name, value in bounds.items()}}
+
+    def test_get_agents_empty(self, requests_mock: Mocker) -> None:
+        """Use the API's default filters and cap automatic requests at 1000.
+
+        Args:
+            requests_mock: Fixture intercepting the GET to Alation.
+
+        Returns:
+            None. Checks the empty result and outgoing query.
+
+        See https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplace-listings/list_agents.md
+        """
+        self.mock_data_product.page_size = 2000
+        requests_mock.get(AGENT_LISTINGS_PATH, json={"data": [], "total": 0})
+        assert self.mock_data_product.get_agents("finance:public") == []
+        (request,) = requests_mock.request_history
+        assert request.qs == {"limit": ["1000"]}
+
+    def test_get_agents_invalid_inputs(self, requests_mock: Mocker) -> None:
+        """Reject invalid marketplace identifiers and query parameters locally.
+
+        Args:
+            requests_mock: Fixture recording any unexpected HTTP requests.
+
+        Returns:
+            None. Checks exception types and that no requests were sent.
+
+        See https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplace-listings/list_agents.md
+        """
+        with pytest.raises(InvalidPostBody, match="marketplace_id"):
+            self.mock_data_product.get_agents(" ")
+        with pytest.raises(UnsupportedQueryParams, match="AgentListingParams"):
+            self.mock_data_product.get_agents("finance:public", cast(allie.AgentListingParams, {}))
+        with pytest.raises(ValueError, match="limit"):
+            self.mock_data_product.get_agents("finance:public", allie.AgentListingParams(limit=1001))
+        assert not requests_mock.called
+
+    @pytest.mark.parametrize(
+        "response",
+        [
+            [],
+            {"total": 0},
+            {"data": {}, "total": 0},
+            {"data": []},
+            {"data": [], "total": None},
+            {"data": [], "total": True},
+            {"data": [], "total": -1},
+            {"data": [None], "total": 1},
+            {"data": [{}], "total": 1},
+            {"data": [{**AGENT_LISTING_DETAIL, "agent": {"id": AGENT_REF}}], "total": 1},
+        ],
+    )
+    def test_get_agents_invalid_response(self, requests_mock: Mocker, response: object) -> None:
+        """Validate the page and nested listings even for single-page requests.
+
+        Args:
+            requests_mock: Fixture intercepting the GET to Alation.
+            response: Invalid page or listing.
+
+        Returns:
+            None. Checks that malformed data raises a validation error.
+
+        See https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplace-listings/list_agents.md
+        """
+        requests_mock.get(AGENT_LISTINGS_PATH, json=response)
+        with pytest.raises(ValueError, match=r"[Aa]gent listing"):
+            self.mock_data_product.get_agents("finance:public", allie.AgentListingParams(offset=0))
+
+    @pytest.mark.parametrize("status_code", [401, 403, 404, 422, 429, 500])
+    def test_get_agents_later_page_error(self, requests_mock: Mocker, status_code: int) -> None:
+        """Propagate an HTTP failure without returning a partial list.
+
+        Args:
+            requests_mock: Fixture intercepting requests to Alation.
+            status_code: Documented error status for the second page.
+
+        Returns:
+            None. Checks that callers can inspect the original HTTP error.
+
+        See https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplace-listings/list_agents.md
+        """
+        self.mock_data_product.page_size = 1
+        body = {"detail": "Cannot fetch agent listings."}
+        requests_mock.get(AGENT_LISTINGS_PATH, [{"json": {"data": [AGENT_LISTING_WITH_METADATA], "total": 2}}, {"status_code": status_code, "json": body}])
+        with pytest.raises(requests.HTTPError) as error:
+            self.mock_data_product.get_agents("finance:public")
+        assert requests_mock.call_count == 2
+        assert error.value.response is not None
+        assert error.value.response.status_code == status_code
+        assert error.value.response.json() == body
+
     def test_get_agent(self, requests_mock: Mocker) -> None:
         """Fetch one listing with agent metadata and a stored standards check.
 
@@ -5093,27 +5272,7 @@ class TestDataProductMethods:
         """
         marketplace_id = "finance:US/UK ?#%"
         path = f"/dps/integration/data-products/v1/marketplace/finance:US%2FUK%20%3F%23%25/agent/{AGENT_REF}/"
-        agent = {
-            "id": AGENT_REF,
-            "name": "Sales assistant",
-            "description": "Answers questions about sales.",
-            "prompt": None,
-            "tags": ["sales"],
-            "owner_user_id": None,
-            "owner_tenant_user_id": None,
-            "created_at": "2026-12-01T11:00:00Z",
-            "updated_at": "2026-12-02T12:30:00+01:00",
-        }
-        evaluation = {"check": "required", "explanation": "Missing owner.", "key": "owner", "passed": True, "type": "metadata", "status": "fail"}
-        response = {
-            **AGENT_LISTING_DETAIL,
-            "external_marketplace_id": marketplace_id,
-            "status": "warning",
-            "name": agent["name"],
-            "agent": agent,
-            "standards_evaluation": [evaluation],
-            "standards_checked_at": "2026-12-03T14:29:55+01:00",
-        }
+        response = {**AGENT_LISTING_WITH_METADATA, "external_marketplace_id": marketplace_id}
         requests_mock.get(path, json=response, headers={"X-Next-Page": "/unexpected/"})
 
         listing = self.mock_data_product.get_agent(marketplace_id=marketplace_id, agent_ref=AGENT_REF.upper())
@@ -5137,7 +5296,7 @@ class TestDataProductMethods:
         assert listing.standards_evaluation is not None
         (check,) = listing.standards_evaluation
         assert isinstance(check, allie.StandardEvaluationResult)
-        assert asdict(check) == evaluation
+        assert asdict(check) == STANDARD_EVALUATION
 
     def test_get_agent_nullable_fields(self, requests_mock: Mocker) -> None:
         """Preserve nullable fields and a read-only listing status.

@@ -26,7 +26,7 @@ The SDK uses the `/dps/integration/data-products/v1/` API namespace.
 - On-demand drift checks for data product versions
 - Marketplace CRUD, product statistics, approval workflows, custom fields, and domains
 - Listing an agent in a marketplace, with or without approval
-- Fetching a single agent listing with metadata and standards results
+- Fetching all visible agent listings or a single listing with metadata and standards results
 - Suspending or re-listing an agent in a marketplace
 - Removing an agent listing, with or without approval
 - Available marketplace filters for admins and enabled filter options for visitors
@@ -100,7 +100,7 @@ Use `DataMarketplaceSpec` when creating or updating a marketplace.
 | `AgentListingApplyResponse` | Message, agent UUID and status for a listing that took effect immediately. |
 | `AgentListingWorkflowResponse` | Message and workflow request UUID for a listing or removal awaiting approval. |
 | `MessageResponse` | Confirmation message for an immediate agent listing removal. |
-| `AgentListingDetail` | Listing returned by `get_agent` or in `JobDetails.result` after a status update. Includes the effective status, timestamps, agent metadata and standards results. |
+| `AgentListingDetail` | One listing from `get_agents`, `get_agent` or `JobDetails.result` after a status update. Includes the effective status, timestamps, agent metadata and standards results. |
 | `AgentSummary` | Listed agent's identity, description, prompt, tags, owner IDs and timestamps. |
 | `StandardEvaluationResult` | One standard's check, explanation, key, type, raw status and `passed` decision. |
 | `StandardEvaluationStatus` | Raw check outcome of `pass`, `fail`, `not_applicable` or `error`. |
@@ -165,6 +165,7 @@ Use `DataMarketplaceSpec` when creating or updating a marketplace.
 | `UIPageTemplateUpdate` | New display name, replacement YAML specification or both for `update_ui_page_template`. |
 | `UIPageTemplateType` | Type hint for the two valid page types, `"data_product"` and `"marketplace"`. |
 | `ListingActionBody` | Optional approval comment and workflow UUID for `list_agent`. |
+| `AgentListingParams` | Sort order, listing status and page bounds for `get_agents`. |
 | `AgentListingStatusUpdate` | Required request body for `update_agent_status`. |
 | `WritableAgentListingStatus` | Status you can request for an agent listing, one of `listed`, `warning` or `suspended`. |
 | `MarketplaceListingStatus` | Listing status returned by Alation, one of `listed`, `warning`, `suspended` or `overridden`. |
@@ -1382,6 +1383,53 @@ when the agent is already listed or a request is pending.
 See Alation's [List an agent in a marketplace](https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplace-listings/list_agent.md)
 for `POST /dps/integration/data-products/v1/marketplace/{marketplace_id}/agent/{agent_ref}/`.
 
+### List Agents in a Marketplace
+
+```python
+get_agents(
+    marketplace_id: str,
+    query_params: AgentListingParams | None = None,
+) -> list[AgentListingDetail]
+```
+
+Pass the external marketplace ID to retrieve agent listings you can view.
+Alation omits deleted agents and agents for which you lack `view` access.
+The method returns an empty list when no visible listings match.
+
+```python
+listings = alation.data_product.get_agents(
+    marketplace_id="acme-market-2",
+    query_params=allie.AgentListingParams(listing_status="all", order_by="-ts_updated"),
+)
+for listing in listings:
+    print(listing.agent_ref, listing.name, listing.status, listing.ts_updated)
+    if listing.agent is not None:
+        print(listing.agent.tags)
+```
+
+| Query parameter | What it controls |
+|---|---|
+| `listing_status` | Choose `listed` (default), `warning`, `suspended` or `all`. The status `overridden` can appear in results only. |
+| `order_by` | Sort by `ts_created`, `ts_updated` or `status`. Prefix the field with `-` for descending order. The default is `-ts_updated`. |
+| `limit` | Maximum agents on the requested page, from 1 to 1000. Alation defaults to 100 when only `offset` is set. |
+| `offset` | Skip this many agents, starting at zero. Setting `offset=0` explicitly requests only the first page. |
+
+Omit both `limit` and `offset` to combine all pages in API order. The SDK
+requests up to 1000 listings per page and advances by the requested page size
+until it reaches the first page's `total`. This accounts for listings Alation
+omits from a page, even when the entire page is empty.
+
+Use a returned `agent_ref` with [`get_agent`](#get-a-single-agent-listing) to
+refresh one listing. To publish an agent, use [`list_agent`](#list-an-agent-in-a-marketplace).
+
+An invalid marketplace ID raises `InvalidPostBody`. Passing the wrong query
+model raises `UnsupportedQueryParams`. Invalid filters, page bounds or response
+data raise `ValueError`. If any page request fails, the SDK propagates the
+HTTP error without returning partial results.
+
+See Alation's [List agents in a marketplace](https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplace-listings/list_agents.md)
+for `GET /dps/integration/data-products/v1/marketplace/{marketplace_id}/agent/`.
+
 ### Get a Single Agent Listing
 
 ```python
@@ -2051,6 +2099,16 @@ To try an invalid agent UUID, enable `LIST_AGENT_INVALID_REF` in
 `[data_product_examples]` of `example_errors/config.ini` and run
 `example_errors/data_product/list_agent_invalid_ref.py`. This raises
 `InvalidPostBody` locally.
+
+To browse agent listings, set `MARKETPLACE_ID` in `[data_product]` of
+`examples/config.ini`, enable only `FETCH_AGENTS` in `[data_product_examples]`
+and run `examples/example_data_product.py`. Edit `AGENT_LISTING_PARAMS` to
+filter the results, for example `{"listing_status": "suspended", "limit": 10}`.
+
+To try an invalid page size, enable `FETCH_AGENTS_INVALID_LIMIT` in
+`[data_product_examples]` of `example_errors/config.ini` and run
+`example_errors/data_product/get_agents_invalid_limit.py`. A limit of 1001
+raises `ValueError` before sending a GET.
 
 To fetch an existing listing, set `MARKETPLACE_ID` and `AGENT_REF` in
 `[data_product]` of `examples/config.ini`. Enable only `FETCH_AGENT` in
