@@ -7,17 +7,19 @@ High level only, this does not include every possible option.
 Initial data product creation:
 
 1. Create data product.
-2. Publish data product to data product marketplace: This does not publish the data product straight away, but instead triggers a workflow approval request (So somebody has to approa
-ve the data product first before it gets published). (This call returns a workflow approval id)
-3. Approve data product publishing request: After this, the data product is published (available in the data product marketplace).
+2. Publish data product to data product marketplace. If the marketplace requires approval for listing/publishing, the 'publish data product' request creates a workflow request to get the approval for publishing the data product and returns a workflow approval id. In a subsequent step you have to approve data product publishing request using this workflow approval id. Only after this, the data product is published (available in the data product marketplace).
 
 If somebody wants to update the data product description etc:
 
 1. Update the data product specification: Here you need to make sure the increase the version number in the data product specification since otherwise the update will be rejected. Once you start updating a data product specification, it is to be considered in a draft version.
-2. Call the "Update published data product version" method. This does not publish the new version of the data product straight away, but instead triggers a workflow approval request (So somebody has to approave the data product first before it gets published). (This call returns a workflow approval id)
-3. Approve data product publishing request: After this, the data product is published (available in the data product marketplace).
+2. Call the "Update published data product version" method. If the marketplace requires approval for listing/publishing, the "Update published data product version" request creates a workflow request to get the approval for publishing the data product and returns a workflow approval id. In a subsequent step you have to approve data product publishing request using this workflow approval id. Only after this, the data product is published (available in the data product marketplace). 
 
 Removing the data product from the data product marketplace:
 
-1. Unpublish data product. This does not remove the data product from the marketplace straight away but instead triggers an approval workflow. (This call returns a workflow approval id)
-2. Approve data product publishing request: After this, the data product is published (available in the data product marketplace).
+1. Call the "Unpublish data product" method. If the marketplace requires approval for unpublishing, the "Unpublish data product" request creates a workflow request to get the approval for unpublishing the data product and returns a workflow approval id. In a subsequent step you have to approve data product unpublishing request using this workflow approval id. Only after this, the data product will be removed from the marketplace. 
+
+
+# Agent Listing Lifecycle
+
+1. Publish agent to marketplace.
+2. If the marketplace has an approval workflow for listing/publishing, a workflow request is created and the listing takes effect once it is approved. 

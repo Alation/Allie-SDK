@@ -2115,6 +2115,7 @@ class AlationDataProduct(RequestHandler):
         """Publish an agent in a marketplace or request approval to publish it.
 
         Requires list_to_marketplace permission on the agent.
+        If the marketplace has an approval workflow for listing, a workflow request is created and the listing takes effect once it is approved. 
 
         Args:
             marketplace_id: External identifier of the marketplace.
