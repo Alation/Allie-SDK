@@ -5,6 +5,8 @@ from .models import (
     ApprovalWorkflowStep as ApprovalWorkflowStep,
     ApprovalWorkflowStepApprover as ApprovalWorkflowStepApprover,
     AuthHeaderType,
+    AvailableMarketplaceFilter as AvailableMarketplaceFilter,
+    AvailableMarketplaceFilters as AvailableMarketplaceFilters,
     BadgeFilterOption,
     BookmarkedDataProduct as BookmarkedDataProduct,
     BookmarkedDataProductParams as BookmarkedDataProductParams,

@@ -13,8 +13,8 @@ Configure the ``config.ini`` file beside this script before running it:
 HTTPS requests use the operating system's trusted certificates through Truststore.
 
 
-All switches in config.sample.ini are disabled initially. Enable create switches
-for new objects, or supply existing IDs for individual get/update examples.
+Review the switches in config.sample.ini and disable operations you do not want
+to run. Supply existing IDs for individual get/update examples.
 Publishing requires a ready product version. Permission examples require an
 existing test user or group with the configured subject ID.
 
@@ -674,7 +674,20 @@ if example_switches.getboolean("UPDATE_UI_PAGE_TEMPLATE", fallback=False):
     logging.info(f"Updated {updated_template.type} template {updated_template.name} ({updated_template.external_id}, updated={updated_template.ts_updated.isoformat()})")
 
 # ================================
-# LIST MARKETPLACE FILTERS
+# LIST AVAILABLE MARKETPLACE FILTERS
+# ================================
+
+if example_switches.getboolean("LIST_AVAILABLE_MARKETPLACE_FILTERS", fallback=False):
+    available_filters = alation.data_product.get_available_marketplace_filters(marketplace_id=MARKETPLACE_ID)
+    logging.info(f"Marketplace {MARKETPLACE_ID} uses filter mode {available_filters.mode}.")
+    for marketplace_filter in available_filters.filters:
+        logging.info(
+            f"{marketplace_filter.name} ({marketplace_filter.type}, fieldId={marketplace_filter.fieldId}, source={marketplace_filter.source}) "
+            f"enabled={marketplace_filter.enabled}, position={marketplace_filter.position}, options={marketplace_filter.options}"
+        )
+
+# ================================
+# LIST ENABLED MARKETPLACE FILTERS
 # ================================
 
 if example_switches.getboolean("LIST_MARKETPLACE_FILTER_OPTIONS", fallback=False):

@@ -1006,6 +1006,102 @@ class CustomFieldFilterOption(BaseClass):
     product_count: int
 
 
+_MarketplaceFilterType = Literal["domain", "badge", "owner", "productName", "customField"]
+_MarketplaceFilterSource = Literal["catalog", "template"]
+_MarketplaceFilterMode = Literal["all", "none", "selected"]
+
+
+@dataclass(kw_only=True)
+class AvailableMarketplaceFilter(BaseClass):
+    """One built-in or pick-list filter available to a marketplace admin.
+
+    Only custom fields have a fieldId and source. Options are plain strings.
+    None means domain choices are fetched separately or catalog choices could
+    not be read. An empty list means the filter has no choices.
+
+    See https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplace-listings/list_available_marketplace_filters.md
+    """
+
+    type: _MarketplaceFilterType
+    fieldId: str | None
+    name: str
+    source: _MarketplaceFilterSource | None
+    options: list[str] | None
+    enabled: bool
+    position: int | None
+
+    def __post_init__(self) -> None:
+        """Validate the filter metadata and preserve null and empty options.
+
+        Args:
+            self: Filter returned by Alation.
+
+        Returns:
+            None.
+
+        Raises:
+            ValueError: If the filter type, metadata or options are invalid.
+
+        See https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplace-listings/list_available_marketplace_filters.md
+        """
+        if self.type not in get_args(_MarketplaceFilterType):
+            raise ValueError(f"Unsupported marketplace filter type {self.type!r}.")
+        if not isinstance(self.name, str):
+            raise ValueError("Filter 'name' must be a string.")
+        if self.type == "customField":
+            if not isinstance(self.fieldId, str) or not self.fieldId.strip():
+                raise ValueError("A custom field filter requires a non-empty 'fieldId'.")
+            if self.source not in get_args(_MarketplaceFilterSource):
+                raise ValueError("A custom field filter 'source' must be 'catalog' or 'template'.")
+        elif self.fieldId is not None or self.source is not None:
+            raise ValueError("Built-in filters require null 'fieldId' and 'source'.")
+        if self.type == "domain" and self.options is not None:
+            raise ValueError("Domain filter 'options' must be null. Use get_marketplace_domains for domain choices.")
+        if self.options is not None and (not isinstance(self.options, list) or any(not isinstance(option, str) for option in self.options)):
+            raise ValueError("Filter 'options' must be a list of strings or null.")
+        if not isinstance(self.enabled, bool):
+            raise ValueError("Filter 'enabled' must be a boolean.")
+        if self.position is not None and (type(self.position) is not int or self.position < 0):
+            raise ValueError("Filter 'position' must be a non-negative integer or null.")
+
+
+@dataclass(kw_only=True)
+class AvailableMarketplaceFilters(BaseClass):
+    """Effective marketplace filter mode and all available filters in API order.
+
+    See https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplace-listings/list_available_marketplace_filters.md
+    """
+
+    mode: _MarketplaceFilterMode
+    filters: list[AvailableMarketplaceFilter]
+
+    def __post_init__(self) -> None:
+        """Map filter entries and check their settings against the effective mode.
+
+        Args:
+            self: Available marketplace filters returned by Alation.
+
+        Returns:
+            None. Replaces filter dictionaries with typed entries in API order.
+
+        Raises:
+            ValueError: If the mode or filter settings are invalid.
+            TypeError: If a filter lacks a required field.
+
+        See https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplace-listings/list_available_marketplace_filters.md
+        """
+        if self.mode not in get_args(_MarketplaceFilterMode):
+            raise ValueError("Marketplace filter 'mode' must be 'all', 'none' or 'selected'.")
+        if not isinstance(self.filters, list) or any(not isinstance(item, (dict, AvailableMarketplaceFilter)) for item in self.filters):
+            raise ValueError("'filters' must be a list of objects.")
+        self.filters = _map_list(self.filters, AvailableMarketplaceFilter)
+        for item in self.filters:
+            if self.mode != "selected" and item.enabled != (self.mode == "all"):
+                raise ValueError(f"Filter 'enabled' conflicts with mode {self.mode!r}.")
+            if (item.position is not None) != (self.mode == "selected" and item.enabled):
+                raise ValueError("Only enabled filters in 'selected' mode must have a 'position'.")
+
+
 @dataclass(kw_only=True)
 class MarketplaceFilterGroup(BaseClass):
     """A configured filter group with its options in display order.
@@ -1014,11 +1110,11 @@ class MarketplaceFilterGroup(BaseClass):
     ``None``. Use ``get_marketplace_domains`` to fetch domain choices and counts.
     """
 
-    type: Literal["domain", "badge", "owner", "productName", "customField"]
+    type: _MarketplaceFilterType
     name: str
     options: list[BadgeFilterOption | OwnerFilterOption | ProductNameFilterOption | CustomFieldFilterOption] | None = None
     fieldId: str | None = None
-    source: Literal["catalog", "template"] | None = None
+    source: _MarketplaceFilterSource | None = None
 
     def __post_init__(self) -> None:
         """Parse each option into the SDK data model for its group type.

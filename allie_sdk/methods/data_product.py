@@ -17,6 +17,7 @@ from ..core.custom_exceptions import (
 from ..core.request_handler import RequestHandler
 from ..models.data_product_model import (
     ApprovalWorkflow,
+    AvailableMarketplaceFilters,
     BookmarkedDataProduct,
     BookmarkedDataProductParams,
     DataMarketplace,
@@ -2106,6 +2107,40 @@ class AlationDataProduct(RequestHandler):
         url = self._ui_page_template_path(external_id)
         LOGGER.info(f"Deleting UI page template {external_id!r}.")
         return self._parse_deletion_job(self.delete(url=url))
+
+    def get_available_marketplace_filters(self, marketplace_id: str) -> AvailableMarketplaceFilters:
+        """List every filter a marketplace admin can enable, including disabled filters.
+
+        Requires permission to update marketplace.filters.
+
+        Args:
+            marketplace_id: External identifier of the marketplace.
+
+        Returns:
+            AvailableMarketplaceFilters: Effective mode and all filters in API order.
+            In selected mode, each enabled filter's position gives its display order.
+
+        Raises:
+            InvalidPostBody: If the marketplace identifier is invalid.
+            ValueError: If the response is malformed.
+            requests.HTTPError: If Alation rejects the request.
+
+        See https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplace-listings/list_available_marketplace_filters.md
+        """
+        encoded_marketplace_id = self._encode_marketplace_id(marketplace_id)
+        LOGGER.info(f"Fetching available filters for marketplace {marketplace_id!r}.")
+        response = self.get(
+            url=f"/dps/integration/data-products/v1/marketplace/{encoded_marketplace_id}/filter-options/available",
+            pagination=False,
+        )
+        try:
+            if not isinstance(response, dict):
+                raise ValueError("Expected a JSON object.")
+            return AvailableMarketplaceFilters.from_api_response(response)
+        except (TypeError, ValueError) as error:
+            message = f"Invalid available marketplace filters response: {error}"
+            LOGGER.error(message)
+            raise ValueError(message) from error
 
     def get_marketplace_filter_options(self, marketplace_id: str) -> MarketplaceFilterOptions:
         """Get the filter groups enabled for a marketplace, in display order.

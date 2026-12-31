@@ -60,6 +60,7 @@ MARKETPLACE_CUSTOM_FIELDS_PATH = "/dps/integration/data-products/v1/marketplace/
 MARKETPLACE_CUSTOM_FIELD_ID = "4459bebd-7f92-443d-b216-289148606301"
 MARKETPLACE_CUSTOM_FIELD_PATH = f"{MARKETPLACE_CUSTOM_FIELDS_PATH}{MARKETPLACE_CUSTOM_FIELD_ID}/"
 MARKETPLACE_DOMAINS_PATH = "/dps/integration/data-products/v1/marketplace/finance:public/domains/"
+AVAILABLE_MARKETPLACE_FILTERS_PATH = "/dps/integration/data-products/v1/marketplace/finance:public/filter-options/available"
 UI_PAGE_TEMPLATES_PATH = "/dps/integration/data-products/v1/templates/"
 UI_PAGE_TEMPLATE_PATH = f"{UI_PAGE_TEMPLATES_PATH}sales:overview/"
 UI_PAGE_TEMPLATE_PAYLOAD = {"external_id": "sales:overview", "name": "Sales overview", "spec": "template:\n  type: marketplace\n"}
@@ -4916,6 +4917,108 @@ class TestDataProductMethods:
         assert error.value.response.json() == body
         if status_code == 429:
             assert error.value.response.headers["Retry-After"] == "30"
+
+    def test_get_available_marketplace_filters(self, requests_mock: Mocker) -> None:
+        """Fetch all filters in API order, including disabled and custom filters.
+
+        Args:
+            requests_mock: Fixture intercepting the GET to Alation.
+
+        Returns:
+            None. Checks the encoded path, authentication and complete typed response.
+
+        See https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplace-listings/list_available_marketplace_filters.md
+        """
+        path = "/dps/integration/data-products/v1/marketplace/finance:US%2FUK%20%3F%23%25/filter-options/available"
+        built_in = {"fieldId": None, "source": None}
+        filters = [
+            {**built_in, "type": "domain", "name": "Domains", "options": None, "enabled": True, "position": 1},
+            {**built_in, "type": "owner", "name": "Owners", "options": ["Sales Team"], "enabled": False, "position": None},
+            {**built_in, "type": "badge", "name": "Badges", "options": [], "enabled": False, "position": None},
+            {**built_in, "type": "productName", "name": "Products", "options": ["Sales"], "enabled": True, "position": 2},
+            {"type": "customField", "fieldId": "007", "name": "Area", "source": "catalog", "options": None, "enabled": False, "position": None},
+            {"type": "customField", "fieldId": "x-tier", "name": "Tier", "source": "template", "options": ["Gold", " Silver"], "enabled": True, "position": 0},
+        ]
+        body = {"mode": "selected", "filters": filters}
+        requests_mock.get(path, json=body)
+
+        available = self.mock_data_product.get_available_marketplace_filters(marketplace_id="finance:US/UK ?#%")
+
+        assert requests_mock.call_count == 1
+        request = requests_mock.last_request
+        assert request is not None
+        assert request.url == f"https://test.com{path}"
+        assert request.headers["TOKEN"] == "test-token"
+        assert request.body is None
+        assert isinstance(available, allie.AvailableMarketplaceFilters)
+        assert all(isinstance(item, allie.AvailableMarketplaceFilter) for item in available.filters)
+        assert asdict(available) == body
+
+    @pytest.mark.parametrize("marketplace_id", [None, 123, "", "  ", ".", ".."])
+    def test_get_available_marketplace_filters_invalid_id(self, requests_mock: Mocker, marketplace_id: object) -> None:
+        """Reject invalid marketplace IDs before requesting available filters.
+
+        Args:
+            requests_mock: Fixture intercepting requests to Alation.
+            marketplace_id: Invalid external marketplace identifier.
+
+        Returns:
+            None. Verifies that validation prevents the request.
+
+        See https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplace-listings/list_available_marketplace_filters.md
+        """
+        with pytest.raises(InvalidPostBody, match="marketplace_id"):
+            self.mock_data_product.get_available_marketplace_filters(cast(str, marketplace_id))
+        assert not requests_mock.called
+
+    @pytest.mark.parametrize(
+        "response",
+        [
+            [],
+            {"mode": "all"},
+            {"filters": []},
+            {"mode": "unknown", "filters": []},
+            {"mode": "none", "filters": None},
+            {"mode": "all", "filters": ["domain"]},
+            {"mode": "selected", "filters": [{"type": "domain"}]},
+        ],
+    )
+    def test_get_available_marketplace_filters_invalid_response(self, requests_mock: Mocker, response: object) -> None:
+        """Report malformed filter responses with endpoint context.
+
+        Args:
+            requests_mock: Fixture intercepting requests to Alation.
+            response: Invalid response body returned with HTTP 200.
+
+        Returns:
+            None. Checks that malformed responses raise ValueError.
+
+        See https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplace-listings/list_available_marketplace_filters.md
+        """
+        requests_mock.get(AVAILABLE_MARKETPLACE_FILTERS_PATH, json=response)
+        with pytest.raises(ValueError, match="Invalid available marketplace filters response"):
+            self.mock_data_product.get_available_marketplace_filters("finance:public")
+
+    @pytest.mark.parametrize("status_code", [401, 403, 404, 422, 429, 500])
+    def test_get_available_marketplace_filters_http_error(self, requests_mock: Mocker, status_code: int) -> None:
+        """Preserve Alation's HTTP errors when listing available filters.
+
+        Args:
+            requests_mock: Fixture intercepting requests to Alation.
+            status_code: Documented HTTP failure status.
+
+        Returns:
+            None. Checks that the original response and error details are available.
+
+        See https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplace-listings/list_available_marketplace_filters.md
+        """
+        body = {"detail": "Marketplace filters unavailable."}
+        requests_mock.get(AVAILABLE_MARKETPLACE_FILTERS_PATH, status_code=status_code, json=body)
+        with pytest.raises(requests.HTTPError) as error:
+            self.mock_data_product.get_available_marketplace_filters("finance:public")
+        assert error.value.response is not None
+        assert error.value.response.status_code == status_code
+        assert error.value.response.json() == body
 
     @pytest.mark.parametrize("show_badges", [True, False])
     def test_get_marketplace_filter_options(self, requests_mock: Mocker, show_badges: bool) -> None:

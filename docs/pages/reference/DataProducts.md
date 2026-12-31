@@ -24,7 +24,8 @@ The SDK uses the `/dps/integration/data-products/v1/` API namespace.
 - Data product version management
 - Data product sync configuration
 - On-demand drift checks for data product versions
-- Marketplace CRUD, product statistics, approval workflows, custom fields, domains, and filter options
+- Marketplace CRUD, product statistics, approval workflows, custom fields, and domains
+- Available marketplace filters for admins and enabled filter options for visitors
 - Creating, listing, fetching, updating, and deleting UI page templates for data products and marketplaces
 - Publishing
 - Pending reviews for owned products
@@ -92,6 +93,8 @@ Use `DataMarketplaceSpec` when creating or updating a marketplace.
 | `DataProductSourceResponse` | Created source with its UUID, product UUID, catalog details, and timestamps. Stored in `JobDetails.result`. |
 | `DataProductWithMarketplaceInfo` | Data product response with `marketplace_context` and an optional marketplace page-visit `count`. |
 | `DataProductMarketplaceContext` | Marketplace badges on a published product or search result. |
+| `AvailableMarketplaceFilters` | Effective filter mode and all filters an admin can enable, including disabled ones. |
+| `AvailableMarketplaceFilter` | A filter's type, name, field ID, source, options, enabled state and display position. |
 | `MarketplaceFilterOptions` | Ordered enabled filter groups and the deprecated `badges` and `owners` lists. |
 | `MarketplaceFilterGroup` | Domain, owner, badge, product name, or pick-list custom field group. |
 | `BadgeFilterOption` | Badge ID, name, optional icon, and matching product count. |
@@ -1311,6 +1314,49 @@ and `..` raise `InvalidPostBody` before the request. HTTP failures, including
 See Alation's [Delete a UI page template](https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplaces/delete_template.md) reference
 for `DELETE /dps/integration/data-products/v1/templates/{external_id}/`.
 
+### Available Marketplace Filters
+
+```python
+get_available_marketplace_filters(marketplace_id: str) -> AvailableMarketplaceFilters
+```
+
+Pass the external marketplace ID to see every filter an admin can enable.
+This requires the same permission as updating `marketplace.filters`.
+For the filters visitors see, use [`get_marketplace_filter_options`](#marketplace-filters).
+
+```python
+available = alation.data_product.get_available_marketplace_filters(marketplace_id="acme-market-2")
+print(available.mode)
+for item in available.filters:
+    print(item.name, item.enabled, item.position, item.options)
+```
+
+The SDK preserves the order Alation returns. The four built-in filters
+(`domain`, `owner`, `badge`, `productName`) come first, followed by one
+`customField` per pick-list field sorted by name. For a `"catalog"` source,
+`fieldId` identifies a picker or multi-picker field. For a `"template"` source,
+it holds the `x-` identifier of a `singleSelect` or `multiSelect` field.
+Built-in filters have `None` for both `source` and `fieldId`.
+
+| Mode | Enabled filters | `position` |
+|------|-----------------|------------|
+| `"all"` (default when `marketplace.filters` is absent) | Every filter | `None` |
+| `"none"` | No filters | `None` |
+| `"selected"` | Filters chosen by the admin | Zero-based display order for enabled filters, otherwise `None` |
+
+In `"selected"` mode, sort enabled entries by `position` to reproduce the
+admin's display order. Each filter's `options` contains strings. An empty list
+means there are no choices. A catalog field can have `None` when Alation
+cannot read its choices. Domains always have `None` here. Use
+[`get_marketplace_domains`](#marketplace-domains) to fetch them separately.
+
+The SDK sends one GET without pagination. Invalid marketplace IDs raise
+`InvalidPostBody` before the request. Malformed responses raise `ValueError`.
+HTTP failures such as 403 or 404 raise `requests.HTTPError` with the original response.
+
+See Alation's [available marketplace filters reference](https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplace-listings/list_available_marketplace_filters.md)
+for `GET /dps/integration/data-products/v1/marketplace/{marketplace_id}/filter-options/available`.
+
 ### Marketplace Filters
 
 ```python
@@ -1795,6 +1841,16 @@ To try a blank ID, enable `DELETE_UI_PAGE_TEMPLATE_INVALID_ID` in
 `[data_product_examples]` of `example_errors/config.ini` and run
 `example_errors/data_product/delete_ui_page_template_invalid_id.py`.
 The SDK raises `InvalidPostBody` before sending a DELETE.
+
+To inspect the available filters on an existing marketplace, set `MARKETPLACE_ID`
+in `[data_product]` of `examples/config.ini` and enable only
+`LIST_AVAILABLE_MARKETPLACE_FILTERS` in `[data_product_examples]`.
+The script logs the effective mode and each filter's settings.
+
+To try a blank marketplace ID, enable `LIST_AVAILABLE_MARKETPLACE_FILTERS_INVALID_ID`
+in `[data_product_examples]` of `example_errors/config.ini` and run
+`example_errors/data_product/get_available_marketplace_filters_invalid_id.py`.
+The example raises `InvalidPostBody` locally.
 
 ### Validation Errors
 

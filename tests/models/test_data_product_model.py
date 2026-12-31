@@ -42,6 +42,7 @@ from allie_sdk.models.data_product_model import (
 )
 
 EMPTY_MARKETPLACE_COUNTS = {"total": 0, "listed": 0, "warning": 0, "suspended": 0, "public": 0, "unrestricted": 0, "restricted": 0}
+AVAILABLE_DOMAIN_FILTER = {"type": "domain", "fieldId": None, "name": "Domain", "source": None, "options": None, "enabled": True, "position": None}
 UI_PAGE_TEMPLATE: dict[str, Any] = {
     "id": "87738a62-e0c6-4968-85f8-ee51a69bb4ca",
     "external_id": "product-details",
@@ -1288,6 +1289,96 @@ class TestDataProductModels:
         assert match.product is product
         assert match.suggestion == ""
         assert response.search_id is None
+
+    @pytest.mark.parametrize(("mode", "enabled"), [("all", True), ("none", False)])
+    def test_available_marketplace_filters_uniform_mode(self, mode: str, enabled: bool) -> None:
+        """Parse filters without positions when all or none are enabled.
+
+        Args:
+            mode: Effective mode for the marketplace.
+            enabled: Expected enabled state of every filter.
+
+        Returns:
+            None. Checks that unknown response keys are ignored and an empty list stays empty.
+
+        See https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplace-listings/list_available_marketplace_filters.md
+        """
+        entry = {**AVAILABLE_DOMAIN_FILTER, "enabled": enabled, "future_field": 1}
+        available = allie.AvailableMarketplaceFilters.from_api_response({"mode": mode, "filters": [entry], "future_setting": True})
+
+        assert available.mode == mode
+        assert available.filters == [allie.AvailableMarketplaceFilter(type="domain", fieldId=None, name="Domain", source=None, options=None, enabled=enabled, position=None)]
+        assert allie.AvailableMarketplaceFilters.from_api_response({"mode": mode, "filters": []}).filters == []
+
+    @pytest.mark.parametrize("missing_key", ["fieldId", "source", "options", "position"])
+    def test_available_marketplace_filter_requires_nullable_keys(self, missing_key: str) -> None:
+        """Distinguish missing filter properties from explicit nulls.
+
+        Args:
+            missing_key: Required nullable key omitted from a domain filter.
+
+        Returns:
+            None. Checks that the exception identifies the missing field.
+
+        See https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplace-listings/list_available_marketplace_filters.md
+        """
+        entry = dict(AVAILABLE_DOMAIN_FILTER)
+        del entry[missing_key]
+        with pytest.raises(TypeError, match=missing_key):
+            allie.AvailableMarketplaceFilter.from_api_response(entry)
+
+    @pytest.mark.parametrize(
+        ("changes", "invalid_field"),
+        [
+            ({"type": "other"}, "type"),
+            ({"name": None}, "name"),
+            ({"fieldId": "x-region"}, "fieldId"),
+            ({"source": "catalog"}, "source"),
+            ({"type": "customField", "fieldId": 42, "source": "catalog"}, "fieldId"),
+            ({"type": "customField", "fieldId": "x-region", "source": "unknown"}, "source"),
+            ({"options": []}, "options"),
+            ({"type": "badge", "options": "Gold"}, "options"),
+            ({"type": "owner", "options": [{"name": "Sales"}]}, "options"),
+            ({"enabled": 1}, "enabled"),
+            ({"position": True}, "position"),
+            ({"position": -1}, "position"),
+        ],
+    )
+    def test_available_marketplace_filter_invalid_fields(self, changes: dict[str, object], invalid_field: str) -> None:
+        """Reject incorrectly typed or inconsistent filter metadata.
+
+        Args:
+            changes: Properties to replace in a valid domain filter.
+            invalid_field: Property expected in the validation error.
+
+        Returns:
+            None. Checks that validation identifies the invalid field.
+
+        See https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplace-listings/list_available_marketplace_filters.md
+        """
+        with pytest.raises(ValueError, match=invalid_field):
+            allie.AvailableMarketplaceFilter.from_api_response({**AVAILABLE_DOMAIN_FILTER, **changes})
+
+    @pytest.mark.parametrize(
+        ("mode", "enabled", "position"),
+        [("all", False, None), ("none", True, None), ("all", True, 0), ("none", False, 0), ("selected", True, None), ("selected", False, 0)],
+    )
+    def test_available_marketplace_filters_inconsistent_mode(self, mode: str, enabled: bool, position: int | None) -> None:
+        """Reject enablement or display positions that contradict the filter mode.
+
+        Args:
+            mode: Effective mode returned by Alation.
+            enabled: Whether the domain filter is enabled.
+            position: Display index or None.
+
+        Returns:
+            None. Checks that the conflicting setting is reported.
+
+        See https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplace-listings/list_available_marketplace_filters.md
+        """
+        entry = {**AVAILABLE_DOMAIN_FILTER, "enabled": enabled, "position": position}
+        with pytest.raises(ValueError, match=r"enabled|position"):
+            allie.AvailableMarketplaceFilters.from_api_response({"mode": mode, "filters": [entry]})
 
     @pytest.mark.parametrize(
         ("group", "error_message"),

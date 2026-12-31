@@ -20,8 +20,8 @@ shared ID settings and do not need to be repeated in the JSON definitions.
 The definitions are converted into typed SDK models, including nested schema
 fields, samples, access instructions, and metrics.
 
-Run `python example_data_product.py` from the `examples` directory after selecting
-switches. Every switch is initially `False`. Enable the create, get, and update
+Review the switches, including cleanup, before running `python example_data_product.py`
+from the `examples` directory. Enable the create, get, and update
 switches together for a lifecycle demonstration, or supply existing object IDs
 when running selected examples. Enable `PARTIAL_UPDATE_DATA_PRODUCT` and set
 `DATA_PRODUCT_PARTIAL_UPDATE_JSON` to a JSON object with the fields you want to send
@@ -29,6 +29,11 @@ to the latest version. Set `VERSION_STATUS=ready` and enable
 `UPDATE_DATA_PRODUCT_VERSION_STATUS` before publishing a draft version.
 For permission examples, set `PERMISSION_SUBJECT_ID` to an existing test user or
 group other than your own account.
+
+To inspect an existing marketplace, set `MARKETPLACE_ID` and enable only
+`LIST_AVAILABLE_MARKETPLACE_FILTERS`. This requires permission to update
+`marketplace.filters` and shows both enabled and disabled filters. Use
+`LIST_MARKETPLACE_FILTER_OPTIONS` to see the enabled groups in display order.
 
 To create a UI page template, choose a tenant-wide unique `UI_PAGE_TEMPLATE_EXTERNAL_ID`,
 set `UI_PAGE_TEMPLATE_NAME` and enable `CREATE_UI_PAGE_TEMPLATE`. The example reads
