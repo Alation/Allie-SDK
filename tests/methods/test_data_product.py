@@ -5080,6 +5080,152 @@ class TestDataProductMethods:
         assert error.value.response.status_code == status_code
         assert error.value.response.json() == {"detail": detail}
 
+    def test_get_agent(self, requests_mock: Mocker) -> None:
+        """Fetch one listing with agent metadata and a stored standards check.
+
+        Args:
+            requests_mock: Fixture intercepting the GET to Alation.
+
+        Returns:
+            None. Checks the request path, authentication and typed response.
+
+        See https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplace-listings/get_agent.md
+        """
+        marketplace_id = "finance:US/UK ?#%"
+        path = f"/dps/integration/data-products/v1/marketplace/finance:US%2FUK%20%3F%23%25/agent/{AGENT_REF}/"
+        agent = {
+            "id": AGENT_REF,
+            "name": "Sales assistant",
+            "description": "Answers questions about sales.",
+            "prompt": None,
+            "tags": ["sales"],
+            "owner_user_id": None,
+            "owner_tenant_user_id": None,
+            "created_at": "2026-12-01T11:00:00Z",
+            "updated_at": "2026-12-02T12:30:00+01:00",
+        }
+        evaluation = {"check": "required", "explanation": "Missing owner.", "key": "owner", "passed": True, "type": "metadata", "status": "fail"}
+        response = {
+            **AGENT_LISTING_DETAIL,
+            "external_marketplace_id": marketplace_id,
+            "status": "warning",
+            "name": agent["name"],
+            "agent": agent,
+            "standards_evaluation": [evaluation],
+            "standards_checked_at": "2026-12-03T14:29:55+01:00",
+        }
+        requests_mock.get(path, json=response, headers={"X-Next-Page": "/unexpected/"})
+
+        listing = self.mock_data_product.get_agent(marketplace_id=marketplace_id, agent_ref=AGENT_REF.upper())
+
+        assert requests_mock.call_count == 1
+        request = requests_mock.last_request
+        assert request is not None
+        assert request.url == f"https://test.com{path}"
+        assert request.headers["TOKEN"] == "test-token"
+        assert request.body is None
+        assert isinstance(listing, allie.AgentListingDetail)
+        assert listing.external_marketplace_id == marketplace_id
+        assert listing.status == "warning"
+        assert listing.ts_updated.utcoffset() == timedelta(hours=1)
+        assert isinstance(listing.agent, allie.AgentSummary)
+        assert listing.agent.id == listing.agent_ref == AGENT_REF
+        assert listing.agent.name == listing.name == "Sales assistant"
+        assert listing.agent.tags == ["sales"]
+        assert listing.agent.created_at == datetime(2026, 12, 1, 11, tzinfo=timezone.utc)
+        assert listing.standards_checked_at == datetime(2026, 12, 3, 14, 29, 55, tzinfo=timezone(timedelta(hours=1)))
+        assert listing.standards_evaluation is not None
+        (check,) = listing.standards_evaluation
+        assert isinstance(check, allie.StandardEvaluationResult)
+        assert asdict(check) == evaluation
+
+    def test_get_agent_nullable_fields(self, requests_mock: Mocker) -> None:
+        """Preserve nullable fields and a read-only listing status.
+
+        Args:
+            requests_mock: Fixture returning a listing without metadata or checks.
+
+        Returns:
+            None. Checks that null fields remain None.
+
+        See https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplace-listings/get_agent.md
+        """
+        requests_mock.get(AGENT_LISTING_PATH, json={**AGENT_LISTING_DETAIL, "status": "overridden"})
+
+        listing = self.mock_data_product.get_agent("finance:public", AGENT_REF)
+
+        assert listing.status == "overridden"
+        assert listing.name is None
+        assert listing.agent is None
+        assert listing.standards_evaluation is None
+        assert listing.standards_checked_at is None
+
+    def test_get_agent_invalid_identifiers(self, requests_mock: Mocker) -> None:
+        """Reject invalid marketplace IDs and agent references before the GET.
+
+        Args:
+            requests_mock: Fixture recording any outgoing requests.
+
+        Returns:
+            None. Checks that validation fails locally.
+
+        See https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplace-listings/get_agent.md
+        """
+        with pytest.raises(InvalidPostBody, match="marketplace_id"):
+            self.mock_data_product.get_agent("..", AGENT_REF)
+        with pytest.raises(InvalidPostBody, match="agent_ref"):
+            self.mock_data_product.get_agent("finance:public", "invalid/agent")
+        assert not requests_mock.called
+
+    @pytest.mark.parametrize(
+        "response",
+        [
+            [],
+            {"data": [AGENT_LISTING_DETAIL], "total": 1},
+            {**AGENT_LISTING_DETAIL, "target_kind": "feed"},
+            {**AGENT_LISTING_DETAIL, "agent": {"id": AGENT_REF}},
+            {**AGENT_LISTING_DETAIL, "standards_evaluation": [None]},
+            {**AGENT_LISTING_DETAIL, "standards_checked_at": "invalid"},
+        ],
+    )
+    def test_get_agent_invalid_response(self, requests_mock: Mocker, response: object) -> None:
+        """Reject malformed single-listing responses.
+
+        Args:
+            requests_mock: Fixture intercepting the GET to Alation.
+            response: Invalid JSON value returned with HTTP 200.
+
+        Returns:
+            None. Checks that the lookup reports a validation error.
+
+        See https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplace-listings/get_agent.md
+        """
+        requests_mock.get(AGENT_LISTING_PATH, json=response)
+        with pytest.raises(ValueError, match="Invalid agent listing lookup response"):
+            self.mock_data_product.get_agent("finance:public", AGENT_REF)
+
+    @pytest.mark.parametrize("status_code", [401, 403, 404, 422, 429, 500])
+    def test_get_agent_http_error(self, requests_mock: Mocker, status_code: int) -> None:
+        """Propagate HTTP failures, including a missing or inaccessible agent.
+
+        Args:
+            requests_mock: Fixture intercepting the GET to Alation.
+            status_code: Documented HTTP error status.
+
+        Returns:
+            None. Checks that callers can inspect the original error response.
+
+        See https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplace-listings/get_agent.md
+        """
+        body = {"detail": "Agent not found." if status_code == 404 else "Cannot fetch agent listing."}
+        requests_mock.get(AGENT_LISTING_PATH, status_code=status_code, json=body)
+        with pytest.raises(requests.HTTPError) as error:
+            self.mock_data_product.get_agent("finance:public", AGENT_REF)
+
+        assert error.value.response is not None
+        assert error.value.response.status_code == status_code
+        assert error.value.response.json() == body
+
     @pytest.mark.parametrize(("requested", "applied"), [("listed", "warning"), ("warning", "listed"), ("suspended", "suspended")])
     def test_update_agent_status(self, requests_mock: Mocker, requested: allie.WritableAgentListingStatus, applied: allie.MarketplaceListingStatus) -> None:
         """Send a status-only PUT and return the listing status applied by Alation.

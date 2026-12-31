@@ -697,6 +697,19 @@ if example_switches.getboolean("LIST_AGENT", fallback=False):
         raise TypeError("Expected an applied agent listing or a workflow request.")
 
 # ================================
+# FETCH A SINGLE AGENT LISTING
+# ================================
+
+if example_switches.getboolean("FETCH_AGENT", fallback=False):
+    require_completed_publication_workflow(pending_agent_workflow_id)
+    listing = alation.data_product.get_agent(marketplace_id=MARKETPLACE_ID, agent_ref=agent_ref)
+    logging.info(f"Agent {listing.agent_ref} has status {listing.status} in {listing.external_marketplace_id} (updated {listing.ts_updated.isoformat()}).")
+    if listing.agent is not None:
+        logging.info(f"Agent {listing.agent.name} has tags {listing.agent.tags}.")
+    for evaluation in listing.standards_evaluation or []:
+        logging.info(f"Standard {evaluation.key} returned {evaluation.status} (passed={evaluation.passed}). {evaluation.explanation}")
+
+# ================================
 # UPDATE AN AGENT LISTING'S STATUS
 # ================================
 

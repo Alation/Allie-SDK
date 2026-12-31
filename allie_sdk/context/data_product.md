@@ -23,5 +23,6 @@ Removing the data product from the data product marketplace:
 
 1. Publish agent to marketplace.
 2. If the marketplace has an approval workflow for listing/publishing, a workflow request is created and the listing takes effect once it is approved.
-3. Call `update_agent_status` on an existing listing to suspend or re-list the agent without another approval. A manual suspension remains until you re-list the agent. For `listed` or `warning`, marketplace standards can change the requested status. Read `job.result.status` for the applied status.
-4. Call `remove_agent` to remove the listing and keep the agent. The optional `workflow_id` selects an unlisting workflow. A `MessageResponse` in `job.result` confirms removal. For an `AgentListingWorkflowResponse`, track `job.result.workflow_request_id` and wait for approval before treating the listing as removed.
+3. Call `get_agent(marketplace_id, agent_ref)` to read the listing's status, agent metadata and standards results directly from `AgentListingDetail`. HTTP 404 can mean the agent is missing or the caller lacks `view` access.
+4. Call `update_agent_status` on an existing listing to suspend or re-list the agent without another approval. A manual suspension remains until you re-list the agent. For `listed` or `warning`, marketplace standards can change the requested status. Read `job.result.status` for the applied status.
+5. Call `remove_agent` to remove the listing and keep the agent. The optional `workflow_id` selects an unlisting workflow. A `MessageResponse` in `job.result` confirms removal. For an `AgentListingWorkflowResponse`, track `job.result.workflow_request_id` and wait for approval before treating the listing as removed.

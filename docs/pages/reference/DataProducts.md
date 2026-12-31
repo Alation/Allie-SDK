@@ -26,6 +26,7 @@ The SDK uses the `/dps/integration/data-products/v1/` API namespace.
 - On-demand drift checks for data product versions
 - Marketplace CRUD, product statistics, approval workflows, custom fields, and domains
 - Listing an agent in a marketplace, with or without approval
+- Fetching a single agent listing with metadata and standards results
 - Suspending or re-listing an agent in a marketplace
 - Removing an agent listing, with or without approval
 - Available marketplace filters for admins and enabled filter options for visitors
@@ -99,7 +100,7 @@ Use `DataMarketplaceSpec` when creating or updating a marketplace.
 | `AgentListingApplyResponse` | Message, agent UUID and status for a listing that took effect immediately. |
 | `AgentListingWorkflowResponse` | Message and workflow request UUID for a listing or removal awaiting approval. |
 | `MessageResponse` | Confirmation message for an immediate agent listing removal. |
-| `AgentListingDetail` | Updated listing with the effective status, timestamps, agent metadata and standards results. |
+| `AgentListingDetail` | Listing returned by `get_agent` or in `JobDetails.result` after a status update. Includes the effective status, timestamps, agent metadata and standards results. |
 | `AgentSummary` | Listed agent's identity, description, prompt, tags, owner IDs and timestamps. |
 | `StandardEvaluationResult` | One standard's check, explanation, key, type, raw status and `passed` decision. |
 | `StandardEvaluationStatus` | Raw check outcome of `pass`, `fail`, `not_applicable` or `error`. |
@@ -1381,6 +1382,42 @@ when the agent is already listed or a request is pending.
 See Alation's [List an agent in a marketplace](https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplace-listings/list_agent.md)
 for `POST /dps/integration/data-products/v1/marketplace/{marketplace_id}/agent/{agent_ref}/`.
 
+### Get a Single Agent Listing
+
+```python
+get_agent(marketplace_id: str, agent_ref: str) -> AgentListingDetail
+```
+
+Pass the external marketplace ID and the agent's UUID to read an existing
+listing. If publishing requires approval, wait for approval before fetching
+the listing. The method returns an `AgentListingDetail` directly.
+
+```python
+listing = alation.data_product.get_agent(
+    marketplace_id="acme-market-2",
+    agent_ref="f753782e-3206-4b60-9ecf-8bd568f504eb",
+)
+print(listing.status, listing.ts_updated)
+if listing.agent is not None:
+    print(listing.agent.name, listing.agent.tags)
+for evaluation in listing.standards_evaluation or []:
+    print(evaluation.key, evaluation.status, evaluation.passed)
+```
+
+The listing status can be `listed`, `warning`, `suspended` or `overridden`.
+Timestamps are `datetime` objects. When no check is stored, both
+`standards_checked_at` and `standards_evaluation` can be `None`. A check's
+raw `status` can be `"fail"` while `passed` is `True` if the marketplace
+warns about or ignores the failure.
+
+Invalid identifiers raise `InvalidPostBody` before the GET. A malformed
+success response raises `ValueError`. Alation returns **HTTP 404** both when
+the agent no longer exists and when you lack `view` access. In either case,
+the SDK raises `requests.HTTPError`, so a 404 alone cannot confirm deletion.
+
+See Alation's [Get a single agent listing](https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplace-listings/get_agent.md)
+for `GET /dps/integration/data-products/v1/marketplace/{marketplace_id}/agent/{agent_ref}/`.
+
 ### Update an Agent Listing's Status
 
 ```python
@@ -2014,6 +2051,17 @@ To try an invalid agent UUID, enable `LIST_AGENT_INVALID_REF` in
 `[data_product_examples]` of `example_errors/config.ini` and run
 `example_errors/data_product/list_agent_invalid_ref.py`. This raises
 `InvalidPostBody` locally.
+
+To fetch an existing listing, set `MARKETPLACE_ID` and `AGENT_REF` in
+`[data_product]` of `examples/config.ini`. Enable only `FETCH_AGENT` in
+`[data_product_examples]` and run `examples/example_data_product.py`.
+If you also enable `LIST_AGENT` and approval is required, the script stops
+before the lookup. Run `FETCH_AGENT` alone after approval.
+
+To try an invalid UUID, enable `FETCH_AGENT_INVALID_REF` in
+`[data_product_examples]` of `example_errors/config.ini` and run
+`example_errors/data_product/get_agent_invalid_ref.py`. The SDK raises
+`InvalidPostBody` before sending a GET.
 
 To change an existing test listing, set `MARKETPLACE_ID`, `AGENT_REF` and
 `AGENT_LISTING_STATUS` in `[data_product]` of `examples/config.ini`. Enable only

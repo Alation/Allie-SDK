@@ -1314,6 +1314,7 @@ class StandardEvaluationResult(BaseClass):
 class AgentListingDetail(BaseClass):
     """A marketplace listing with its effective status, agent and stored checks.
 
+    See https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplace-listings/get_agent.md
     See https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplace-listings/update_agent_status.md
     """
 
@@ -1333,7 +1334,7 @@ class AgentListingDetail(BaseClass):
         """Validate the listing and convert timestamps and nested response objects.
 
         Args:
-            self: Listing returned by Alation after the status change.
+            self: Listing returned by a lookup or status update.
 
         Returns:
             None. Populates the typed fields in place and preserves null values.

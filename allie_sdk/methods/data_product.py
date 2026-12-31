@@ -2187,6 +2187,56 @@ class AlationDataProduct(RequestHandler):
 
         return JobDetails.from_api_response(self._map_request_success_to_job_details(response_data=result, msg=result.message))
 
+    @staticmethod
+    def _parse_agent_listing_detail(response: object, operation: str) -> AgentListingDetail:
+        """Validate a single listing returned by a lookup or status update.
+
+        Args:
+            response: Decoded JSON returned by Alation.
+            operation: Name of the operation to include in validation errors.
+
+        Returns:
+            AgentListingDetail with typed agent metadata and standards results.
+
+        Raises:
+            ValueError: If the listing or its nested fields are malformed.
+
+        See https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplace-listings/get_agent.md
+        """
+        try:
+            if not isinstance(response, dict):
+                raise ValueError("Expected a JSON object.")
+            return AgentListingDetail.from_api_response(response)
+        except (TypeError, ValueError) as error:
+            message = f"Invalid agent listing {operation} response: {error}"
+            LOGGER.error(message)
+            raise ValueError(message) from error
+
+    def get_agent(self, marketplace_id: str, agent_ref: str) -> AgentListingDetail:
+        """Fetch a single agent listing from a marketplace.
+
+        Args:
+            marketplace_id: External identifier of the marketplace.
+            agent_ref: UUID string identifying the listed agent.
+
+        Returns:
+            AgentListingDetail with the listing status, timestamps, agent
+            metadata and any stored standards evaluations.
+
+        Raises:
+            InvalidPostBody: If either identifier is invalid.
+            ValueError: If Alation returns a malformed listing.
+            requests.HTTPError: If the request fails. Alation returns HTTP 404
+                when the agent no longer exists or the caller lacks view access.
+            requests.exceptions.RetryError: If the HTTP client's retries are exhausted.
+
+        See https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplace-listings/get_agent.md
+        """
+        url = self._agent_listing_path(marketplace_id, agent_ref)
+        LOGGER.info(f"Fetching the listing for agent {agent_ref!r} in marketplace {marketplace_id!r}.")
+        response = self.get(url=url, pagination=False)
+        return self._parse_agent_listing_detail(response, "lookup")
+
     def update_agent_status(self, marketplace_id: str, agent_ref: str, status_update: AgentListingStatusUpdate) -> JobDetails:
         """Suspend or re-list an existing agent immediately, without an approval workflow.
 
@@ -2216,14 +2266,7 @@ class AlationDataProduct(RequestHandler):
         body = status_update.generate_api_payload()
         LOGGER.info(f"Requesting status {status_update.status!r} for agent {agent_ref!r} in marketplace {marketplace_id!r}.")
         response = self.put(url=url, body=body)
-        try:
-            if not isinstance(response, dict):
-                raise ValueError("Expected a JSON object.")
-            listing = AgentListingDetail.from_api_response(response)
-        except (TypeError, ValueError) as error:
-            message = f"Invalid agent listing status update response: {error}"
-            LOGGER.error(message)
-            raise ValueError(message) from error
+        listing = self._parse_agent_listing_detail(response, "status update")
         return JobDetails.from_api_response(self._map_request_success_to_job_details(response_data=listing))
 
     def remove_agent(self, marketplace_id: str, agent_ref: str, workflow_id: str | None = None) -> JobDetails:
