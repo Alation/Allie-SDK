@@ -1006,11 +1006,30 @@ class CustomFieldFilterOption(BaseClass):
     product_count: int
 
 
-MarketplaceListingStatus = Literal["listed", "warning", "suspended", "overridden"]
+WritableAgentListingStatus = Literal["listed", "warning", "suspended"]
+MarketplaceListingStatus = Literal[WritableAgentListingStatus, "overridden"]
+StandardEvaluationStatus = Literal["pass", "fail", "not_applicable", "error"]
+
+
+def _parse_listing_uuid(value: object) -> UUID | None:
+    """Parse a marketplace listing identifier without changing its UUID version.
+
+    Args:
+        value: Identifier supplied by the caller or returned by Alation.
+
+    Returns:
+        The UUID for a valid string, or None for an invalid identifier.
+
+    See https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplace-listings/update_agent_status.md
+    """
+    try:
+        return UUID(value) if isinstance(value, str) else None
+    except ValueError:
+        return None
 
 
 def _is_uuid4(value: object) -> bool:
-    """Check a marketplace listing identifier without changing its UUID version.
+    """Check whether a marketplace listing identifier uses UUID version 4.
 
     Args:
         value: Identifier supplied by the caller or returned by Alation.
@@ -1020,10 +1039,8 @@ def _is_uuid4(value: object) -> bool:
 
     See https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplace-listings/list_agent.md
     """
-    try:
-        return isinstance(value, str) and UUID(value).version == 4
-    except ValueError:
-        return False
+    identifier = _parse_listing_uuid(value)
+    return identifier is not None and identifier.version == 4
 
 
 @dataclass(kw_only=True)
@@ -1129,6 +1146,199 @@ class AgentListingWorkflowResponse(BaseClass):
             raise ValueError("'message' must be a string.")
         if not _is_uuid4(self.workflow_request_id):
             raise ValueError("'workflow_request_id' must be a UUIDv4 string.")
+
+
+@dataclass(kw_only=True)
+class AgentListingStatusUpdate(BaseClass):
+    """Requested status for an existing marketplace agent listing.
+
+    See https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplace-listings/update_agent_status.md
+    """
+
+    status: WritableAgentListingStatus
+
+    def generate_api_payload(self) -> dict[str, str]:
+        """Validate the requested status and build the PUT body.
+
+        Args:
+            self: Status change requested by the caller.
+
+        Returns:
+            A JSON object containing only the requested status.
+
+        Raises:
+            InvalidPostBody: If the status cannot be set by this endpoint.
+
+        See https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplace-listings/update_agent_status.md
+        """
+        if self.status not in get_args(WritableAgentListingStatus):
+            message = "'status' must be 'listed', 'warning' or 'suspended'."
+            LOGGER.error(message)
+            raise InvalidPostBody(message)
+        return {"status": self.status}
+
+
+def _require_data_product_timestamp(value: str | datetime, field_name: str) -> datetime:
+    """Parse a required timestamp from a Data Products response.
+
+    Args:
+        value: Timestamp string or previously parsed datetime.
+        field_name: Response field to identify in validation errors.
+
+    Returns:
+        The parsed datetime with its original timezone offset.
+
+    Raises:
+        ValueError: If the timestamp is missing or invalid.
+
+    See https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplace-listings/update_agent_status.md
+    """
+    timestamp = _convert_data_product_timestamp(value)
+    if not isinstance(timestamp, datetime):
+        raise ValueError(f"'{field_name}' must be a timestamp.")
+    return timestamp
+
+
+@dataclass(kw_only=True)
+class AgentSummary(BaseClass):
+    """Agent metadata returned with a marketplace listing.
+
+    See https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplace-listings/update_agent_status.md
+    """
+
+    id: str
+    name: str
+    description: str | None
+    prompt: str | None
+    tags: list[str]
+    owner_user_id: str | None
+    owner_tenant_user_id: int | None
+    created_at: datetime
+    updated_at: datetime
+
+    def __post_init__(self) -> None:
+        """Validate the agent metadata and parse its timestamps.
+
+        Args:
+            self: Agent summary returned by Alation.
+
+        Returns:
+            None. Updates both timestamps in place.
+
+        Raises:
+            ValueError: If an agent field is invalid.
+
+        See https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplace-listings/update_agent_status.md
+        """
+        if _parse_listing_uuid(self.id) is None:
+            raise ValueError("Agent 'id' must be a UUID string.")
+        if not isinstance(self.name, str):
+            raise ValueError("Agent 'name' must be a string.")
+        if any(value is not None and not isinstance(value, str) for value in (self.description, self.prompt)):
+            raise ValueError("Agent 'description' and 'prompt' must be strings or null.")
+        if not isinstance(self.tags, list) or any(not isinstance(tag, str) for tag in self.tags):
+            raise ValueError("Agent 'tags' must be a list of strings.")
+        if self.owner_user_id is not None and _parse_listing_uuid(self.owner_user_id) is None:
+            raise ValueError("Agent 'owner_user_id' must be a UUID string or null.")
+        if self.owner_tenant_user_id is not None and type(self.owner_tenant_user_id) is not int:
+            raise ValueError("Agent 'owner_tenant_user_id' must be an integer or null.")
+        self.created_at = _require_data_product_timestamp(self.created_at, "created_at")
+        self.updated_at = _require_data_product_timestamp(self.updated_at, "updated_at")
+
+
+@dataclass(kw_only=True)
+class StandardEvaluationResult(BaseClass):
+    """A standard's raw outcome and its effect under the marketplace failure policy.
+
+    See https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplace-listings/update_agent_status.md
+    """
+
+    check: str
+    explanation: str
+    key: str
+    passed: bool
+    type: str
+    status: StandardEvaluationStatus | None
+
+    def __post_init__(self) -> None:
+        """Validate the check fields while keeping passed independent of status.
+
+        Args:
+            self: One standards evaluation returned by Alation.
+
+        Returns:
+            None.
+
+        Raises:
+            ValueError: If the check metadata or outcome is invalid.
+
+        See https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplace-listings/update_agent_status.md
+        """
+        if not all(isinstance(value, str) for value in (self.check, self.explanation, self.key, self.type)):
+            raise ValueError("Standard 'check', 'explanation', 'key' and 'type' must be strings.")
+        if not isinstance(self.passed, bool):
+            raise ValueError("Standard 'passed' must be a boolean.")
+        if self.status is not None and self.status not in get_args(StandardEvaluationStatus):
+            raise ValueError(f"Invalid standard evaluation status {self.status!r}.")
+
+
+@dataclass(kw_only=True)
+class AgentListingDetail(BaseClass):
+    """A marketplace listing with its effective status, agent and stored checks.
+
+    See https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplace-listings/update_agent_status.md
+    """
+
+    target_kind: Literal["agent"]
+    target_id: str
+    agent_ref: str
+    external_marketplace_id: str
+    status: MarketplaceListingStatus
+    ts_created: datetime
+    ts_updated: datetime
+    name: str | None
+    agent: AgentSummary | None
+    standards_evaluation: list[StandardEvaluationResult] | None
+    standards_checked_at: datetime | None
+
+    def __post_init__(self) -> None:
+        """Validate the listing and convert timestamps and nested response objects.
+
+        Args:
+            self: Listing returned by Alation after the status change.
+
+        Returns:
+            None. Populates the typed fields in place and preserves null values.
+
+        Raises:
+            ValueError: If the listing, timestamps or nested data are invalid.
+            TypeError: If a nested object lacks a required field.
+
+        See https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplace-listings/update_agent_status.md
+        """
+        if self.target_kind != "agent":
+            raise ValueError("'target_kind' must be 'agent'.")
+        agent_uuid = _parse_listing_uuid(self.agent_ref)
+        if agent_uuid is None or agent_uuid.version != 4 or _parse_listing_uuid(self.target_id) != agent_uuid:
+            raise ValueError("'agent_ref' and 'target_id' must identify the same UUIDv4.")
+        if not isinstance(self.external_marketplace_id, str) or not self.external_marketplace_id.strip():
+            raise ValueError("'external_marketplace_id' must be a non-empty string.")
+        if self.status not in get_args(MarketplaceListingStatus):
+            raise ValueError(f"Invalid marketplace listing status {self.status!r}.")
+        if self.name is not None and not isinstance(self.name, str):
+            raise ValueError("'name' must be a string or null.")
+        self.ts_created = _require_data_product_timestamp(self.ts_created, "ts_created")
+        self.ts_updated = _require_data_product_timestamp(self.ts_updated, "ts_updated")
+        if self.standards_checked_at is not None:
+            self.standards_checked_at = _require_data_product_timestamp(self.standards_checked_at, "standards_checked_at")
+        if isinstance(self.agent, dict):
+            self.agent = AgentSummary.from_api_response(self.agent)
+        elif self.agent is not None and not isinstance(self.agent, AgentSummary):
+            raise ValueError("'agent' must be an object or null.")
+        if self.standards_evaluation is not None:
+            if not isinstance(self.standards_evaluation, list) or any(not isinstance(item, (dict, StandardEvaluationResult)) for item in self.standards_evaluation):
+                raise ValueError("'standards_evaluation' must be a list of objects or null.")
+            self.standards_evaluation = _map_list(self.standards_evaluation, StandardEvaluationResult)
 
 
 _MarketplaceFilterType = Literal["domain", "badge", "owner", "productName", "customField"]

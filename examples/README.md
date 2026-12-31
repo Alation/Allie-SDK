@@ -36,6 +36,13 @@ agent. Leave `AGENT_LISTING_COMMENT` and `AGENT_LISTING_WORKFLOW_ID` blank to us
 the marketplace defaults. The example logs the listing status or the approval
 request ID. It leaves the listing or request in place.
 
+To update an existing test listing, set `MARKETPLACE_ID`, `AGENT_REF` and
+`AGENT_LISTING_STATUS` and enable only `UPDATE_AGENT_STATUS`. Use `suspended`
+for a manual suspension. Use `listed` or `warning` to re-list the agent.
+The change takes effect immediately. Check the log for the status Alation
+applied after evaluating marketplace standards. If you also enable `LIST_AGENT`
+and the listing requires approval, run the update alone after approval.
+
 To inspect an existing marketplace, set `MARKETPLACE_ID` and enable only
 `LIST_AVAILABLE_MARKETPLACE_FILTERS`. This requires permission to update
 `marketplace.filters` and shows both enabled and disabled filters. Use

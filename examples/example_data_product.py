@@ -7,7 +7,7 @@ Configure the ``config.ini`` file beside this script before running it:
   update values, search text, pagination, bookmark, review and workflow filters,
   notification ID, content, creation options, list filters, and email settings,
   marketplace custom field definition, ID and changes, domain and listing filters, UI page template ID, name, YAML path, type filter and changes,
-  agent UUID and optional listing approval settings, approval request ID and comment, and permission subject.
+  agent UUID, listing approval settings and status, approval request ID and comment, and permission subject.
 - ``[data_product_examples]``: switches selecting the examples to run.
 
 HTTPS requests use the operating system's trusted certificates through Truststore.
@@ -677,8 +677,9 @@ if example_switches.getboolean("UPDATE_UI_PAGE_TEMPLATE", fallback=False):
 # LIST AN AGENT IN A MARKETPLACE
 # ================================
 
+agent_ref = data_product_settings.get("AGENT_REF", "").strip()
+pending_agent_workflow_id = None
 if example_switches.getboolean("LIST_AGENT", fallback=False):
-    agent_ref = data_product_settings["AGENT_REF"].strip()
     listing_comment = data_product_settings.get("AGENT_LISTING_COMMENT", "") or None
     listing_workflow_id = data_product_settings.get("AGENT_LISTING_WORKFLOW_ID", "").strip() or None
     listing_action = None
@@ -690,9 +691,29 @@ if example_switches.getboolean("LIST_AGENT", fallback=False):
     if isinstance(listing_result, allie.AgentListingApplyResponse):
         logging.info(f"Agent {listing_result.agent_ref} has status {listing_result.status} in {MARKETPLACE_ID}. {listing_result.message}")
     elif isinstance(listing_result, allie.AgentListingWorkflowResponse):
-        logging.info(f"Agent {agent_ref} awaits approval under workflow request {listing_result.workflow_request_id}. {listing_result.message}")
+        pending_agent_workflow_id = listing_result.workflow_request_id
+        logging.info(f"Agent {agent_ref} awaits approval under workflow request {pending_agent_workflow_id}. {listing_result.message}")
     else:
         raise TypeError("Expected an applied agent listing or a workflow request.")
+
+# ================================
+# UPDATE AN AGENT LISTING'S STATUS
+# ================================
+
+if example_switches.getboolean("UPDATE_AGENT_STATUS", fallback=False):
+    require_completed_publication_workflow(pending_agent_workflow_id)
+    requested_status = cast(allie.WritableAgentListingStatus, data_product_settings["AGENT_LISTING_STATUS"].strip())
+    status_job = alation.data_product.update_agent_status(
+        marketplace_id=MARKETPLACE_ID,
+        agent_ref=agent_ref,
+        status_update=allie.AgentListingStatusUpdate(status=requested_status),
+    )
+    updated_listing = status_job.result
+    if not isinstance(updated_listing, allie.AgentListingDetail):
+        raise TypeError("Expected an AgentListingDetail in the update result.")
+    logging.info(f"Requested {requested_status} for agent {updated_listing.agent_ref} in {MARKETPLACE_ID}. Alation applied {updated_listing.status}.")
+    for evaluation in updated_listing.standards_evaluation or []:
+        logging.info(f"Standard {evaluation.key} returned {evaluation.status} (passed={evaluation.passed}). {evaluation.explanation}")
 
 # ================================
 # LIST AVAILABLE MARKETPLACE FILTERS

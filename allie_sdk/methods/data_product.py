@@ -17,6 +17,8 @@ from ..core.custom_exceptions import (
 from ..core.request_handler import RequestHandler
 from ..models.data_product_model import (
     AgentListingApplyResponse,
+    AgentListingDetail,
+    AgentListingStatusUpdate,
     AgentListingWorkflowResponse,
     ApprovalWorkflow,
     AvailableMarketplaceFilters,
@@ -2111,6 +2113,30 @@ class AlationDataProduct(RequestHandler):
         LOGGER.info(f"Deleting UI page template {external_id!r}.")
         return self._parse_deletion_job(self.delete(url=url))
 
+    def _agent_listing_path(self, marketplace_id: str, agent_ref: str) -> str:
+        """Build the path shared by agent listing and status updates.
+
+        Args:
+            marketplace_id: External identifier of the marketplace.
+            agent_ref: UUID string identifying the agent.
+
+        Returns:
+            Relative API path with the encoded marketplace ID and canonical agent UUID.
+
+        Raises:
+            InvalidPostBody: If either identifier is invalid.
+
+        See https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplace-listings/update_agent_status.md
+        """
+        encoded_marketplace_id = self._encode_marketplace_id(marketplace_id)
+        try:
+            agent_uuid = UUID(agent_ref)
+        except (AttributeError, TypeError, ValueError) as error:
+            message = "'agent_ref' must be a valid agent UUID string."
+            LOGGER.error(message)
+            raise InvalidPostBody(message) from error
+        return f"/dps/integration/data-products/v1/marketplace/{encoded_marketplace_id}/agent/{agent_uuid}/"
+
     def list_agent(self, marketplace_id: str, agent_ref: str, listing_action: ListingActionBody | None = None) -> JobDetails:
         """Publish an agent in a marketplace or request approval to publish it.
 
@@ -2135,24 +2161,14 @@ class AlationDataProduct(RequestHandler):
 
         See https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplace-listings/list_agent.md
         """
-        encoded_marketplace_id = self._encode_marketplace_id(marketplace_id)
-        try:
-            agent_uuid = UUID(agent_ref)
-        except (AttributeError, TypeError, ValueError) as error:
-            message = "'agent_ref' must be a valid agent UUID string."
-            LOGGER.error(message)
-            raise InvalidPostBody(message) from error
-
+        url = self._agent_listing_path(marketplace_id, agent_ref)
         body = None
         if listing_action is not None:
             validate_rest_payload(payload=[listing_action], expected_types=(ListingActionBody,))
             body = listing_action.generate_api_payload()
 
-        LOGGER.info(f"Listing agent {agent_uuid} in marketplace {marketplace_id!r}.")
-        response = self.post(
-            url=f"/dps/integration/data-products/v1/marketplace/{encoded_marketplace_id}/agent/{agent_uuid}/",
-            body=body,
-        )
+        LOGGER.info(f"Listing agent {agent_ref!r} in marketplace {marketplace_id!r}.")
+        response = self.post(url=url, body=body)
         try:
             if not isinstance(response, dict):
                 raise ValueError("Expected a JSON object.")
@@ -2169,6 +2185,45 @@ class AlationDataProduct(RequestHandler):
             raise ValueError(message) from error
 
         return JobDetails.from_api_response(self._map_request_success_to_job_details(response_data=result, msg=result.message))
+
+    def update_agent_status(self, marketplace_id: str, agent_ref: str, status_update: AgentListingStatusUpdate) -> JobDetails:
+        """Suspend or re-list an existing agent immediately, without an approval workflow.
+
+        Requires list_to_marketplace permission on the agent. Marketplace standards
+        determine the effective status when re-listing and cannot lift a manual suspension.
+
+        Args:
+            marketplace_id: External identifier of the marketplace.
+            agent_ref: UUID string identifying the listed agent.
+            status_update: Requested status of listed, warning or suspended.
+
+        Returns:
+            JobDetails with the updated AgentListingDetail in result, including
+            the status applied by Alation and any stored standards evaluations.
+
+        Raises:
+            InvalidPostBody: If an identifier or the requested status is invalid.
+            UnsupportedPostBody: If status_update is not an AgentListingStatusUpdate.
+            ValueError: If Alation returns a malformed listing.
+            requests.HTTPError: If Alation rejects the update or cannot check standards.
+            requests.exceptions.RetryError: If the HTTP client's retries are exhausted.
+
+        See https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplace-listings/update_agent_status.md
+        """
+        url = self._agent_listing_path(marketplace_id, agent_ref)
+        validate_rest_payload(payload=[status_update], expected_types=(AgentListingStatusUpdate,))
+        body = status_update.generate_api_payload()
+        LOGGER.info(f"Requesting status {status_update.status!r} for agent {agent_ref!r} in marketplace {marketplace_id!r}.")
+        response = self.put(url=url, body=body)
+        try:
+            if not isinstance(response, dict):
+                raise ValueError("Expected a JSON object.")
+            listing = AgentListingDetail.from_api_response(response)
+        except (TypeError, ValueError) as error:
+            message = f"Invalid agent listing status update response: {error}"
+            LOGGER.error(message)
+            raise ValueError(message) from error
+        return JobDetails.from_api_response(self._map_request_success_to_job_details(response_data=listing))
 
     def get_available_marketplace_filters(self, marketplace_id: str) -> AvailableMarketplaceFilters:
         """List every filter a marketplace admin can enable, including disabled filters.

@@ -26,6 +26,7 @@ The SDK uses the `/dps/integration/data-products/v1/` API namespace.
 - On-demand drift checks for data product versions
 - Marketplace CRUD, product statistics, approval workflows, custom fields, and domains
 - Listing an agent in a marketplace, with or without approval
+- Suspending or re-listing an agent in a marketplace
 - Available marketplace filters for admins and enabled filter options for visitors
 - Creating, listing, fetching, updating, and deleting UI page templates for data products and marketplaces
 - Publishing
@@ -96,6 +97,10 @@ Use `DataMarketplaceSpec` when creating or updating a marketplace.
 | `DataProductMarketplaceContext` | Marketplace badges on a published product or search result. |
 | `AgentListingApplyResponse` | Message, agent UUID and status for a listing that took effect immediately. |
 | `AgentListingWorkflowResponse` | Message and workflow request UUID for a listing awaiting approval. |
+| `AgentListingDetail` | Updated listing with the effective status, timestamps, agent metadata and standards results. |
+| `AgentSummary` | Listed agent's identity, description, prompt, tags, owner IDs and timestamps. |
+| `StandardEvaluationResult` | One standard's check, explanation, key, type, raw status and `passed` decision. |
+| `StandardEvaluationStatus` | Raw check outcome of `pass`, `fail`, `not_applicable` or `error`. |
 | `AvailableMarketplaceFilters` | Effective filter mode and all filters an admin can enable, including disabled ones. |
 | `AvailableMarketplaceFilter` | A filter's type, name, field ID, source, options, enabled state and display position. |
 | `MarketplaceFilterOptions` | Ordered enabled filter groups and the deprecated `badges` and `owners` lists. |
@@ -157,6 +162,8 @@ Use `DataMarketplaceSpec` when creating or updating a marketplace.
 | `UIPageTemplateUpdate` | New display name, replacement YAML specification or both for `update_ui_page_template`. |
 | `UIPageTemplateType` | Type hint for the two valid page types, `"data_product"` and `"marketplace"`. |
 | `ListingActionBody` | Optional approval comment and workflow UUID for `list_agent`. |
+| `AgentListingStatusUpdate` | Required request body for `update_agent_status`. |
+| `WritableAgentListingStatus` | Status you can request for an agent listing, one of `listed`, `warning` or `suspended`. |
 | `MarketplaceListingStatus` | Listing status returned by Alation, one of `listed`, `warning`, `suspended` or `overridden`. |
 | `PublishedDataProductParams` | Pagination, badge, owner, pick-list custom field, and visit count options for `get_published_data_products`. |
 | `DataProductPublishParams` | Optional `version` query parameter for publish/update-published calls. |
@@ -1372,6 +1379,60 @@ when the agent is already listed or a request is pending.
 See Alation's [List an agent in a marketplace](https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplace-listings/list_agent.md)
 for `POST /dps/integration/data-products/v1/marketplace/{marketplace_id}/agent/{agent_ref}/`.
 
+### Update an Agent Listing's Status
+
+```python
+update_agent_status(
+    marketplace_id: str,
+    agent_ref: str,
+    status_update: AgentListingStatusUpdate,
+) -> JobDetails
+```
+
+Use this method after the agent's listing has taken effect. You need
+`list_to_marketplace` permission on the agent. The change takes effect
+immediately without a new approval request.
+
+```python
+job = alation.data_product.update_agent_status(
+    marketplace_id="acme-market-2",
+    agent_ref="f753782e-3206-4b60-9ecf-8bd568f504eb",
+    status_update=allie.AgentListingStatusUpdate(status="listed"),
+)
+listing = job.result
+if isinstance(listing, allie.AgentListingDetail):
+    print(listing.agent_ref, listing.status, listing.ts_updated)
+    for evaluation in listing.standards_evaluation or []:
+        print(evaluation.key, evaluation.status, evaluation.passed, evaluation.explanation)
+```
+
+| Requested status | Effect |
+|------------------|--------|
+| `suspended` | Manually suspends the listing. Later standards checks cannot lift this suspension. |
+| `listed` or `warning` | Re-lists the agent. If the marketplace has agent standards, their results determine the status. A request for `warning` can return `listed` when every check passes. |
+
+On success, `job.status` is `"successful"`. Read `job.result.status` for the
+**actual listing status**. The SDK converts timestamps to `datetime` objects.
+`agent` can be `None` if the agent no longer exists. `standards_checked_at` and
+`standards_evaluation` can be `None` when no check is stored. A check can have
+`status="fail"` and `passed=True` if the marketplace treats failure as a warning
+or ignores it.
+
+Invalid identifiers or statuses, including `overridden`, raise `InvalidPostBody`
+before the PUT. Passing the wrong body type raises `UnsupportedPostBody`.
+A malformed success response raises `ValueError`.
+
+If a standard requires suspension and fails (HTTP 422, `agent_standards_failed`),
+the listing stays unchanged. Fix the failures in `detail.full_evaluation` before
+re-listing. If checks are unavailable (HTTP 503, `agent_standards_unchecked`),
+the listing also stays unchanged and you can retry later. Inspect
+`error.response.json()["detail"]` on `requests.HTTPError` for the API's explanation.
+The shared HTTP client can raise `requests.exceptions.RetryError` if it exhausts
+its retries on repeated 503 responses.
+
+See Alation's [Update an agent listing's status](https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplace-listings/update_agent_status.md)
+for `PUT /dps/integration/data-products/v1/marketplace/{marketplace_id}/agent/{agent_ref}/`.
+
 ### Available Marketplace Filters
 
 ```python
@@ -1909,6 +1970,18 @@ To try an invalid agent UUID, enable `LIST_AGENT_INVALID_REF` in
 `[data_product_examples]` of `example_errors/config.ini` and run
 `example_errors/data_product/list_agent_invalid_ref.py`. This raises
 `InvalidPostBody` locally.
+
+To change an existing test listing, set `MARKETPLACE_ID`, `AGENT_REF` and
+`AGENT_LISTING_STATUS` in `[data_product]` of `examples/config.ini`. Enable only
+`UPDATE_AGENT_STATUS` in `[data_product_examples]`. The script logs both the
+requested and applied statuses. If you also enable `LIST_AGENT` and approval
+is required, the script stops before the update. After approval, run just
+`UPDATE_AGENT_STATUS`.
+
+To try a read-only status, enable `UPDATE_AGENT_STATUS_INVALID_STATUS` in
+`[data_product_examples]` of `example_errors/config.ini` and run
+`example_errors/data_product/update_agent_status_invalid_status.py`.
+The SDK rejects `overridden` locally.
 
 To inspect the available filters on an existing marketplace, set `MARKETPLACE_ID`
 in `[data_product]` of `examples/config.ini` and enable only

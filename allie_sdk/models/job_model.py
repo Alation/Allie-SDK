@@ -12,6 +12,7 @@ from .alation_ai_data_product_model import (
 )
 from .data_product_model import (
     AgentListingApplyResponse,
+    AgentListingDetail,
     AgentListingWorkflowResponse,
     DataMarketplace,
     DataProduct,
@@ -51,6 +52,7 @@ type _JobResult = (
     | dict
     | list
     | AgentListingApplyResponse
+    | AgentListingDetail
     | AgentListingWorkflowResponse
     | DataMarketplace
     | DataProduct

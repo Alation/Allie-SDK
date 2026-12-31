@@ -62,6 +62,19 @@ MARKETPLACE_CUSTOM_FIELD_PATH = f"{MARKETPLACE_CUSTOM_FIELDS_PATH}{MARKETPLACE_C
 MARKETPLACE_DOMAINS_PATH = "/dps/integration/data-products/v1/marketplace/finance:public/domains/"
 AGENT_REF = "f753782e-3206-4b60-9ecf-8bd568f504eb"
 AGENT_LISTING_PATH = f"/dps/integration/data-products/v1/marketplace/finance:public/agent/{AGENT_REF}/"
+AGENT_LISTING_DETAIL = {
+    "target_kind": "agent",
+    "target_id": AGENT_REF,
+    "agent_ref": AGENT_REF,
+    "external_marketplace_id": "finance:public",
+    "status": "suspended",
+    "ts_created": "2026-12-02T12:00:00Z",
+    "ts_updated": "2026-12-03T14:30:00+01:00",
+    "name": None,
+    "agent": None,
+    "standards_evaluation": None,
+    "standards_checked_at": None,
+}
 AVAILABLE_MARKETPLACE_FILTERS_PATH = "/dps/integration/data-products/v1/marketplace/finance:public/filter-options/available"
 UI_PAGE_TEMPLATES_PATH = "/dps/integration/data-products/v1/templates/"
 UI_PAGE_TEMPLATE_PATH = f"{UI_PAGE_TEMPLATES_PATH}sales:overview/"
@@ -5063,6 +5076,140 @@ class TestDataProductMethods:
         with pytest.raises(requests.HTTPError) as error:
             self.mock_data_product.list_agent("finance:public", AGENT_REF)
 
+        assert error.value.response is not None
+        assert error.value.response.status_code == status_code
+        assert error.value.response.json() == {"detail": detail}
+
+    @pytest.mark.parametrize(("requested", "applied"), [("listed", "warning"), ("warning", "listed"), ("suspended", "suspended")])
+    def test_update_agent_status(self, requests_mock: Mocker, requested: allie.WritableAgentListingStatus, applied: allie.MarketplaceListingStatus) -> None:
+        """Send a status-only PUT and return the listing status applied by Alation.
+
+        Args:
+            requests_mock: Fixture intercepting the PUT to Alation.
+            requested: Status supplied by the caller.
+            applied: Effective status returned by the marketplace.
+
+        Returns:
+            None. Checks the request, job and nullable listing fields.
+
+        See https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplace-listings/update_agent_status.md
+        """
+        marketplace_id = "finance:US/UK ?#%"
+        path = f"/dps/integration/data-products/v1/marketplace/finance:US%2FUK%20%3F%23%25/agent/{AGENT_REF}/"
+        response = {**AGENT_LISTING_DETAIL, "external_marketplace_id": marketplace_id, "status": applied}
+        requests_mock.put(path, json=response)
+
+        job = self.mock_data_product.update_agent_status(
+            marketplace_id=marketplace_id,
+            agent_ref=AGENT_REF.upper(),
+            status_update=allie.AgentListingStatusUpdate(status=requested),
+        )
+
+        assert requests_mock.call_count == 1
+        request = requests_mock.last_request
+        assert request is not None
+        assert request.url == f"https://test.com{path}"
+        assert request.headers["TOKEN"] == "test-token"
+        assert request.headers["Content-Type"].startswith("application/json")
+        assert request.json() == {"status": requested}
+        assert isinstance(job, JobDetails)
+        assert job.status == "successful"
+        assert isinstance(job.result, allie.AgentListingDetail)
+        assert job.result.ts_updated.utcoffset() == timedelta(hours=1)
+        assert asdict(job.result) == {
+            **response,
+            "ts_created": datetime(2026, 12, 2, 12, tzinfo=timezone.utc),
+            "ts_updated": datetime(2026, 12, 3, 14, 30, tzinfo=timezone(timedelta(hours=1))),
+        }
+
+    def test_update_agent_status_invalid_inputs(self, requests_mock: Mocker) -> None:
+        """Reject invalid identifiers, body types and read-only statuses locally.
+
+        Args:
+            requests_mock: Fixture recording any outgoing requests.
+
+        Returns:
+            None. Checks that validation precedes the PUT.
+
+        See https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplace-listings/update_agent_status.md
+        """
+        update = allie.AgentListingStatusUpdate(status="listed")
+        with pytest.raises(InvalidPostBody, match="marketplace_id"):
+            self.mock_data_product.update_agent_status("..", AGENT_REF, update)
+        with pytest.raises(InvalidPostBody, match="agent_ref"):
+            self.mock_data_product.update_agent_status("finance:public", "invalid/agent", update)
+        with pytest.raises(UnsupportedPostBody, match="AgentListingStatusUpdate"):
+            self.mock_data_product.update_agent_status("finance:public", AGENT_REF, cast(allie.AgentListingStatusUpdate, {"status": "listed"}))
+        invalid_update = allie.AgentListingStatusUpdate(status=cast(allie.WritableAgentListingStatus, "overridden"))
+        with pytest.raises(InvalidPostBody, match="status"):
+            self.mock_data_product.update_agent_status("finance:public", AGENT_REF, invalid_update)
+        assert requests_mock.call_count == 0
+
+    @pytest.mark.parametrize(
+        "response",
+        [
+            [],
+            {"message": "Approval required.", "workflow_request_id": AGENT_REF},
+            {**AGENT_LISTING_DETAIL, "target_kind": "feed"},
+            {**AGENT_LISTING_DETAIL, "target_id": "4459bebd-7f92-443d-b216-289148606301"},
+            {**AGENT_LISTING_DETAIL, "agent_ref": "invalid"},
+            {**AGENT_LISTING_DETAIL, "status": "pending"},
+            {**AGENT_LISTING_DETAIL, "ts_created": None},
+            {**AGENT_LISTING_DETAIL, "ts_updated": "invalid"},
+            {**AGENT_LISTING_DETAIL, "standards_checked_at": 123},
+            {**AGENT_LISTING_DETAIL, "agent": []},
+            {**AGENT_LISTING_DETAIL, "agent": {"id": AGENT_REF}},
+            {**AGENT_LISTING_DETAIL, "standards_evaluation": {}},
+            {**AGENT_LISTING_DETAIL, "standards_evaluation": [None]},
+            {**AGENT_LISTING_DETAIL, "standards_evaluation": [{"passed": True}]},
+        ],
+    )
+    def test_update_agent_status_invalid_response(self, requests_mock: Mocker, response: object) -> None:
+        """Reject malformed listing details including incomplete nested objects.
+
+        Args:
+            requests_mock: Fixture intercepting the PUT to Alation.
+            response: Malformed success response.
+
+        Returns:
+            None. Checks that callers receive a contextual error.
+
+        See https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplace-listings/update_agent_status.md
+        """
+        requests_mock.put(AGENT_LISTING_PATH, json=response)
+        with pytest.raises(ValueError, match="Invalid agent listing status update response"):
+            self.mock_data_product.update_agent_status("finance:public", AGENT_REF, allie.AgentListingStatusUpdate(status="suspended"))
+
+    @pytest.mark.parametrize(
+        ("status_code", "detail"),
+        [
+            (401, "Not authenticated."),
+            (403, "Missing list_to_marketplace permission."),
+            (404, "Agent listing not found."),
+            (422, "Invalid marketplace specification."),
+            (422, [{"loc": ["body", "status"], "msg": "Invalid status", "type": "value_error"}]),
+            (422, {"code": "agent_standards_failed", "message": "Missing owner.", "full_evaluation": [{"key": "owner", "passed": False}]}),
+            (429, "Rate limit exceeded."),
+            (500, "Unexpected server error."),
+            (503, {"code": "agent_standards_unchecked", "message": "Retry later.", "unchecked_keys": ["owner"], "full_evaluation": []}),
+        ],
+    )
+    def test_update_agent_status_http_error(self, requests_mock: Mocker, status_code: int, detail: object) -> None:
+        """Preserve the API error and standards details when re-listing fails.
+
+        Args:
+            requests_mock: Fixture intercepting the PUT to Alation.
+            status_code: HTTP failure status.
+            detail: Message, validation errors or structured standards failure.
+
+        Returns:
+            None. Checks the original response on the exception.
+
+        See https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplace-listings/update_agent_status.md
+        """
+        requests_mock.put(AGENT_LISTING_PATH, status_code=status_code, json={"detail": detail})
+        with pytest.raises(requests.HTTPError) as error:
+            self.mock_data_product.update_agent_status("finance:public", AGENT_REF, allie.AgentListingStatusUpdate(status="listed"))
         assert error.value.response is not None
         assert error.value.response.status_code == status_code
         assert error.value.response.json() == {"detail": detail}

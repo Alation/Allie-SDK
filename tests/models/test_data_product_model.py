@@ -42,6 +42,18 @@ from allie_sdk.models.data_product_model import (
 )
 
 EMPTY_MARKETPLACE_COUNTS = {"total": 0, "listed": 0, "warning": 0, "suspended": 0, "public": 0, "unrestricted": 0, "restricted": 0}
+AGENT_SUMMARY = {
+    "id": "f753782e-3206-4b60-9ecf-8bd568f504eb",
+    "name": "Sales assistant",
+    "description": "Answers questions about sales.",
+    "prompt": None,
+    "tags": ["sales", "finance"],
+    "owner_user_id": None,
+    "owner_tenant_user_id": None,
+    "created_at": "2026-12-01T11:00:00Z",
+    "updated_at": "2026-12-02T12:30:00+01:00",
+}
+STANDARD_EVALUATION = {"check": "required", "explanation": "Missing owner.", "key": "owner", "passed": True, "type": "metadata", "status": "fail"}
 AVAILABLE_DOMAIN_FILTER = {"type": "domain", "fieldId": None, "name": "Domain", "source": None, "options": None, "enabled": True, "position": None}
 UI_PAGE_TEMPLATE: dict[str, Any] = {
     "id": "87738a62-e0c6-4968-85f8-ee51a69bb4ca",
@@ -1340,6 +1352,91 @@ class TestDataProductModels:
             allie.AgentListingApplyResponse(message="Listed.", agent_ref=version_one_uuid, status="listed")
         with pytest.raises(ValueError, match="workflow_request_id"):
             allie.AgentListingWorkflowResponse(message="Pending.", workflow_request_id=version_one_uuid)
+
+    @pytest.mark.parametrize("status", ["overridden", "unknown", "LISTED", "", None, False])
+    def test_agent_listing_status_update_invalid_status(self, status: object) -> None:
+        """Reject values outside the three writable agent listing statuses.
+
+        Args:
+            status: Invalid status supplied at runtime.
+
+        Returns:
+            None. Checks the local request validation error.
+
+        See https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplace-listings/update_agent_status.md
+        """
+        update = allie.AgentListingStatusUpdate(status=cast(allie.WritableAgentListingStatus, status))
+        with pytest.raises(InvalidPostBody, match="status"):
+            update.generate_api_payload()
+
+    def test_agent_listing_detail(self) -> None:
+        """Parse agent metadata and preserve raw outcomes alongside policy decisions.
+
+        Returns:
+            None. Checks typed nested fields, timezone offsets and empty evaluations.
+
+        See https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplace-listings/update_agent_status.md
+        """
+        response = {
+            "target_kind": "agent",
+            "target_id": AGENT_SUMMARY["id"],
+            "agent_ref": AGENT_SUMMARY["id"],
+            "external_marketplace_id": "finance:public",
+            "status": "warning",
+            "ts_created": "2026-12-02T12:00:00Z",
+            "ts_updated": "2026-12-03T14:30:00+01:00",
+            "name": AGENT_SUMMARY["name"],
+            "agent": AGENT_SUMMARY,
+            "standards_evaluation": [STANDARD_EVALUATION, {**STANDARD_EVALUATION, "key": "tags", "passed": False, "status": "error"}],
+            "standards_checked_at": "2026-12-03T14:29:55+01:00",
+        }
+        listing = allie.AgentListingDetail.from_api_response(response)
+
+        assert isinstance(listing.agent, allie.AgentSummary)
+        assert listing.agent.id == listing.agent_ref
+        assert listing.agent.name == listing.name
+        assert listing.agent.tags == ["sales", "finance"]
+        assert listing.agent.prompt is None
+        assert listing.agent.owner_user_id is None
+        assert listing.agent.created_at == datetime(2026, 12, 1, 11, tzinfo=timezone.utc)
+        assert listing.agent.updated_at == datetime(2026, 12, 2, 12, 30, tzinfo=timezone(timedelta(hours=1)))
+        assert listing.standards_checked_at == datetime(2026, 12, 3, 14, 29, 55, tzinfo=timezone(timedelta(hours=1)))
+        assert listing.standards_evaluation is not None
+        warning, unchecked = listing.standards_evaluation
+        assert isinstance(warning, allie.StandardEvaluationResult)
+        assert warning.key == "owner" and warning.status == "fail" and warning.passed is True
+        assert unchecked.key == "tags" and unchecked.status == "error" and unchecked.passed is False
+        assert allie.AgentListingDetail.from_api_response({**response, "standards_evaluation": []}).standards_evaluation == []
+
+    @pytest.mark.parametrize("changes", [{"id": "invalid"}, {"owner_user_id": "invalid"}, {"owner_tenant_user_id": True}, {"tags": [42]}, {"created_at": None}])
+    def test_agent_summary_invalid_fields(self, changes: dict[str, object]) -> None:
+        """Reject malformed agent metadata in an updated listing.
+
+        Args:
+            changes: Invalid fields to substitute into a valid summary.
+
+        Returns:
+            None. Checks that invalid fields raise a validation error.
+
+        See https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplace-listings/update_agent_status.md
+        """
+        with pytest.raises(ValueError):
+            allie.AgentSummary.from_api_response({**AGENT_SUMMARY, **changes})
+
+    @pytest.mark.parametrize("changes", [{"passed": 1}, {"key": None}, {"status": "unknown"}])
+    def test_standard_evaluation_invalid_fields(self, changes: dict[str, object]) -> None:
+        """Reject invalid standards metadata and outcomes.
+
+        Args:
+            changes: Invalid fields to substitute into a valid evaluation.
+
+        Returns:
+            None. Checks that invalid fields raise a validation error.
+
+        See https://documentation.alation.com/api-reference/alation-cloud-service-latest/data-products-api/marketplace-listings/update_agent_status.md
+        """
+        with pytest.raises(ValueError):
+            allie.StandardEvaluationResult.from_api_response({**STANDARD_EVALUATION, **changes})
 
     @pytest.mark.parametrize(("mode", "enabled"), [("all", True), ("none", False)])
     def test_available_marketplace_filters_uniform_mode(self, mode: str, enabled: bool) -> None:

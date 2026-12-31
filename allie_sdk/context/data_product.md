@@ -22,4 +22,5 @@ Removing the data product from the data product marketplace:
 # Agent Listing Lifecycle
 
 1. Publish agent to marketplace.
-2. If the marketplace has an approval workflow for listing/publishing, a workflow request is created and the listing takes effect once it is approved. 
+2. If the marketplace has an approval workflow for listing/publishing, a workflow request is created and the listing takes effect once it is approved.
+3. Call `update_agent_status` on an existing listing to suspend or re-list the agent without another approval. A manual suspension remains until you re-list the agent. For `listed` or `warning`, marketplace standards can change the requested status. Read `job.result.status` for the applied status.

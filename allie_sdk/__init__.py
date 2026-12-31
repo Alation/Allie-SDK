@@ -2,7 +2,10 @@ from .alation import Alation
 from .models import (
     AccessToken,
     AgentListingApplyResponse as AgentListingApplyResponse,
+    AgentListingDetail as AgentListingDetail,
+    AgentListingStatusUpdate as AgentListingStatusUpdate,
     AgentListingWorkflowResponse as AgentListingWorkflowResponse,
+    AgentSummary as AgentSummary,
     ApprovalWorkflow as ApprovalWorkflow,
     ApprovalWorkflowStep as ApprovalWorkflowStep,
     ApprovalWorkflowStepApprover as ApprovalWorkflowStepApprover,
@@ -274,6 +277,8 @@ from .models import (
     SchemaPatchItem,
     AlationAISqlMetricResult,
     AlationAISqlWithValidation,
+    StandardEvaluationResult as StandardEvaluationResult,
+    StandardEvaluationStatus as StandardEvaluationStatus,
     Tag,
     TagItem,
     TagObjectItem,
@@ -314,4 +319,5 @@ from .models import (
     VisualConfigComponent,
     VisualConfigItem,
     VisualGroupedComponent,
+    WritableAgentListingStatus as WritableAgentListingStatus,
 )
